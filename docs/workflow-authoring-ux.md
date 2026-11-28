@@ -237,7 +237,15 @@ are not guessed to be deliberate removals, and opening a workflow does not rewri
 
 ### Model selection
 
-The model field of a canonical loader opens **Choose model for Load Models**.
+The **Model** row shows the current checkpoint. Open it to choose a different
+one. The reset icon restores the model's defaults for unconnected prompts
+and generation controls. The cable icon opens the available connection and grouping
+actions. Hover or focus either icon to see its label. **Runtime settings**
+contains the built-in loader controls for device placement and memory use.
+A narrowed node shortens the displayed model name. Hover the selector or open
+it to read the complete name.
+
+The model field of a canonical loader opens **Choose model**.
 Search by model or repository and optionally filter to Downloaded. Names precede
 repository IDs; download status is a trailing badge. Selecting a row resolves the
 backend starter and updates the owned operation graph through the normal graph
@@ -390,6 +398,8 @@ retain their actual order; successful decoding and normalized consumed media mus
 still be verified separately. Purpose metadata never authorizes global cleanup.
 
 ## Editing the operations in a stage
+
+Open **Node help** to see what the stage does, the purpose of each exposed input and output, and where connected values go. The inspector’s **Docs** tab uses the same interface. A model component keeps its role color on its socket and wire. For example, **VAE override** supplies a decoder to the loader and **Loaded VAE** passes its result downstream. Custom node authors can describe each socket in their field declarations.
 
 Use **Edit stages** to see and wire the operations inside a generated stage. **Done
 editing** returns to the same node and preserves edits. The workflow instance can
