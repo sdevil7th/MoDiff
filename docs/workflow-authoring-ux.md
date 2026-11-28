@@ -409,7 +409,7 @@ still be verified separately. Purpose metadata never authorizes global cleanup.
 
 Open **Node help** to see what the stage does, the purpose of each exposed input and output, and where connected values go. The inspector’s **Docs** tab uses the same interface. A model component keeps its role color on its socket and wire. For example, **VAE override** supplies a decoder to the loader and **Loaded VAE** passes its result downstream. Custom node authors can describe each socket in their field declarations.
 
-When Studio opens a saved stock workflow, its cards show the controls in the order declared for the operation. For example, a video prompt comes before callback settings. Model authors can supply the choices and captions for a field, including supported audio sample rates. Turning off **Sample** hides temperature, Top P and Top K for text generation. Turning it back on restores the stored values. A connected control remains visible.
+When Studio opens a saved stock workflow, its cards show the controls in the order declared for the operation. For example, a video prompt comes before callback settings. Model authors can supply the choices and captions for a field, including supported audio sample rates. Turning off **Sample** hides temperature, Top P and Top K for text generation. Turning it back on restores the stored values. A connected control remains visible. For an older image workflow, the selected model can add a secondary guidance setting. Its override opens the numeric control and uses the registered editor, including after the workflow is reopened.
 
 Use **Edit stages** to see and wire the operations inside a generated stage. **Done
 editing** returns to the same node and preserves edits. The workflow instance can
