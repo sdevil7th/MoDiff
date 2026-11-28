@@ -20,6 +20,8 @@ These rules apply to AI-assisted work in this repository. `CONTRIBUTING.md` is t
 
 ## Generic Workflow Stages
 
+- Review the rendered card at its minimum and normal widths with long real values. Check text inside controls, icon focus and names, label contrast, socket roles and help text. Record what was inspected visually and which interactions were tested.
+
 - Use content-aware initial sizes for new ordinary and custom nodes. Preserve explicit manual sizes and saved layouts. Check the editable body after the header and port tray are measured, including after model metadata arrives.
 - Put an enabling switch before the fields it controls. Hide settings that the active operation ignores and preserve their values and connected inputs. Keep the primary model selector labelled and distinguish edit-in-place from conversion to independent nodes.
 - Base filtered model choices and category showcases on actual available recipes and their approved media. Search long single- and multi-select lists, and resolve wire suggestions against the selected model's real socket contract.

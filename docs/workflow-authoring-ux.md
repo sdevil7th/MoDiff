@@ -44,10 +44,12 @@ the bottom of the chooser and through Nodes → Custom nodes.
 
 The backend resolves a task against published execution profiles. It prefers the
 last explicitly selected compatible model when its exact artifacts and runtime
-are available, otherwise an installed composable route, preferring the lower
-estimated memory requirement among suitable routes. Automatic memory also
-checks the existing read-only resource planner; Custom memory leaves that choice
-to the operator. No selection loads weights or changes creative defaults. If no
+are available. For new image tasks, eligible FLUX 3, MiniMax H3 Image, FLUX.2
+and FLUX.1 models have priority in that order. Within each group and for other
+tasks, Studio prefers a composable route, then the lower estimated memory
+requirement. Templates and saved graphs open with their authored models.
+Automatic memory checks the existing read-only resource planner. Custom memory
+leaves that choice to the operator. No selection loads weights or changes creative defaults. If no
 route qualifies, the connected draft has an empty required model field. Select a
 model there before running. Run independently rechecks inputs and resources.
 Remembered selections are bounded local authoring preferences, not execution approval.

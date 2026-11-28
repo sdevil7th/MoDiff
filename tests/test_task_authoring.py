@@ -40,6 +40,48 @@ class TaskAuthoringTests(unittest.TestCase):
         self.assertFalse(result["unbound"])
         self.assertEqual(result["profileId"], "flux-schnell:direct")
 
+    def test_fresh_image_task_prioritizes_ready_image_models_after_remembered_choice(self):
+        flux3 = "flux3-klein:official-provider:v1"
+        h3 = "minimax-h3-image:official-provider:v1"
+        flux2 = "flux2-klein:modular"
+        sdxl = "sdxl-base:modular"
+        for task in ("text_to_image", "edit_image"):
+            offered = [flux3, h3, flux2, "flux-dev:direct" if task == "text_to_image" else "flux-kontext:modular"]
+            for index, expected in enumerate(offered):
+                with self.subTest(task=task, expected=expected):
+                    result = self.resolve({"task": task}, available=(*offered[index:], sdxl))
+                    self.assertEqual(result["profileId"], expected)
+        result = self.resolve({"task": "text_to_image", "preferredProfileId": sdxl},
+                              available=(sdxl, flux2, h3, flux3))
+        self.assertEqual(result["profileId"], sdxl)
+
+    def test_fresh_image_preference_requires_the_task_runtime_and_memory_to_fit(self):
+        flux3 = "flux3-klein:official-provider:v1"
+        h3 = "minimax-h3-image:official-provider:v1"
+        sdxl = "sdxl-base:modular"
+        catalog = deepcopy(self.catalog)
+        for pipeline in catalog["pipelineSupport"]:
+            for task in pipeline["tasks"]:
+                if flux3 in task["executionProfileIds"]:
+                    task["dependencies"] = "blocked"
+
+        inspected = []
+        def fits(graph):
+            repo = next(
+                field["value"]["value"]
+                for node in graph["nodes"].values() for key, field in node["params"].items()
+                if key in ("model_id", "repo_id") and isinstance(field.get("value"), dict)
+                and field["value"].get("source") == "hub"
+            )
+            inspected.append(repo)
+            return {"canAutoRun": repo.startswith("stabilityai/")}
+
+        result = self.resolve(available=(sdxl, h3, flux3), catalog=catalog, fits=fits)
+        self.assertEqual(result["profileId"], sdxl)
+        self.assertIn("MiniMaxAI/MiniMax-H3-Image", inspected)
+        self.assertNotIn("black-forest-labs/flux-3-image-klein", inspected)
+        self.assertEqual(self.resolve({"task": "image_to_image"}, available=(sdxl, h3, flux3))["profileId"], sdxl)
+
     def test_remembered_profile_is_advisory_and_memory_is_still_checked(self):
         selection = {"task": "text_to_image", "preferredProfileId": "flux-krea:direct"}
         installed = ("flux-schnell:direct", "flux-krea:direct")
