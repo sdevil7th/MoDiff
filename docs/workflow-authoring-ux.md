@@ -34,6 +34,14 @@ its library, adapter, schema and ordered modes still match the current registry.
 A separately consumed intermediate remains accessible. Opening an existing user
 document respects the presentation saved in that document.
 
+## Preview an image batch
+
+**All images** passes on the full batch. **Image indices** chooses what the
+**Selected images** socket sends. Enter `0` for the first image, `2,0` for the
+third followed by the first, or leave the field empty to select the whole batch.
+When the incoming wire carries latents, connect a **VAE** and choose the
+**Decode device**. A wire carrying decoded image pixels needs no decoding.
+
 ## Start a workflow
 
 In Developer, search for an action or filter by Image, Audio, Video, 3D, or Text &
