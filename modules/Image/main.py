@@ -316,45 +316,24 @@ class Save(NodeBase):
         return { "output": output, "saved_image_data": collapse_single(saved_images) if saved_images else None }
 
 class Preview(NodeBase):
-    """Preview images and pass the full batch or selected images to the next node."""
+    """
+    Preview an image
+    """
     label = "Preview Image"
     category = "image"
     resizable = True
     params = {
-        "vae": {
-            "type": "pipeline", "display": "input", "label": "VAE",
-            "description": "Connect the model’s VAE to turn latent input into images.",
-        },
-        "device": {
-            "type": "string", "default": DEFAULT_DEVICE, "options": DEVICE_LIST, "label": "Decode device",
-            "description": "Device that runs the VAE when decoding latents.",
-        },
-        "image": {
-            "type": ["image", "latent"], "display": "input", "label": "Image or latents",
-            "description": "Connect one image, a batch of images, or latents from a generation stage.",
-            "onChange": {
-                "action": "show",
-                "data": {True: ["vae", "device"], False: []},
-                "condition": {"type": "latent"},
-            },
-        },
-        "preview": {
-            "display": "ui_image", "type": "url", "dataSource": "output", "label": "Image preview",
-            "description": "Displays every image in the batch.",
-        },
-        "output": {
-            "type": "image", "display": "output", "label": "All images",
-            "description": "Sends every previewed image to the next node in its original order.",
-        },
-        "export": {
-            "type": "str", "default": "0", "label": "Image indices",
-            "description": "Choose which images appear at Selected images. Use 0 for the first image, "
-                           "separate positions with commas, or leave blank for all images.",
-        },
-        "filtered": {
-            "type": "image", "display": "output", "label": "Selected images",
-            "description": "Sends the images chosen by Image indices in the order you entered.",
-        },
+        "vae": { "type": "pipeline", "display": "input", "label": "VAE" },
+        "device": { "type": "string", "default": DEFAULT_DEVICE, "options": DEVICE_LIST },
+        "image": { "type": ["image", "latent"], "display": "input", "onChange": {
+            "action": "show",
+            "data": { True: ["vae", "device"], False: [] },
+            "condition": { "type": "latent" }
+        }},
+        "preview": { "display": "ui_image", "type": "url", "dataSource": "output" },
+        "output": { "type": "image", "display": "output", "label": "All images" },
+        "export": { "type": "str", "default": "0", "description": "Export the image at the given index. Leave empty to export all images." },
+        "filtered": { "type": "image", "display": "output", "label": "Selected image" },
     }
 
     def execute(self, **kwargs):

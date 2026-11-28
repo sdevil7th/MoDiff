@@ -452,25 +452,9 @@ class ModularImageOutputTests(unittest.TestCase):
             {"output": [first, second], "filtered": [first, second]},
         )
 
-    def test_preview_explains_decode_inputs_and_selects_images_by_zero_based_index(self):
-        from modules import MODULE_MAP
-
-        fields = MODULE_MAP["modules.Image"]["Preview"]["params"]
-        expected_labels = {
-            "image": "Image or latents", "vae": "VAE", "device": "Decode device",
-            "export": "Image indices", "preview": "Image preview",
-            "output": "All images", "filtered": "Selected images",
-        }
-        for key, label in expected_labels.items():
-            with self.subTest(key=key):
-                self.assertEqual(fields[key].get("label"), label)
-                self.assertTrue(fields[key].get("description"))
-
-        self.assertIn("latent", fields["vae"]["description"].lower())
-        self.assertIn("latent", fields["device"]["description"].lower())
-        self.assertEqual(fields["preview"]["dataSource"], "output")
+    def test_preview_selects_images_by_zero_based_index_in_the_specified_order(self):
         images = [Image.new("RGB", (2, 2), color) for color in ("red", "green", "blue")]
-        for indices, selection in ((fields["export"]["default"], images[0]),
+        for indices, selection in ((Preview.params["export"]["default"], images[0]),
                                    ("2, 0", [images[2], images[0]]), ("", images)):
             with self.subTest(indices=indices):
                 result = Preview().execute(image=images, export=indices)
