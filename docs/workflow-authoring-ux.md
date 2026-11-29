@@ -411,6 +411,8 @@ Open **Node help** to see what the stage does, the purpose of each exposed input
 
 When Studio opens a saved stock workflow, its cards show the controls in the order declared for the operation. For example, a video prompt comes before callback settings. Model authors can supply the choices and captions for a field, including supported audio sample rates. Turning off **Sample** hides temperature, Top P and Top K for text generation. Turning it back on restores the stored values. A connected control remains visible. For an older image workflow, the selected model can add a secondary guidance setting. Its override opens the numeric control and uses the registered editor, including after the workflow is reopened.
 
+On an empty canvas, opening Templates gives that dialog keyboard and pointer focus. Escape returns to the workflow chooser with its previous selections.
+
 Use **Edit stages** to see and wire the operations inside a generated stage. **Done
 editing** returns to the same node and preserves edits. The workflow instance can
 carry the optional boolean `presentation.stageEditorOpen` so an explicit editor can

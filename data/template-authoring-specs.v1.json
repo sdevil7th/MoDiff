@@ -14,14 +14,14 @@
     "selectsInputAssets": false,
     "studioVisible": false
   },
-  "contentHash": "sha256:aa5d142bd4b237f77ec21b8c032d6528d31529552ff41e6d762da5d4129a1ee0",
+  "contentHash": "sha256:202f012aa6e1620e7c88bbd222b04d2390205d855c7cb31371e77f11719e4783",
   "contractKind": "non_public_template_authoring_spec_ledger",
   "schemaVersion": 1,
   "sources": {
     "candidateContracts": {
-      "contentHash": "sha256:981c6cb48d9ff019e3dcb58b54b5963d212351e6f3a199b188c95342d2f629f1",
+      "contentHash": "sha256:9bc34e221f60a58c4c03094058b82b1b5e41bf31206431f2b42cd221e610d8d2",
       "path": "data/template-candidate-contracts.v1.json",
-      "sha256": "sha256:722bc2f18c1b93cf34b1eb0ece15f0235ce8a2b73d29ab71f3d51a10a8a2d553"
+      "sha256": "sha256:97ceb84446f32bf164101b56f0480456dc02c63d817872a82b46c7f071b46918"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",
