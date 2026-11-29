@@ -24,6 +24,30 @@ operations or validated Windows file handles, rejecting reparse points and
 multiply linked files. Windows' limited `chmod` flags do not define wheel
 permissions: the wheel assembler still emits the exact reviewed metadata bytes.
 
+## Choosing an accelerator in Studio
+
+Open **Setup → Extra feature packages → Optional runtimes → Optimizations**
+to inspect the current machine. **Regional torch.compile → Probe** runs a small
+compiled operation. Select **Enable** to opt in when Studio offers it. In an
+Expert execution recipe, **Regional Compile** requests compilation on the
+selected supported components. Workflows that require compiled FlexAttention
+check that operation separately before loading weights.
+
+Use **Attention Backend** in Model Setup or in the execution recipe where the
+selected route exposes it. **Use pipeline setting** inherits the existing
+choice. **PyTorch native** lets PyTorch select an eligible SDPA implementation.
+**PyTorch flash SDPA** requests the kernel in the installed PyTorch build.
+**FlashAttention 2** uses a separate package, and choices marked **(Hub)** use
+Hugging Face Hub kernels. The corresponding managed FlashAttention and Hub
+package installs are currently unavailable on the Windows CUDA and Linux ROCm
+profiles. Setup shows the reason. The ROCm SDK can supply Triton directly;
+ordinary eager workflows also run without a compiler.
+
+For Auto, run the same workload with its baseline settings, opt in to the
+available optimization, run the optimized recipe, and review its output under
+**Optimizations**. Qualification compares elapsed time and peak accelerator
+memory for that workload and runtime. See the thresholds below.
+
 ## Product contract
 
 Setup's workflow checklist observes the concrete Run export through the read-only

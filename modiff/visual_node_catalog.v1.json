@@ -579,17 +579,17 @@
       "tier": "advanced",
       "summary": "Share typed sampling, attention or memory settings.",
       "modes": [
-        {"node":"modules.DiffusersRuntime.DiffusersExecutionRecipe","label":"Diffusers Execution Recipe","terms":["offload policy","shared runtime settings"]},
-        {"node":"modules.DiffusersRuntime.PipelineQuantizationConfigV2","label":"Pipeline Quantization Config V2"},
-        {"node":"modules.ModularDiffusers.QuantizationConfigNode","label":"Quantization Config"},
-        {"node":"modules.ModularDiffusers.Scheduler","label":"Scheduler","terms":["scheduler"]},
-        {"node":"modules.ModularDiffusers.Guider","label":"Guider"},
-        {"node":"modules.ModularDiffusers.Layers","label":"Layers"},
-        {"node":"modules.DiffusersRuntime.ExecutionRecipePlanner","label":"Execution Recipe Planner"},
-        {"node":"modules.DiffusersRuntime.HardwareCapabilityProbe","label":"Hardware Capability Probe"},
-        {"node":"modules.DiffusersRuntime.DiffusersComponentInventory","label":"Diffusers Component Inventory"},
-        {"node":"modules.DiffusersRuntime.PipelineMemoryEstimate","label":"Pipeline Memory Estimate"},
-        {"node":"modules.Tensor.AttentionArguments","label":"Attention Arguments"}
+        {"node":"modules.DiffusersRuntime.DiffusersExecutionRecipe","label":"Execution Settings","terms":["Diffusers Execution Recipe","offload policy","shared runtime settings"]},
+        {"node":"modules.DiffusersRuntime.PipelineQuantizationConfigV2","label":"Pipeline Quantization","terms":["Pipeline Quantization Config V2"]},
+        {"node":"modules.ModularDiffusers.QuantizationConfigNode","label":"Component Quantization","terms":["Quantization Config"]},
+        {"node":"modules.ModularDiffusers.Scheduler","label":"Configure Scheduler","terms":["scheduler"]},
+        {"node":"modules.ModularDiffusers.Guider","label":"Configure Guidance","terms":["guider"]},
+        {"node":"modules.ModularDiffusers.Layers","label":"Select Model Layers","terms":["layers"]},
+        {"node":"modules.DiffusersRuntime.ExecutionRecipePlanner","label":"Plan Execution Settings","terms":["Execution Recipe Planner"]},
+        {"node":"modules.DiffusersRuntime.HardwareCapabilityProbe","label":"Inspect Hardware","terms":["Hardware Capability Probe"]},
+        {"node":"modules.DiffusersRuntime.DiffusersComponentInventory","label":"Inspect Pipeline Components","terms":["Diffusers Component Inventory"]},
+        {"node":"modules.DiffusersRuntime.PipelineMemoryEstimate","label":"Estimate Pipeline Memory","terms":["Pipeline Memory Estimate"]},
+        {"node":"modules.Tensor.AttentionArguments","label":"Configure Attention","terms":["Attention Arguments"]}
       ]
     },
     {
