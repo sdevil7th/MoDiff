@@ -44,6 +44,13 @@ is a recovery or qualification task; current metadata cannot replace an absent
 historical observation. These boundaries preserve useful local test results
 without making a release-wide model or memory-fit claim.
 
+For pinned Spandrel upscalers, the opt-in media recorder inspects the loaded
+model inside the inference device lease. It records devices, floating precision,
+quantization markers, hooks and autocast. A video observation covers every
+decoded frame only when the placement is consistent. A measured repeat that
+reproduces the approved bytes and matches the original graph, input and weights
+can qualify the observed family setting. Auto eligibility is checked separately.
+
 Graph resource measurements use peak-accounting version 2. The serial worker
 preserves accelerator high-water marks across per-node counter resets, including
 offloaded generation followed by a small Preview. Resource fingerprints include

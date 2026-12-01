@@ -1886,6 +1886,7 @@ class UpscaleVideo(NodeBase):
         writer = None
         upscaler = Upscaler(self.node_id)
         decoded_frames = 0
+        placement = None
         output_width = output_height = 0
         try:
             for raw_frame in reader:
@@ -1899,6 +1900,11 @@ class UpscaleVideo(NodeBase):
                     tile_overlap=tile_overlap,
                     device=device,
                 ).get("output")
+                frame_placement = getattr(upscaler, "last_inference_placement", None)
+                if decoded_frames == 0:
+                    placement = frame_placement
+                elif frame_placement != placement:
+                    placement = None
                 if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], Image.Image):
                     raise ValueError("The selected video upscaler returned an invalid frame batch.")
                 frame = result[0].convert("RGB")
@@ -1940,6 +1946,8 @@ class UpscaleVideo(NodeBase):
             raise ValueError("Decoded video frame count does not match the reviewed source metadata.")
         result = _derived_asset_result(destination, asset_id, [source], "spandrel-video-upscale")
         capture.finish({"video_out": result["file"]})
+        if isinstance(placement, dict) and isinstance(self._execution_input_record, dict):
+            self._execution_input_record["inferencePlacement"] = {**placement, "batches": decoded_frames}
         self.progress(100, phase="upscaling", message=f"Upscaled {decoded_frames} frames")
         return {
             "video_out": result["file"],

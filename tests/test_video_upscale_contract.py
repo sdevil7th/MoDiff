@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
 from PIL import Image
@@ -54,6 +54,12 @@ class VideoUpscaleContractTests(unittest.TestCase):
                 upscaler.assert_not_called()
 
     def test_streaming_execution_keeps_one_frame_in_the_model_boundary(self):
+        cpu = {"devices": ["cpu"]}
+        for second_placement in (cpu, {"devices": ["cuda:0"]}, None):
+            with self.subTest(second_placement=second_placement):
+                self._check_streaming_execution(cpu, second_placement)
+
+    def _check_streaming_execution(self, first_placement, second_placement):
         source = {
             "path": "/managed/source.mp4",
             "width": 2,
@@ -66,6 +72,7 @@ class VideoUpscaleContractTests(unittest.TestCase):
         reader.__iter__.return_value = iter(raw_frames)
         writer = MagicMock()
         model_node = MagicMock()
+        type(model_node).last_inference_placement = PropertyMock(side_effect=[first_placement, second_placement])
         model_node.execute.side_effect = [
             {"output": [Image.new("RGB", (4, 4), color="black")]},
             {"output": [Image.new("RGB", (4, 4), color="gray")]},
@@ -73,6 +80,7 @@ class VideoUpscaleContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "upscaled.mp4"
             node = UpscaleVideo("streaming-upscale")
+            node._execution_input_record = {}
             node.progress = MagicMock()
             with (
                 patch("modules.Video.main._bounded_video_operation_assets", return_value=[source]),
@@ -91,6 +99,10 @@ class VideoUpscaleContractTests(unittest.TestCase):
         self.assertEqual(result["video_out"], str(destination))
         self.assertEqual(set(result), {"video_out", "width", "height", "frames"})
         self.assertEqual((result["width"], result["height"], result["frames"]), (4, 4, 2))
+        if first_placement == second_placement:
+            self.assertEqual(node._execution_input_record["inferencePlacement"], {**first_placement, "batches": 2})
+        else:
+            self.assertNotIn("inferencePlacement", node._execution_input_record)
         self.assertEqual(model_node.execute.call_count, 2)
         for call in model_node.execute.call_args_list:
             self.assertIsInstance(call.kwargs["image"], Image.Image)

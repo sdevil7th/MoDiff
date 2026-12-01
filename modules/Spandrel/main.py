@@ -16,6 +16,39 @@ from utils.image import resize
 from modiff.config import CONFIG
 from . import MODULE_MAP
 
+
+def observed_placement(descriptor):
+    """Inspect loaded tensor metadata inside the memory-manager lease, without copying weights."""
+    import torch
+
+    net = getattr(descriptor, "model", None)
+    if not isinstance(net, torch.nn.Module):
+        return None
+    params = list(net.parameters())
+    if not params:
+        return None
+    tensors = [*params, *net.buffers()]
+    devices = sorted({str(t.device) for t in tensors})
+    dtypes = sorted({str(t.dtype).removeprefix("torch.") for t in tensors if t.is_floating_point()})
+    device_types = {tensor.device.type for tensor in tensors} & {"cpu", "cuda", "mps", "xpu"}
+    return {
+        "schemaVersion": 1,
+        "source": "upscaler-inference",
+        "modelClass": type(net).__name__[:128],
+        "floatingDtypes": dtypes,
+        "devices": devices,
+        "parameterCount": len(params),
+        "nonFloatingParameters": sum(not parameter.is_floating_point() for parameter in params),
+        "quantizedTensors": sum(tensor.is_quantized for tensor in tensors),
+        "hookedModules": sum(
+            bool(getattr(module, "_hf_hook", None) or getattr(module, "_diffusers_hook", None)
+                 or module._forward_pre_hooks or module._forward_hooks)
+            for module in net.modules()
+        ),
+        "autocastEnabled": any(torch.is_autocast_enabled(kind) for kind in device_types),
+    }
+
+
 class Upscaler(NodeBase):
     params = MODULE_MAP["Upscaler"]["params"]
 
@@ -32,8 +65,12 @@ class Upscaler(NodeBase):
 
         self._model_path = None
         self._model = None
+        self.last_inference_placement = None
 
     def execute(self, **kwargs):
+        from modiff.builtin_media_evidence import enabled as capture_enabled
+
+        self.last_inference_placement = None
         self._check_upscale_interrupt()
         image = kwargs.get("image")
         model_id = kwargs.get("model_id", None)
@@ -144,18 +181,22 @@ class Upscaler(NodeBase):
                 eta_seconds=average * (total - completed) if average is not None else None,
             )
 
-        output = self.mm_exec(
-            lambda: Upscaler.upscale(
+        def execute_on_device():
+            placement = observed_placement(model) if exact_artifact and capture_enabled() else None
+            result = Upscaler.upscale(
                 image, model, tile_size=tile_size, tile_overlap=tile_overlap,
                 check_interrupt=self._check_upscale_interrupt, frame_progress=frame_progress,
-            ),
-            device,
-            models=[model],
-        )
+            )
+            self.last_inference_placement = placement
+            return result
+
+        output = self.mm_exec(execute_on_device, device, models=[model])
 
         if downscale != 1.0:
             output = [resize(o, int(o.width * downscale), int(o.height * downscale), resample='LANCZOS') for o in output]
 
+        if self.last_inference_placement and isinstance(self._execution_input_record, dict):
+            self._execution_input_record["inferencePlacement"] = {**self.last_inference_placement, "batches": 1}
         return { "output": output }
 
     def _check_upscale_interrupt(self):

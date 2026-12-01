@@ -472,6 +472,7 @@ def bind_generation_input_origins(node_id, node, record, overrides=None, *, sour
     # Budget existing v1/accounting evidence before the newer optional section.
     applied_adapters = result.pop('appliedAdapters', None)
     media_evidence = result.pop('mediaEvidence', None)
+    inference_placement = result.pop('inferencePlacement', None)
     result.update(nodeId=str(node_id), module=node["module"], action=node["action"])
     params = node.get("params") or {}
     for key, field in result["fields"].items():
@@ -530,6 +531,10 @@ def bind_generation_input_origins(node_id, node, record, overrides=None, *, sour
         result['appliedAdapters'] = applied_adapters
     if media_evidence is not None:
         result['mediaEvidence'] = media_evidence
+    if inference_placement is not None and (node['module'], node['action']) in {
+        ('modules.Spandrel', 'Upscaler'), ('modules.Video', 'UpscaleVideo'),
+    }:
+        result['inferencePlacement'] = inference_placement
     return result
 
 
@@ -550,7 +555,7 @@ def build_resolved_execution_inputs(graph, records, *, task_id, attempt_index, n
     if not captured:
         return None
     incomplete = len(captured) > MAX_NODES
-    bounded, accounting_records, applied_records, media_records = [], [], [], []
+    bounded, accounting_records, applied_records, media_records, placements = [], [], [], [], []
     remaining_bytes = MAX_RECEIPT_BYTES
     for record in captured[:MAX_NODES]:
         # Reserve the legacy ancestry first. Optional accounting must never
@@ -558,6 +563,7 @@ def build_resolved_execution_inputs(graph, records, *, task_id, attempt_index, n
         accounting = record.pop('fieldAccounting', None)
         applied = record.pop('appliedAdapters', None)
         media = record.pop('mediaEvidence', None)
+        placement = record.pop('inferencePlacement', None)
         size = len(json.dumps(record, ensure_ascii=True).encode("ascii"))
         if size > remaining_bytes:
             incomplete = True
@@ -566,6 +572,7 @@ def build_resolved_execution_inputs(graph, records, *, task_id, attempt_index, n
         accounting_records.append(accounting)
         applied_records.append(applied)
         media_records.append(media)
+        placements.append(placement)
         remaining_bytes -= size
     captured = bounded
     accounting_truncated = False
@@ -608,6 +615,14 @@ def build_resolved_execution_inputs(graph, records, *, task_id, attempt_index, n
         record['mediaEvidence'] = media
         media_truncated = media_truncated or media.get('status') == 'truncated'
         remaining_bytes -= total_size - base_size
+    for record, placement in zip(captured, placements):
+        if placement is None:
+            continue
+        base_size = len(json.dumps(record, ensure_ascii=True).encode('ascii'))
+        total_size = len(json.dumps({**record, 'inferencePlacement': placement}, ensure_ascii=True).encode('ascii'))
+        if total_size <= MAX_RECORD_BYTES and total_size - base_size <= remaining_bytes:
+            record['inferencePlacement'] = placement
+            remaining_bytes -= total_size - base_size
     scoped_summary = any(_is_adapter_descriptor(record) for record in captured)
     candidates, unavailable = {}, set()
     for record in captured:
