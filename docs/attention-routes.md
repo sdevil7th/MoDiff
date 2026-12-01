@@ -25,16 +25,20 @@ External flash-attn, SageAttention, xFormers and other local Expert selections r
 
 ## Verified workflows
 
-The following results came from completed image workflows. Each observation covers the first real forward through the sampled denoiser. Use **Model Setup → Runtime settings → Attention → Verify on next run** to measure the selected model on another machine.
+The following results came from completed workflows. Each observation covers the first real forward through the sampled denoiser. Use **Model Setup → Runtime settings → Attention → Verify on next run** to measure the selected model on another machine.
 
 | Worker | Workflow | Selected attention | Observed provider |
 | --- | --- | --- | --- |
 | Windows, RTX 4080, Torch 2.11.0+cu128 | Stable Diffusion 1.5 | Automatic | PyTorch memory-efficient SDPA |
 | Windows, RTX 4080, Torch 2.11.0+cu128 | Stable Diffusion 1.5 inpainting with separate source and mask images | Automatic | PyTorch memory-efficient SDPA |
 | Windows, RTX 4080, Torch 2.11.0+cu128 | Qwen Image | Automatic / NVIDIA cuDNN, tested separately | PyTorch memory-efficient SDPA / cuDNN SDPA, respectively |
+| Windows, RTX 4080, Torch 2.11.0+cu128 | ACE-Step v1.5 XL Turbo, 12-second stereo music | Automatic | PyTorch math SDPA |
+| Windows, RTX 4080, Torch 2.11.0+cu128 | Wan 2.1 T2V 1.3B, 25 frames with separate encoding, denoising and decoding stages | Automatic | PyTorch memory-efficient SDPA |
 | Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | Automatic / required PyTorch native Flash, tested separately | PyTorch native Flash in both runs |
 | Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | PyTorch math | PyTorch math SDPA |
 | Linux, Radeon 8060S, ROCm | Sana Sprint 600M | Automatic | PyTorch memory-efficient SDPA on the traced SDPA calls. Sana also uses linear attention. |
+| Linux, Radeon 8060S, ROCm | CogVideoX-2B, 25-frame text-to-video | Automatic | PyTorch native Flash |
+| Linux, Radeon 8060S, Torch 2.9.1+rocm7.2.0 | ACE-Step v1.5 XL Turbo, 12-second stereo music | Automatic | Both PyTorch native Flash and math SDPA occurred within the same forward. |
 
 The RTX 4080 worker refused a required native Flash run because its Torch build lacked that provider. On the Radeon worker, the device check used native Flash on an unmasked sample and memory-efficient attention with an additive mask. The Sana loader refused a required native Flash run because its processor cannot enforce that selection. **Check this device** reports the worker's small operation tests. **Run details** reports the workflow's observation and its scope.
 

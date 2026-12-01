@@ -554,7 +554,9 @@ def _ensure_venv(uv: str, target: Path) -> Path:
         raise RuntimeError(f"Existing {target.name} is not Python 3.12")
     environment = os.environ.copy()
     environment["UV_PYTHON_INSTALL_DIR"] = str(MANAGED_ROOT / "tools" / "python")
-    _run([uv, "venv", "--python", "3.12", str(target)], env=environment)
+    # Promotion moves this directory. Activation and console entry points must
+    # resolve the interpreter at its new location, including after rollback.
+    _run([uv, "venv", "--relocatable", "--python", "3.12", str(target)], env=environment)
     return python
 
 

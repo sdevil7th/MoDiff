@@ -1,12 +1,51 @@
 """Operator uv discovery and recovery from copied toolchains."""
 
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
+from zipfile import ZipFile
 
 import pytest
 
 from modiff import install, tool_locks
+
+
+@pytest.mark.skipif(sys.version_info[:2] != (3, 12) or not shutil.which("uv"), reason="uses the native uv and Python 3.12")
+def test_console_entry_point_uses_promoted_environment(tmp_path, monkeypatch):
+    # A local wheel exercises uv's platform-specific console script writer.
+    metadata = "prefix_probe-1.0.dist-info"
+    files = {
+        "prefix_probe.py": "def main():\n    import sys\n    print(sys.prefix)\n",
+        f"{metadata}/METADATA": "Metadata-Version: 2.1\nName: prefix-probe\nVersion: 1.0\n",
+        f"{metadata}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{metadata}/entry_points.txt": "[console_scripts]\nprefix-probe = prefix_probe:main\n",
+    }
+    record = f"{metadata}/RECORD"
+    files[record] = "".join(f"{name},,\n" for name in [*files, record])
+    wheel = tmp_path / "prefix_probe-1.0-py3-none-any.whl"
+    with ZipFile(wheel, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+
+    current = tmp_path / ".venv"
+    staged = tmp_path / ".venv.next"
+    monkeypatch.setattr(install, "MANAGED_ROOT", tmp_path / ".modiff")
+    monkeypatch.setattr(install, "VENV", current)
+    monkeypatch.setattr(install, "STAGED_VENV", staged)
+    monkeypatch.setattr(install, "PREVIOUS_VENV", tmp_path / ".venv.previous")
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    monkeypatch.setenv("UV_OFFLINE", "true")
+    monkeypatch.setenv("PATH", str(Path(sys._base_executable).parent) + os.pathsep + os.environ["PATH"])
+    uv = shutil.which("uv")
+    python = install._ensure_venv(uv, staged)
+    subprocess.run([uv, "pip", "install", "--python", python, "--no-deps", wheel], check=True)
+    install._promote_staged_environment()
+    executable = current / ("Scripts/prefix-probe.exe" if os.name == "nt" else "bin/prefix-probe")
+    result = subprocess.run([executable], cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert Path(result.stdout.strip()).samefile(current)
 
 
 @pytest.mark.parametrize("platform_name,foreign", [("windows", "uv-linux/uv"), ("linux", "uv.exe"), ("macos", "uv-linux/uv")])

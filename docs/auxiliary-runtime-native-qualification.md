@@ -53,18 +53,27 @@ installer checks, not mocked unit tests.
 
 ## Current video-conditioning runtime
 
-The existing Gallery media profile installs OpenCV only. It uses PyAV 18.1.0
-from the base environment installed by normal MoDiff setup. Its profile ID is
-unchanged so saved workflows can still resolve their video-conditioning
-requirements. The current specification digest is
-`sha256:7c53a136178d7c037a9997f088887edd1b278046c79ea121b917b7ed1f916589`.
+The Gallery media profile installs OpenCV and uses PyAV 18.1.1 from the
+ordinary MoDiff installation. PyAV withdrew 18.1.0 after finding that
+decoding audio with custom channel layouts could corrupt memory.
+Saved workflows keep the historical profile ID. The updated base requirement
+changes the specification digest to
+`sha256:ecc782d306a74a88464f30c3605a799d5572ec93b6fc2e464a76207c5c0ca495`.
+Use normal setup or repair for the selected accelerator when updating an older
+base, then revalidate its overlay. [PyAV release notes](https://github.com/PyAV-Org/PyAV/releases/tag/v18.1.1)
 
-On Windows and Linux x86-64 with CPython 3.12, the managed installer verified
+On Windows and Linux x86-64 with CPython 3.12, the earlier check for digest
+`sha256:7c53a136178d7c037a9997f088887edd1b278046c79ea121b917b7ed1f916589` verified
 the pinned OpenCV wheel, activated it in a fresh process, and rolled back to
 the original base. Both hosts produced a non-empty Canny map and used the
 base PyAV to decode a PNG with exact pixel equality. This qualifies optional
 package installation on those two hosts. Each generative video recipe still
 needs its own completed run and output review.
+
+On 2026-12-01 the updated specification passed the managed OpenCV install,
+activation, fresh-process Canny and pixel-exact PNG decode checks, and rollback
+on Windows x86-64 and Linux x86-64. Separate checks decoded stereo audio back
+to the original PCM samples with the patched PyAV base on both hosts.
 
 OpenCV is installed through the explicit runtime action in MoDiff Setup.
 Opening a workflow or checking Auto readiness does not install it.

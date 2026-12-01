@@ -1315,7 +1315,7 @@ _GALLERY_MEDIA_PROFILE = replace(
             replace(package, specifier=">=2,<3") if package.distribution == "numpy" else package
             for package in _TRANSFORMERS_MAIN_PEFT_PROFILE.base_packages
         ),
-        OptionalRuntimeBaseContract("av", "av", "==18.1.0"),
+        OptionalRuntimeBaseContract("av", "av", "==18.1.1"),
     ),
     artifact_locks=(
         *_TRANSFORMERS_MAIN_PEFT_PROFILE.artifact_locks,

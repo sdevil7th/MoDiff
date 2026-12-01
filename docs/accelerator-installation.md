@@ -155,6 +155,12 @@ Useful modes:
 - `--guide`: print help for every stable setup error code.
 - `--json`: return the same phases and structured steps for automation.
 
+Guided setup creates a relocatable Python environment before promoting it from
+`.venv.next` to `.venv`. Shell activation and installed commands such as `hf`
+then use the promoted interpreter, including after a rollback. If an older
+guided installation still reports a missing `.venv.next` interpreter, run the
+same accelerator setup with `--repair` to recreate its launchers.
+
 On Windows, both PowerShell launchers preserve native progress written to
 stderr when output is redirected (for example,
 `.\install.ps1 -Accelerator auto *> install.log`). They use the native exit
@@ -297,6 +303,20 @@ without Triton. Optional compilation requires an executed kernel probe;
 compiled-FlexAttention workflows check it before loading weights. Windows
 compiler setup needs a PyTorch-compatible `triton-windows` distribution and
 separate live GPU verification.
+
+On a Windows RTX 4080 with Python 3.12, both pairs below passed MoDiff's GPU
+probes in isolated compiler environments. Inductor compiled and executed a small
+tensor calculation. Compiled FlexAttention matched the reference attention output.
+
+| Windows base | Torch | Optional compiler tested |
+| --- | --- | --- |
+| Native uv CUDA | 2.11.0+cu128 | `triton-windows==3.6.0.post26` |
+| Guided NVIDIA | 2.8.0+cu128 | `triton-windows==3.4.0.post21` |
+
+Ordinary NVIDIA setup leaves this compiler optional.
+These probes measure compiler availability. To see which attention provider
+a model used, choose **Verify on next run** in its Attention settings.
+See the [upstream Torch compatibility table](https://github.com/triton-lang/triton-windows#3-pytorch).
 
 ## Maintaining direct-wheel profiles
 

@@ -11,12 +11,12 @@ def test_conditioning_codec_is_installed_by_ordinary_setup_and_checked_before_ru
     from modiff.preflight import PACKAGE_CHECKS
     root = Path(__file__).resolve().parents[1]
     project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
-    assert 'av==18.1.0' in project['project']['dependencies']
+    assert 'av==18.1.1' in project['project']['dependencies']
     assert ('av', 'av') in PACKAGE_CHECKS['required']
     assert ('av', 'av') not in PACKAGE_CHECKS['optional']
     lock = tomllib.loads((root / 'uv.lock').read_text(encoding='utf-8'))
     package = next(package for package in lock['package'] if package['name'] == 'av')
-    assert package['version'] == '18.1.0'
+    assert package['version'] == '18.1.1'
     assert package['wheels'] and all(wheel['hash'].startswith('sha256:') for wheel in package['wheels'])
 
 
