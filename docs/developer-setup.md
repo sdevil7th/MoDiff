@@ -61,7 +61,9 @@ See [attention verification](optional-runtime-optimizations.md#check-which-atten
 
 Setup downloads Python packages, not model weights. Open <http://127.0.0.1:8088>
 for the bundled app. Model downloads and gated-model access still use the normal
-model-manager flow. Ctrl+C stops the supervised backend.
+model-manager flow. Ctrl+C stops the supervised backend. On Linux, press it
+once to let the worker finish cleanup. A second Ctrl+C forces the worker to
+exit if cleanup is stuck.
 
 Keep the same accelerator extra on sync and run: running without it can reconcile
 away packages belonging to the selected extra. `uv sync` reconciles an existing

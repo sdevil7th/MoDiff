@@ -35,6 +35,55 @@ class MainSupervisorTests(unittest.TestCase):
         data_patch.start()
         self.addCleanup(data_patch.stop)
 
+    def test_duplicate_worker_shutdown_signal_allows_cleanup_to_finish(self):
+        module = load_main_module()
+        loop = asyncio.new_event_loop()
+        handlers = {}
+        cleaned = []
+
+        async def worker():
+            loop.call_soon(handlers[signal.SIGINT])
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                # A foreground worker receives both terminal Ctrl+C and the
+                # supervisor's forwarded signal while draining its resources.
+                loop.call_soon(handlers[signal.SIGINT])
+                await asyncio.sleep(0)
+                cleaned.append(True)
+
+        with (
+            patch.object(module, "worker_main", worker),
+            patch.object(module.asyncio, "new_event_loop", return_value=loop),
+            patch.object(module.asyncio, "set_event_loop"),
+            patch.object(loop, "add_signal_handler", side_effect=handlers.__setitem__),
+        ):
+            module.run_worker()
+        self.assertEqual(cleaned, [True])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX terminal signal handling")
+    def test_supervisor_second_interrupt_forces_an_unresponsive_worker(self):
+        module = load_main_module()
+        handlers = {}
+        worker = Mock(pid=4567, poll=Mock(return_value=None))
+
+        def wait():
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            worker.kill.assert_not_called()
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            return -signal.SIGKILL
+
+        worker.wait.side_effect = wait
+        with (
+            patch.object(module.subprocess, "Popen", return_value=worker),
+            patch.object(module.signal, "signal", side_effect=handlers.__setitem__),
+            patch.dict(os.environ, {"MODIFF_SUPERVISOR_CONTROL_PORT": "0"}),
+        ):
+            self.assertEqual(module.run_supervisor(), -signal.SIGKILL)
+        self.assertEqual([call.args[0] for call in worker.send_signal.call_args_list], [signal.SIGTERM, signal.SIGINT])
+        worker.kill.assert_called_once_with()
+
     def test_windows_loading_defaults_precede_configuration_and_model_imports(self):
         real_import = builtins.__import__
         observed = []

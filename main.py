@@ -97,9 +97,15 @@ Speak Friend and Enter: {CONFIG.server['scheme']}://{CONFIG.server['ip']}:{CONFI
 
     main_task = loop.create_task(worker_main())
 
+    def request_shutdown():
+        # The terminal and the supervisor can both signal this worker. A second
+        # cancellation would interrupt the cleanup started by the first one.
+        if not main_task.cancelling():
+            main_task.cancel()
+
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, main_task.cancel)
+            loop.add_signal_handler(sig, request_shutdown)
     except NotImplementedError:
         # for windows
         pass
@@ -134,6 +140,7 @@ def run_supervisor():
 
     worker = None
     shutting_down = False
+    interrupt_seen = False
     shutdown_event = threading.Event()
     rapid_failures = 0
     control_port = int(os.environ.get("MODIFF_SUPERVISOR_CONTROL_PORT", str(int(CONFIG.server["port"]) + 1)))
@@ -163,7 +170,15 @@ def run_supervisor():
     )
 
     def forward_signal(signum, _frame):
-        nonlocal shutting_down
+        nonlocal shutting_down, interrupt_seen
+        if signum == signal.SIGINT and os.name == "posix":
+            # Only the supervisor can distinguish a second terminal interrupt
+            # from the first signal also delivered to the foreground worker.
+            if interrupt_seen:
+                if worker is not None:
+                    worker.kill()  # Popen skips an already-exited child.
+                return
+            interrupt_seen = True
         shutting_down = True
         shutdown_event.set()
         controller.set_shutting_down()
