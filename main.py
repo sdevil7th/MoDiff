@@ -3,7 +3,7 @@
 import os
 import sys
 
-from modiff.runtime_environment import configure_allocator, configure_model_loading
+from modiff.runtime_environment import configure_allocator, configure_launch_profile, configure_model_loading
 
 configure_allocator()
 # Diffusers captures its loader flag during import. Apply both official loader
@@ -113,6 +113,7 @@ Speak Friend and Enter: {CONFIG.server['scheme']}://{CONFIG.server['ip']}:{CONFI
 
 def worker_process_command(worker_env):
     """Launch the process that owns execution, retaining the managed venv."""
+    configure_launch_profile(worker_env, venv=Path(sys.prefix), project=Path(__file__).resolve().parent)
     executable = sys.executable
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         # Windows venv python.exe is a redirector: Popen otherwise owns its

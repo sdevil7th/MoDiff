@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import importlib.metadata
+import json
 import re
 import sys
 from collections.abc import Mapping, MutableMapping
@@ -35,13 +36,38 @@ def configure_rocm_library_path(
     library_dir = rocm_library_directory(environment, system_root=system_root)
     if library_dir is None:
         return
-    paths = [str(library_dir.resolve())]
+    sdk = str(library_dir.resolve())
+    paths = [sdk]
     if existing := environment.get("LD_LIBRARY_PATH"):
-        paths.append(existing)
+        paths.extend(path for path in existing.split(os.pathsep) if path != sdk)
     environment["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
     environment.setdefault("ROCM_PATH", str(library_dir.parent))
     environment.setdefault("HIP_PATH", str(library_dir.parent))
     environment.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
+
+
+def configure_launch_profile(
+    environment: MutableMapping[str, str],
+    *,
+    venv: Path,
+    project: Path,
+) -> None:
+    """Apply the selected Ryzen profile before exec so the OS loader sees its SDK."""
+    if not sys.platform.startswith("linux"):
+        return
+    from modiff.runtime_profile import read_state
+
+    profile = environment.get("MODIFF_RUNTIME_PROFILE") or (read_state(venv) or {}).get("profile")
+    if not profile and venv.resolve() == (project / ".venv").resolve():
+        # Older project-managed installations recorded the selection only in the journal.
+        try:
+            journal = json.loads((project / ".modiff" / "install-state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            journal = None
+        if isinstance(journal, dict):
+            profile = journal.get("profile")
+    if profile == "amd-rocm-linux":
+        configure_rocm_library_path(environment)
 
 
 def configure_allocator(

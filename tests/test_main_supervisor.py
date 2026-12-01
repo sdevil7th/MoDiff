@@ -138,6 +138,18 @@ class MainSupervisorTests(unittest.TestCase):
                     [executable, "-B", str(MAIN_PATH), "--worker"],
                 )
 
+    def test_worker_exec_reads_profile_from_reused_ryzen_environment(self):
+        module = load_main_module()
+        venv = Path(self.test_data.name)
+        (venv / "modiff-profile.json").write_text('{"profile":"amd-rocm-linux"}', encoding="utf-8")
+        sdk = venv / "sdk"
+        (sdk / "lib").mkdir(parents=True)
+        worker_env = {"ROCM_PATH": str(sdk)}
+        with patch.object(module.sys, "platform", "linux"), patch.object(module.sys, "prefix", str(venv)):
+            module.worker_process_command(worker_env)
+        self.assertEqual(worker_env["LD_LIBRARY_PATH"], str((sdk / "lib").resolve()))
+        self.assertEqual(worker_env["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"], "1")
+
     def test_windows_worker_launch_rejects_missing_base_python(self):
         module = load_main_module()
         with (

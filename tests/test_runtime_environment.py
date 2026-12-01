@@ -1,4 +1,5 @@
 import builtins
+import json
 import os
 import subprocess
 import sys
@@ -35,6 +36,47 @@ def test_rocm_runtime_injects_only_the_selected_sdk(tmp_path):
     missing = {"ROCM_PATH": str(tmp_path / "missing"), "LD_LIBRARY_PATH": "/operator/lib"}
     runtime_environment.configure_rocm_library_path(missing, system_root=system_root)
     assert missing["LD_LIBRARY_PATH"] == "/operator/lib"
+
+
+def test_reused_ryzen_venv_supplies_launch_profile_without_install_journal(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    project = tmp_path / "checkout"
+    venv = tmp_path / "managed-venv"
+    venv.mkdir()
+    (venv / "modiff-profile.json").write_text(json.dumps({"profile": "amd-rocm-linux"}))
+    sdk = tmp_path / "sdk"
+    (sdk / "lib").mkdir(parents=True)
+    original = {"ROCM_PATH": str(sdk), "LD_LIBRARY_PATH": "/operator/lib"}
+    environment = {**original, "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL": "0"}
+    # The launcher and supervisor both run the resolver before their child execs.
+    for _ in range(2):
+        runtime_environment.configure_launch_profile(environment, venv=venv, project=project)
+    assert environment["LD_LIBRARY_PATH"].split(os.pathsep) == [str((sdk / "lib").resolve()), "/operator/lib"]
+    assert environment["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] == "0"
+    for override in ("amd-instinct-rocm-linux", "cpu"):
+        other = {**original, "MODIFF_RUNTIME_PROFILE": override}
+        runtime_environment.configure_launch_profile(other, venv=venv, project=project)
+        assert other == {**original, "MODIFF_RUNTIME_PROFILE": override}
+
+
+def test_install_journal_fallback_only_for_its_managed_unmarked_venv(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    journal = tmp_path / ".modiff" / "install-state.json"
+    journal.parent.mkdir()
+    journal.write_text(json.dumps({"profile": "amd-rocm-linux"}))
+    sdk = tmp_path / "sdk"
+    (sdk / "lib").mkdir(parents=True)
+    environment = {"ROCM_PATH": str(sdk)}
+    runtime_environment.configure_launch_profile(environment, venv=tmp_path / "other-venv", project=tmp_path)
+    assert environment == {"ROCM_PATH": str(sdk)}
+    runtime_environment.configure_launch_profile(environment, venv=venv, project=tmp_path)
+    assert environment["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] == "1"
+    (venv / "modiff-profile.json").write_text(json.dumps({"profile": "amd-instinct-rocm-linux"}))
+    instinct = {"ROCM_PATH": str(sdk)}
+    runtime_environment.configure_launch_profile(instinct, venv=venv, project=tmp_path)
+    assert instinct == {"ROCM_PATH": str(sdk)}
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="The Ryzen ROCm launcher runs on Linux.")

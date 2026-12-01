@@ -26,7 +26,11 @@ def test_runtime_uses_managed_python_and_profile_environment(tmp_path, monkeypat
     python.parent.mkdir(parents=True)
     python.touch()
     (venv / "modiff-profile.json").write_text(json.dumps({"profile": "amd-rocm-linux"}))
-    monkeypatch.setattr(install, "_rocm_environment", lambda: {"ROCM_PATH": "/reviewed/rocm"})
+    monkeypatch.setattr(dev.sys, "platform", "linux")
+    sdk = tmp_path / "reviewed-rocm"
+    (sdk / "lib").mkdir(parents=True)
+    monkeypatch.setenv("ROCM_PATH", str(sdk))
+    monkeypatch.delenv("MODIFF_RUNTIME_PROFILE", raising=False)
     monkeypatch.setattr(runtime_environment.importlib.metadata, "version", lambda name: "2.9.1+rocm7.2.0")
     for key in ("PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF"):
         monkeypatch.delenv(key, raising=False)
@@ -36,7 +40,7 @@ def test_runtime_uses_managed_python_and_profile_environment(tmp_path, monkeypat
     cmd, kw = calls.pop()
     assert cmd == [str(python), "-m", "modiff.preflight", "--json"]
     assert kw["cwd"] == tmp_path
-    assert kw["env"]["ROCM_PATH"] == "/reviewed/rocm"
+    assert kw["env"]["LD_LIBRARY_PATH"].split(os.pathsep)[0] == str((sdk / "lib").resolve())
     allocator = kw["env"].get("PYTORCH_ALLOC_CONF", kw["env"].get("PYTORCH_CUDA_ALLOC_CONF"))
     assert allocator is None
     assert dev.main(["run"]) == 0

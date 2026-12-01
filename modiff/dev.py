@@ -14,18 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def runtime_command(command: str, arguments: list[str]) -> tuple[list[str], dict[str, str]]:
-    from modiff.install import _rocm_environment
-    from modiff.runtime_profile import read_state
-    from modiff.runtime_environment import configure_allocator, configure_model_loading
+    from modiff.runtime_environment import configure_allocator, configure_launch_profile, configure_model_loading
 
     venv = ROOT / ".venv"
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not python.is_file():
         raise ValueError("No environment exists. Run uv sync --locked --extra cpu, or choose your accelerator extra.")
-    state = read_state(venv) or {}
     environment = os.environ.copy()
-    if state.get("profile") == "amd-rocm-linux":
-        environment = _rocm_environment()
+    configure_launch_profile(environment, venv=venv, project=ROOT)
     configure_allocator(environment)
     configure_model_loading(environment)
     target = ["-m", "modiff.preflight"] if command == "check" else [str(ROOT / "main.py")]
