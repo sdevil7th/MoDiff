@@ -187,8 +187,10 @@ def test_no_adapter_selection_works_without_a_native_lora_policy(native_runtime,
 def test_loader_applies_declared_entrypoint_policy_incrementally_and_after_loading(native_runtime, monkeypatch):
     from modules.ModularDiffusers import modular_utils
     loaders, _, _, _ = native_runtime
+    monkeypatch.setattr(TinyPipeline, 'pretrained_component_names',
+                        [*TinyPipeline.pretrained_component_names, 'rvq_depth_decoder'])
     monkeypatch.setattr(modular_utils, 'component_group_offload_types',
-                        lambda model_type: {'text_encoder': 'leaf_level'})
+                        lambda model_type: {'text_encoder': 'leaf_level', 'rvq_depth_decoder': 'leaf_level'})
     original = loaders.apply_component_group_offload
     calls = []
     def inspect(pipeline, **kwargs):
@@ -198,8 +200,10 @@ def test_loader_applies_declared_entrypoint_policy_incrementally_and_after_loadi
     node = loaders.ModelsLoader('declared-entrypoint-owner')
     node.execute(**native_args())
     assert any(call['component_names'] == ['text_encoder'] for call in calls)
-    assert any(len(call['component_names']) > 1 for call in calls)
-    assert all(set(call['leaf_level_components']) == {'text_encoder', 'vae', 'audio_vae'} for call in calls)
+    assert any(call['component_names'] == ['rvq_depth_decoder'] for call in calls)
+    assert any('rvq_depth_decoder' in call['component_names'] and len(call['component_names']) > 1 for call in calls)
+    assert all(set(call['leaf_level_components']) == {'text_encoder', 'rvq_depth_decoder', 'vae', 'audio_vae'}
+               for call in calls)
     assert node.loader.text_encoder._modiff_modular_runtime_policy['group_offload_type'] == 'leaf_level'
     assert 'group_offload_type' not in node.loader.transformer._modiff_modular_runtime_policy
 

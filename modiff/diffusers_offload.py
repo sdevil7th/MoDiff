@@ -453,6 +453,7 @@ def apply_component_group_offload(
     scope="pipeline",
     leaf_level_components: Iterable[str] = LEAF_LEVEL_GROUP_COMPONENTS,
     resident_components: Iterable[str] = (),
+    synchronous_components: Iterable[str] = (),
     allow_streaming: bool = True,
     offload_root=None,
 ):
@@ -478,6 +479,7 @@ def apply_component_group_offload(
         )
 
     resident_components = frozenset(resident_components)
+    synchronous_components = frozenset(synchronous_components)
     applied, resident = [], []
     for component_name in component_names:
         if component_name in resident_components:
@@ -497,7 +499,7 @@ def apply_component_group_offload(
             scope=scope,
             mode=mode,
             offload_type=offload_type,
-            allow_streaming=allow_streaming,
+            allow_streaming=allow_streaming and component_name not in synchronous_components,
             offload_root=offload_root,
         )
         if applied_name:

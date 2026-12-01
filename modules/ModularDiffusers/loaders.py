@@ -1788,9 +1788,10 @@ def load_components_strict(
 
     required_names = set(required_names or [])
     if incremental_group_offload:
+        group_names = incremental_group_offload.get('component_names', GROUP_OFFLOAD_COMPONENTS)
         resident = set(incremental_group_offload.get('resident_components', ()))
         for name in names:
-            if (name in GROUP_OFFLOAD_COMPONENTS and name in pipeline._component_specs and name not in resident
+            if (name in group_names and name in pipeline._component_specs and name not in resident
                     and name not in (ssd_weight_loading or {}).get('streamed', ())):
                 declared_type = getattr(pipeline._component_specs[name], 'type_hint', None)
                 if getattr(declared_type, '_supports_group_offloading', True) is False:
@@ -1993,7 +1994,7 @@ def load_components_strict(
             loaded_components[name] = component
             diagnostics.setdefault("components_loaded", []).append(name)
 
-            if (incremental_group_offload and name in GROUP_OFFLOAD_COMPONENTS and name not in deferred
+            if (incremental_group_offload and name in group_names and name not in deferred
                     and name not in (ssd_weight_loading or {}).get('streamed', ())):
                 result = apply_component_group_offload(
                     pipeline,
@@ -2002,6 +2003,8 @@ def load_components_strict(
                     mode=incremental_group_offload["mode"],
                     node_id=incremental_group_offload["node_id"],
                     scope=incremental_group_offload["scope"],
+                    **({"synchronous_components": incremental_group_offload["synchronous_components"]}
+                       if "synchronous_components" in incremental_group_offload else {}),
                     **({"offload_root": incremental_group_offload["offload_root"]}
                        if incremental_group_offload.get("offload_root") is not None else {}),
                     **({"leaf_level_components": incremental_group_offload["leaf_level_components"]}
@@ -3700,6 +3703,12 @@ class ModelsLoader(NodeBase):
             runtime_policy['component_offload_modes'] = component_modes
             group_entrypoint_kwargs['resident_components'] = tuple(sorted(
                 name for name, mode in component_modes.items() if mode == OFFLOAD_MODE_NONE))
+        group_names = tuple(dict.fromkeys((*DEFAULT_GROUP_COMPONENTS, *group_types, *component_modes)))
+        if model_type == 'MiniMaxMusic3ModularPipeline' and group_types:
+            # Its autoregressive loop enters individual heads and embeddings in a
+            # different order from the component's outer forward. Prefetch cannot
+            # predict that order from a warmup pass on the outer component.
+            group_entrypoint_kwargs['synchronous_components'] = ('language_model', 'rvq_depth_decoder')
         if weight_loading_mode == 'cuda':
             _cuda_weight_loading_controls(model_type=model_type, offload_mode=offload_mode, device=device, dtype=dtype,
                                           lora_list=lora_list, quant_config=quant_config, unet=unet, vae=vae,
@@ -3837,7 +3846,7 @@ class ModelsLoader(NodeBase):
                 if getattr(component, "dtype", None) != component_dtypes[name]:
                     raise ValueError(f"Connected component {name!r} violates the selected precision contract.")
             component_mode = runtime_policy.get('component_offload_modes', {}).get(name, offload_mode)
-            if offload_mode in {OFFLOAD_MODE_GROUP_CPU, OFFLOAD_MODE_GROUP_DISK} and name not in DEFAULT_GROUP_COMPONENTS:
+            if offload_mode in {OFFLOAD_MODE_GROUP_CPU, OFFLOAD_MODE_GROUP_DISK} and name not in group_names:
                 # Group hooks leave auxiliary components such as ControlNet
                 # under their source owner's placement. Do not require or
                 # later stamp the pipeline's different policy onto them.
@@ -4098,6 +4107,7 @@ class ModelsLoader(NodeBase):
                     **weight_load_kwargs,
                 },
                 incremental_group_offload={
+                    "component_names": group_names,
                     "device": device,
                     "mode": offload_mode,
                     "node_id": self.node_id,
@@ -4139,7 +4149,7 @@ class ModelsLoader(NodeBase):
             try:
                 offload_result = apply_component_group_offload(
                     self.loader,
-                    component_names=[name for name in DEFAULT_GROUP_COMPONENTS if name not in deferred_disk_targets
+                    component_names=[name for name in group_names if name not in deferred_disk_targets
                                      and name not in (ssd_weight_loading or {}).get('streamed', ())],
                     device=device,
                     mode=offload_mode,

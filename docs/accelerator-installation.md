@@ -152,6 +152,12 @@ and ControlNet when they contain the same Diffusers pool. The remaining layers
 follow the pipeline's normal sequential hooks. See the `preload_module_classes`
 option in [Accelerate CPU offload](https://huggingface.co/docs/accelerate/package_reference/big_modeling#accelerate.cpu_offload).
 
+MiniMax Music 3 uses five weight-bearing components. With group offload, the
+language model and depth decoder transfer individual layers synchronously as the
+audio token loop calls their embeddings and output heads. The condition encoder
+and denoiser transfer groups of layers. The vocoder stays on the GPU because its
+weight normalization reads convolution weights before layer offload hooks run.
+
 Useful modes:
 
 - `--dry-run` or `--system-check`: explain the plan without changing anything.

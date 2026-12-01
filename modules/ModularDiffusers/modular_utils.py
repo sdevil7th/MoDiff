@@ -1422,6 +1422,10 @@ _COMPONENT_GROUP_OFFLOAD_TYPES = {
     'MiniMaxH3ModularPipeline': (('text_encoder', 'leaf_level'),),
     'MiniMaxH3ImageModularPipeline': (('text_encoder', 'leaf_level'),),
     'PikaH3FlexModularPipeline': (('text_encoder', 'leaf_level'),),
+    'MiniMaxMusic3ModularPipeline': (
+        ('language_model', 'leaf_level'), ('rvq_depth_decoder', 'leaf_level'),
+        ('condition_encoder', 'block_level'), ('transformer', 'block_level'),
+    ),
 }
 
 
@@ -1430,6 +1434,9 @@ def component_group_offload_types(model_type):
 
 
 def component_offload_modes(model_type):
+    if model_type == 'MiniMaxMusic3ModularPipeline':
+        # Weight normalization runs before the vocoder's convolution forward hooks.
+        return {'vocoder': 'none'}
     # The official weight-normalized audio VAE opts out of group offloading.
     # Its small float32 component follows the publisher's resident recipe.
     return {'audio_vae': 'none'} if model_type in _COMPONENT_GROUP_OFFLOAD_TYPES else {}
