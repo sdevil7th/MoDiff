@@ -3022,9 +3022,11 @@ class ModelsLoader(NodeBase):
         """Enforce custom identity and remote-code policy before cache reuse."""
 
         from modiff.native_weight_loading import normalize_weight_loading_mode
+        from modiff.attention_probe import preflight_required_attention
 
         normalize_weight_loading_mode(kwargs.get('weight_loading_mode', 'cpu'))
         model_type = kwargs.get("model_type")
+        preflight_required_attention(kwargs.get('attention_backend'), kwargs.get('device'), model_type)
         from modiff.cosmos_safety_contract import COSMOS_SAFETY_MODEL_TYPES
         if model_type in COSMOS_SAFETY_MODEL_TYPES:
             from .cosmos_safety import require_cosmos_safety_runtime
@@ -3572,6 +3574,8 @@ class ModelsLoader(NodeBase):
         _required_model_adapter_identity=None,
         _reviewed_stream_identity=None,
     ):
+        from modiff.attention_probe import preflight_required_attention
+        preflight_required_attention(attention_backend, device, model_type)
         from modiff.artifact_verification import artifact_verification_for_loader
         verification = getattr(self, '_active_artifact_verification', None)
         if verification is None:
@@ -3587,8 +3591,6 @@ class ModelsLoader(NodeBase):
             require_cosmos_safety_runtime()
         runtime_policy = modular_runtime_policy(attention_backend, vae_slicing, vae_tiling, inpaint_compatibility,
                                                 weight_loading_mode)
-        from modules.DiffusersRuntime.main import require_attention_backend
-        require_attention_backend(runtime_policy['attention_backend'], device=device, model_type=model_type)
         if type(trust_remote_code) is not bool:
             raise TypeError("ModelsLoader trust_remote_code must be a JSON boolean.")
         if trust_remote_code:

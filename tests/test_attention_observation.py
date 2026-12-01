@@ -3,6 +3,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -125,6 +126,31 @@ def test_known_legacy_model_refuses_before_weight_resolution(model, monkeypatch)
     runtime.require_attention_backend('auto', device='cpu', model_type=model)
 
 
+def test_unavailable_flash_precedes_qwen_disk_budget_and_owner_eviction(monkeypatch):
+    from modiff.server import WebServer
+    from modules.DiffusersRuntime import main as runtime
+    from modules.ModularDiffusers import loaders
+
+    monkeypatch.setattr(runtime, 'native_flash_attention_available', lambda _: False)
+    def unexpected(*args, **kwargs):
+        pytest.fail('An impossible required provider reached an artifact or capacity check.')
+
+    node = loaders.ModelsLoader('owner')
+    node._active_artifact_verification = SimpleNamespace(check=unexpected)
+    monkeypatch.setattr(node, '_effective_builtin_selector', unexpected)
+    monkeypatch.setattr(loaders, '_prepare_ssd_weight_loading', unexpected)
+    settings = dict(model_type='QwenImageModularPipeline', repo_id={'source': 'hub', 'value': 'Qwen/Qwen-Image'},
+                    device='cuda:0', dtype=torch.bfloat16, attention_backend='_native_flash', weight_loading_mode='ssd_stream')
+    for entry in (node, node.execute):
+        with pytest.raises(runtime.AttentionProviderUnavailable, match='Native flash SDPA'):
+            entry(**settings)
+    server = object.__new__(WebServer)
+    server.node_cache = {'owner': node}
+    with pytest.raises(runtime.AttentionProviderUnavailable, match='Native flash SDPA'):
+        server._prepare_native_owner_runtime_policies({'owner': settings}, 'test', resolved=True)
+    assert server.node_cache['owner'] is node
+
+
 def test_denoiser_requirement_preserves_all_processor_values_on_failure(monkeypatch):
     from modules.DiffusersRuntime import main as runtime
     monkeypatch.setattr(runtime, 'native_cudnn_attention_available', lambda _: True)
@@ -176,3 +202,51 @@ def test_server_owns_provider_choices_and_transient_verification():
     assert server._coerce_runtime_hints({'verifyAttention': True})['verifyAttention'] is True
     with pytest.raises(ValueError, match='boolean'):
         server._coerce_runtime_hints({'verifyAttention': 'true'})
+
+
+def test_host_counters_keep_windows_commit_distinct_from_ram_and_linux_swap(monkeypatch):
+    import psutil
+    from modiff import hardware
+    from modiff.attention_observation import host_resource_measurement, sample_host_resources
+    snapshot = {'source': 'GlobalMemoryStatusEx', 'available_bytes': 256, 'page_file_available_bytes': 700}
+    monkeypatch.setattr(hardware, 'system_memory_snapshot', lambda: snapshot)
+    monkeypatch.setattr(psutil, 'Process', lambda: SimpleNamespace(io_counters=lambda: SimpleNamespace(read_bytes=137)))
+    assert sample_host_resources() == {'physicalAvailable': 256, 'commitAvailable': 700, 'processReadBytes': 137}
+    snapshot['source'] = '/proc/meminfo'
+    assert 'commitAvailable' not in sample_host_resources()
+    assert host_resource_measurement({}, {}) == {}
+    assert host_resource_measurement({'processReadBytes': 1}, {'processReadBytes': 0}) == {}
+
+
+@pytest.mark.parametrize('verify', [False, True])
+def test_optional_run_host_measurements_stay_outside_qualification(tmp_path, monkeypatch, verify):
+    from modiff import attention_observation
+    from modiff.server import WebServer
+    samples = Mock(side_effect=[{'physicalAvailable': 1000, 'commitAvailable': 5000, 'processReadBytes': 10},
+                                {'physicalAvailable': 1200, 'commitAvailable': 4000, 'processReadBytes': 30}])
+    monkeypatch.setattr(attention_observation, 'sample_host_resources', samples)
+    server = WebServer(modules={'unit': {}}, work_dir=str(tmp_path), data_dir=str(tmp_path))
+    server.current_task = {'task_id': 'test-host-counters', 'progress': 0}
+    server.interrupt_flag = False
+    messages = []
+    server.queue_message = messages.append
+    server.execute_node = lambda *_args, **_kwargs: None
+    server._runtime_fingerprint = lambda: {'fingerprint': 'test'}
+    server._runtime_measurement = lambda **_kwargs: {'elapsedSeconds': 1}
+    success = server._record_auto_resource_success = Mock()
+    qualification = server._record_optimization_observations = Mock(return_value=[])
+    server._execute_graph({'sid': 'test', 'paths': [['value']], 'nodes': {
+        'value': {'module': 'modules.Primitive', 'action': 'Value', 'params': {}}},
+        'runtimeHints': {'resourceMode': 'expert', 'verifyAttention': verify}})
+    event = next(message for message in messages if message.get('type') == 'graph_completed')
+    assert event['runtimeMeasurement'] == server.current_task['runtimeMeasurement']
+    assert success.call_args.args[2] == qualification.call_args.args[2] == {'elapsedSeconds': 1}
+    if verify:
+        assert samples.call_count == 2
+        assert event['runtimeMeasurement']['hostResources'] == {
+            'physicalAvailableStartBytes': 1000, 'physicalAvailableEndBytes': 1200,
+            'commitAvailableStartBytes': 5000, 'commitAvailableEndBytes': 4000, 'processReadBytesDelta': 20,
+        }
+    else:
+        samples.assert_not_called()
+        assert 'hostResources' not in event['runtimeMeasurement']

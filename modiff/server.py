@@ -10898,6 +10898,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             total_task_weight = sum(node_weights.values()) or 1
             task_progress = 0.0
             attempt_started_at = time.monotonic()
+            host_start = None
+            if (runtime_hints or {}).get('verifyAttention') is True:
+                from modiff.attention_observation import sample_host_resources
+                host_start = sample_host_resources()
             self._reset_runtime_measurement()
             executed_loops = set()
             execution_index = -1
@@ -11132,6 +11136,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             runtime_measurement = self._runtime_measurement(
                 elapsed_seconds=time.monotonic() - attempt_started_at,
             )
+            host_measurement = {}
+            if host_start is not None:
+                from modiff.attention_observation import host_resource_measurement, sample_host_resources
+                host_measurement = host_resource_measurement(host_start, sample_host_resources())
             self._record_auto_resource_success(runtime_hints, runtime_fingerprint, runtime_measurement)
             optimization_receipts = self._record_optimization_observations(
                 runtime_hints,
@@ -11139,6 +11147,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 runtime_measurement,
                 graph=graph,
             )
+            if host_measurement:
+                # Host availability describes this run; it never enters the
+                # stable optimization qualification or resource-plan identity.
+                runtime_measurement = {**runtime_measurement, 'hostResources': host_measurement}
             if self.current_task:
                 self.current_task.update(
                     {
@@ -15755,6 +15767,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                                                disk_policies=None, disk_inputs=None):
         """Release exact incompatible native ownership on the executor lease."""
         from modiff.modular_runtime_policy import runtime_policy_from_settings
+        from modiff.attention_probe import preflight_required_attention
         from modiff.workflow_auto_lifecycle import release_owner_caches
         from modiff.native_disk_lora import disk_lora_binding_matches, dispatch_inputs, requested_disk_lora_policy
         native_manager = getattr(sys.modules.get('modules.ModularDiffusers'), 'components', None)
@@ -15762,6 +15775,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         records = getattr(self, '_workflow_auto_owner_records', {})
         changed = []
         for node_id, settings in policies.items():
+            preflight_required_attention(settings.get('attention_backend'), settings.get('device'), settings.get('model_type'))
             cached = self.node_cache.get(node_id)
             if cached is None:
                 continue

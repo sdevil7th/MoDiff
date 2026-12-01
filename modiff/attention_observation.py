@@ -10,6 +10,40 @@ _dispatch = ContextVar('modiff_attention_observation', default=None)
 _DENOISERS = ('unet', 'transformer', 'transformer_2', 'prior')
 
 
+def sample_host_resources():
+    """Take an optional host-wide availability and worker I/O sample without tensors."""
+    from modiff.hardware import system_memory_snapshot
+    sample = {}
+    try:
+        memory = system_memory_snapshot()
+        available = memory.get('available_bytes')
+        if type(available) is int and available >= 0:
+            sample['physicalAvailable'] = available
+        commit = memory.get('page_file_available_bytes')
+        if memory.get('source') == 'GlobalMemoryStatusEx' and type(commit) is int and commit >= 0:
+            sample['commitAvailable'] = commit
+    except Exception:
+        log.debug('Could not read host memory counters.', exc_info=True)
+    try:
+        import psutil
+        value = psutil.Process().io_counters().read_bytes
+        if type(value) is int and value >= 0:
+            sample['processReadBytes'] = value
+    except (ImportError, AttributeError, NotImplementedError, OSError):
+        pass
+    except Exception:
+        log.debug('Could not read worker I/O counters.', exc_info=True)
+    return sample
+
+
+def host_resource_measurement(start, end):
+    result = {key + boundary + 'Bytes': sample[key] for boundary, sample in (('Start', start), ('End', end))
+              for key in ('physicalAvailable', 'commitAvailable') if key in sample}
+    if 'processReadBytes' in start and 'processReadBytes' in end and end['processReadBytes'] >= start['processReadBytes']:
+        result['processReadBytesDelta'] = end['processReadBytes'] - start['processReadBytes']
+    return result
+
+
 @contextmanager
 def observe_node(task, node_id, node, module):
     """Record only the executor's actual sampling or an existing cached result."""

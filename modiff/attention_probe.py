@@ -22,6 +22,13 @@ def classify_sdpa_operators(names):
     return sorted({_PROVIDER_OPS[name] for name in names if name in _PROVIDER_OPS})
 
 
+def preflight_required_attention(backend, device, model_type):
+    """Reject an impossible Modular GPU policy before touching resident or disk weights."""
+    if backend in ('_native_flash', '_native_cudnn'):
+        from modules.DiffusersRuntime.main import require_attention_backend
+        require_attention_backend(backend, device=device, model_type=model_type)
+
+
 def normalize_attention_device(device):
     # MoDiff's device registry emits cpu:0. Torch's CPU allocator is unindexed.
     if device == "cpu:0":
@@ -112,6 +119,8 @@ def optional_attention_check(device_name):
     """Expose optional acceleration failures without failing ordinary setup."""
     try:
         return probe_device_attention(device_name)
-    except (ImportError, RuntimeError, ValueError) as exc:
+    except ValueError as exc:
+        return {"scope": "device_probe", "device": device_name, "cases": [], "error": str(exc)}
+    except (ImportError, RuntimeError) as exc:
         return {"scope": "device_probe", "device": device_name, "cases": [],
                 "error": f"Attention check unavailable ({type(exc).__name__})."}

@@ -4550,6 +4550,11 @@ class LoadPipeline(NodeBase):
 
     def __call__(self, **kwargs):
         adapter = _loader_image_pipeline_adapter(kwargs)
+        recipe = kwargs.get("execution_recipe")
+        if isinstance(recipe, dict) and recipe.get("attention_backend"):
+            from modules.DiffusersRuntime.main import require_attention_backend
+            device = recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
+            require_attention_backend(recipe["attention_backend"], device=device, model_type=adapter.pipeline_class)
         validate_image_prompt_adapters(adapter.load_pipeline_class, kwargs.get('image_prompt_adapter'))
         validate_control_components(adapter.load_pipeline_class, kwargs.get('control_components'))
         requested_mode = _loader_image_mode(kwargs, adapter)
@@ -4715,6 +4720,8 @@ class LoadPipeline(NodeBase):
             raise TypeError("Execution Recipe must come from a Diffusers Execution Recipe node.")
         adapter = _loader_image_pipeline_adapter(kwargs)
         pipeline_class_name = adapter.pipeline_class
+        device = execution_recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
+        require_attention_backend(execution_recipe.get("attention_backend"), device=device, model_type=pipeline_class_name)
         validate_denoiser_cache(execution_recipe.get("denoiser_cache"), adapter.load_pipeline_class)
         validate_image_prompt_adapters(adapter.load_pipeline_class, kwargs.get('image_prompt_adapter'))
         validate_control_components(adapter.load_pipeline_class, kwargs.get('control_components'))
@@ -4727,8 +4734,6 @@ class LoadPipeline(NodeBase):
         model_id = repo_value(model_selection)
         model_source = model_selection["source"]
         dtype = str_to_dtype(kwargs.get("dtype") or "bfloat16")
-        device = execution_recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
-        require_attention_backend(execution_recipe.get("attention_backend"), device=device, model_type=pipeline_class_name)
         revision = resolve_image_pipeline_revision(model_selection, kwargs.get("revision"))
         conditioning_selection, conditioning_revision = _loader_conditioning_selection(adapter, kwargs)
         auto_offload = bool(kwargs.get("auto_offload", True))
