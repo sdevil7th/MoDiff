@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from modiff.NodeBase import NodeBase
+from modiff.attention_observation import sample_pipeline
 from modiff.diffusers_offload import (
     OFFLOAD_MODE_GROUP_CPU,
     OFFLOAD_MODE_GROUP_DISK,
@@ -2281,7 +2282,7 @@ class Generate(NodeBase):
             total_steps=call_kwargs["num_inference_steps"],
         )
         self._record_audio_call_inputs(call_kwargs, invocation, source_sample_rate=sample_rate)
-        result = pipeline(**call_kwargs)
+        result = sample_pipeline(pipeline, **call_kwargs)
         audio = output_to_audio_object(result, sample_rate=sample_rate)
         if task_type == "continuation" and kwargs.get("return_continuation_tail", True):
             audio = crop_tail(audio, source_duration, invocation.extension_seconds)
@@ -2351,7 +2352,8 @@ class Generate(NodeBase):
         self._record_audio_call_inputs(common_kwargs, invocation)
         if invocation.adapter.generation_kind == "stable_audio":
             with _stable_audio_terminal_noise(getattr(pipeline, "scheduler", None)):
-                result = pipeline(
+                result = sample_pipeline(
+                    pipeline,
                     **common_kwargs,
                     audio_start_in_s=0,
                     audio_end_in_s=invocation.duration_seconds,
@@ -2365,7 +2367,8 @@ class Generate(NodeBase):
             sample_rate = int(getattr(vae, "sampling_rate", None) or configured_rate or 44100)
             audio_variations = output_to_audio_objects(result, sample_rate)
         elif invocation.adapter.generation_kind == "longcat_audio_dit":
-            result = pipeline(
+            result = sample_pipeline(
+                pipeline,
                 **common_kwargs,
                 audio_duration_s=invocation.duration_seconds,
                 callback_on_step_end=self.pipe_callback,
@@ -2374,7 +2377,8 @@ class Generate(NodeBase):
             sample_rate = int(getattr(pipeline, "sample_rate", None) or 24000)
             audio_variations = output_to_audio_objects(result, sample_rate)
         elif invocation.adapter.generation_kind == "audioldm2":
-            result = pipeline(
+            result = sample_pipeline(
+                pipeline,
                 **common_kwargs,
                 audio_length_in_s=invocation.duration_seconds,
                 num_waveforms_per_prompt=int(invocation.controls["waveforms"]),

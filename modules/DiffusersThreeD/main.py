@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Any
 
 from modiff.NodeBase import NodeBase
+from modiff.attention_observation import sample_pipeline
 from modiff.diffusers_offload import (
     OFFLOAD_MODE_GROUP_CPU,
     OFFLOAD_MODE_GROUP_DISK,
@@ -649,7 +650,7 @@ class GenerateRenderedArtifact(NodeBase):
             "return_dict": True,
         }
         call_kwargs["prompt" if adapter.input_kind == "text" else "image"] = conditioned_input
-        result = pipeline(**call_kwargs)
+        result = sample_pipeline(pipeline, **call_kwargs)
         images = getattr(result, "images", None)
         if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], list):
             raise ValueError("Shap-E did not return one rendered-orbit frame sequence.")

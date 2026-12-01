@@ -52,6 +52,10 @@ ATTENTION_COMPONENTS = (
     "controlnet",
     "prior",
 )
+HUB_ATTENTION_BACKENDS = frozenset(name for name in ATTENTION_BACKENDS if name.endswith('_hub'))
+HUB_ATTENTION_UNAVAILABLE = (
+    "No immutable Hub attention binary has been qualified for this backend. Select auto attention."
+)
 _TORCH_SDPA_LOCK = threading.RLock()
 
 SAFETENSORS_DTYPE_BYTES = {
@@ -355,13 +359,39 @@ def native_flash_attention_available(torch_module: Any) -> bool:
         return False
 
 
-def require_attention_backend(backend: str) -> None:
-    if backend != "_native_flash":
+def native_cudnn_attention_available(torch_module: Any) -> bool:
+    cudnn = getattr(getattr(torch_module, "backends", None), "cudnn", None)
+    available = getattr(cudnn, "is_available", None)
+    return bool(not getattr(getattr(torch_module, "version", None), "hip", None) and callable(available) and available())
+
+
+class AttentionProviderUnavailable(RuntimeError):
+    modiff_error_code = "attention_provider_unavailable"
+    modiff_category = "configuration"
+    modiff_recovery_hint = "Choose Automatic in the active attention setting or select a compatible model and GPU."
+
+
+def require_attention_backend(backend: str, *, device=None, model_type=None) -> None:
+    if backend in HUB_ATTENTION_BACKENDS:
+        # The installed kernels package is a client, not a reviewed executable
+        # artifact. Diffusers otherwise resolves a version range at model load.
+        raise AttentionProviderUnavailable(HUB_ATTENTION_UNAVAILABLE)
+    if backend not in {"_native_flash", "_native_cudnn"}:
         return
     import torch
 
-    if not native_flash_attention_available(torch):
-        raise RuntimeError("Native flash SDPA is unavailable in this Torch build. Select auto attention.")
+    if device is not None and str(device).split(':')[0] != 'cuda':
+        raise AttentionProviderUnavailable(f"{backend} requires a GPU device. Select auto attention or a compatible device.")
+    if backend == "_native_flash" and not native_flash_attention_available(torch):
+        raise AttentionProviderUnavailable("Native flash SDPA is unavailable in this Torch build. Select auto attention.")
+    if backend == "_native_cudnn" and not native_cudnn_attention_available(torch):
+        raise AttentionProviderUnavailable("NVIDIA cuDNN attention requires a CUDA build with cuDNN. Select auto attention.")
+    if model_type in {"StableDiffusionPipeline", "StableDiffusionImg2ImgPipeline", "StableDiffusionInpaintPipeline",
+                      "StableDiffusionXLPipeline", "StableDiffusionXLImg2ImgPipeline", "StableDiffusionXLInpaintPipeline",
+                      "StableDiffusionXLModularPipeline", "SanaSprintPipeline", "SanaSprintImg2ImgPipeline"}:
+        raise AttentionProviderUnavailable(
+            f"{model_type} uses attention processors without a Diffusers backend selector. Select auto attention."
+        )
 
 
 def _dispatcher_attention_processors(component: Any) -> list[Any]:
@@ -410,13 +440,32 @@ def apply_attention_backend(pipeline: Any, backend: str, components: Any = None)
     require_attention_backend(requested)
 
     requested_components = _string_list(components)
-    candidate_names = requested_components or list(ATTENTION_COMPONENTS)
+    strict_native = requested in {"_native_flash", "_native_cudnn"}
+    candidate_names = requested_components or [
+        name for name in ATTENTION_COMPONENTS if not strict_native or name != "controlnet"
+    ]
     applied = []
     reset = []
     unsupported = []
     seen = set()
     registry_default = None
+    prior_processors = []
     try:
+        if strict_native:
+            # Preflight every requested component before changing even the first
+            # expert. A partially configured dual-denoiser pipeline cannot
+            # satisfy a required provider.
+            for name in candidate_names:
+                component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name, None)
+                if component is None:
+                    if name in requested_components:
+                        raise AttentionProviderUnavailable(f"Required attention component {name!r} is absent. Select auto attention.")
+                    continue
+                processors = _dispatcher_attention_processors(component)
+                if not callable(getattr(component, "set_attention_backend", None)) or not processors:
+                    raise AttentionProviderUnavailable(f"Attention backend {requested!r} cannot be required for {name}; "
+                                                       "its processors have no compatible Diffusers dispatcher. Select auto attention.")
+                prior_processors.extend((processor, processor._attention_backend) for processor in processors)
         for name in candidate_names:
             component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name, None)
             if component is None or id(component) in seen:
@@ -463,12 +512,20 @@ def apply_attention_backend(pipeline: Any, backend: str, components: Any = None)
                 raise RuntimeError(f"Could not apply attention backend {requested!r} to {name}: {exc}") from exc
             applied.append(name)
 
+        for name in applied + reset:
+            component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name)
+            component._modiff_requested_attention = requested
+
         if requested != "auto" and not applied:
             raise RuntimeError(
                 f"Attention backend {requested!r} could not be applied because the selected pipeline components "
                 "have no compatible attention processors that honor the Diffusers dispatcher. "
                 "Select auto attention for this model."
             )
+    except Exception:
+        for processor, previous in prior_processors:
+            processor._attention_backend = previous
+        raise
     finally:
         # ``reset_attention_backend`` in the pinned Diffusers revision clears
         # model processors but does not restore the registry.  Explicit
@@ -1007,7 +1064,7 @@ def loader_runtime_options(
     if not isinstance(recipe, dict):
         raise TypeError("Execution Recipe must come from a Diffusers Execution Recipe node.")
     device = str(recipe.get("device") or kwargs.get("device") or default_device)
-    require_attention_backend(str(recipe.get("attention_backend") or "auto"))
+    require_attention_backend(str(recipe.get("attention_backend") or "auto"), device=device)
     recipe_offload = recipe.get("offload_mode")
     auto_offload = bool(kwargs.get("auto_offload", True))
     if recipe_offload is not None:
@@ -1358,10 +1415,10 @@ def build_runtime_capabilities(
 
     flash_attn_available = backend == "cuda" and package_available("flash_attn")
     flash_attn_3_available = vendor == "nvidia" and package_available("flash_attn_interface")
-    hub_kernels_available = vendor == "nvidia" and package_available("kernels")
     sage_available = backend == "cuda" and package_available("sageattention")
     xformers_available = vendor == "nvidia" and package_available("xformers")
     native_flash_available = backend == "cuda" and native_flash_attention_available(torch_module)
+    native_cudnn_available = vendor == "nvidia" and native_cudnn_attention_available(torch_module)
     attention = {
         "native": {"available": True, "reason": "PyTorch SDPA fallback"},
         "_native_math": {"available": True, "reason": "Portable PyTorch math fallback"},
@@ -1378,8 +1435,9 @@ def build_runtime_capabilities(
             "reason": "PyTorch memory-efficient SDPA" if backend == "cuda" else "Requires a CUDA/ROCm torch backend",
         },
         "_native_cudnn": {
-            "available": vendor == "nvidia",
-            "reason": "NVIDIA cuDNN attention" if vendor == "nvidia" else "Requires NVIDIA CUDA",
+            "available": native_cudnn_available,
+            "reason": ("NVIDIA cuDNN is present; verify the selected workload."
+                       if native_cudnn_available else "Requires NVIDIA CUDA with cuDNN."),
         },
         "flex": {
             "available": backend == "cuda" and bool(flex_compiler.get("available")),
@@ -1403,22 +1461,8 @@ def build_runtime_capabilities(
             "available": flash_attn_available,
             "reason": "flash-attn variable-length kernels detected" if flash_attn_available else "Requires flash-attn",
         },
-        "flash_hub": {
-            "available": hub_kernels_available,
-            "reason": "Hugging Face Hub kernels runtime detected" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
-        },
-        "flash_varlen_hub": {
-            "available": hub_kernels_available,
-            "reason": "Hugging Face variable-length kernels are available" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
-        },
-        "flash_4_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": (
-                "FlashAttention 4 Hub kernels are available on Hopper/Blackwell"
-                if hub_kernels_available and capability and capability >= (9, 0)
-                else "Requires Hub kernels and NVIDIA compute capability 9.0 or newer"
-            ),
-        },
+        **{name: {"available": False, "reason": HUB_ATTENTION_UNAVAILABLE}
+           for name in sorted(HUB_ATTENTION_BACKENDS)},
         "_flash_3": {
             "available": flash_attn_3_available,
             "reason": "FlashAttention 3 interface detected" if flash_attn_3_available else "Requires the FlashAttention 3 interface on NVIDIA Hopper",
@@ -1426,14 +1470,6 @@ def build_runtime_capabilities(
         "_flash_varlen_3": {
             "available": flash_attn_3_available,
             "reason": "FlashAttention 3 variable-length interface detected" if flash_attn_3_available else "Requires the FlashAttention 3 interface on NVIDIA Hopper",
-        },
-        "_flash_3_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": "FlashAttention 3 Hub kernels are available" if hub_kernels_available else "Requires Hub kernels on NVIDIA Hopper",
-        },
-        "_flash_3_varlen_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": "FlashAttention 3 variable-length Hub kernels are available" if hub_kernels_available else "Requires Hub kernels on NVIDIA Hopper",
         },
         "sage": {
             "available": sage_available,
@@ -1444,10 +1480,6 @@ def build_runtime_capabilities(
                 if backend == "cuda"
                 else "Requires a CUDA/ROCm torch backend"
             ),
-        },
-        "sage_hub": {
-            "available": hub_kernels_available,
-            "reason": "SageAttention Hub kernels are available" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
         },
         "sage_varlen": {
             "available": sage_available,

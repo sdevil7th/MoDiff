@@ -1209,7 +1209,8 @@ class Denoise(NodeBase):
         self._active_pipeline = self._pipeline
         self._publish_initial_denoise_progress(num_inference_steps)
         try:
-            node_outputs = self._pipeline(**node_kwargs, output=pipeline_output_names)
+            from modiff.attention_observation import sample_pipeline
+            node_outputs = sample_pipeline(self._pipeline, **node_kwargs, output=pipeline_output_names)
         except ValueError as e:
             self.notify(str(e), variant="error", persist=False, autoHideDuration=MESSAGE_DURATION)
             raise

@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image
 
 from modiff.config import CONFIG
+from modiff.attention_observation import observe_denoiser
 from modiff.NodeBase import NodeBase
 from modiff.diffusers_offload import OFFLOAD_MODE_MODEL_CPU, apply_pipeline_offload
 from modiff.model_artifact_catalog import IMMUTABLE_HUB_REVISION, catalog_revision, require_catalog_revision
@@ -3083,7 +3084,8 @@ class Generate(WanVACEGenerate):
         handler = getattr(self, handler_name, None) if handler_name else None
         if not callable(handler):
             raise RuntimeError(f"No execution handler is registered for video adapter {adapter.pipeline_class}.")
-        return handler(pipeline, adapter, mode, kwargs)
+        with observe_denoiser(pipeline):
+            return handler(pipeline, adapter, mode, kwargs)
 
     def _execute_wan_vace(
         self,

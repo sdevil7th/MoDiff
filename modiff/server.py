@@ -1826,6 +1826,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "runtimeFingerprint": self.current_task.get("runtimeFingerprint"),
             "resourceCandidateId": self.current_task.get("resourceCandidateId"),
             "runtimeMeasurement": self.current_task.get("runtimeMeasurement"),
+            **({"attentionObservations": self.current_task["attentionObservations"]}
+               if "attentionObservations" in self.current_task else {}),
             "deterministicMode": self.current_task.get("deterministicMode"),
             **self._current_run_identity_payload(),
             **self._run_navigation_payload(runtime_hints),
@@ -1906,6 +1908,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "runtimeFingerprint": self.current_task.get("runtimeFingerprint"),
             "resourceCandidateId": self.current_task.get("resourceCandidateId"),
             "runtimeMeasurement": self.current_task.get("runtimeMeasurement"),
+            **({"attentionObservations": self.current_task["attentionObservations"]}
+               if "attentionObservations" in self.current_task else {}),
             "runtimePreparation": self.current_task.get("runtimePreparation"),
             **self._current_run_identity_payload(),
             # Retain navigation metadata with recent runs as well as the live
@@ -3002,6 +3006,11 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 if "optionsSource" not in field_definition:
                     normalized = str(field_name or "").strip().lower()
                     if self._runtime_device_field(field_name):
+                        field_definition["runtimeOptions"] = "choices"
+                    elif normalized == "attention_backend" and {"inherit", "_native_flash", "_native_cudnn"} <= {
+                        option.get("value") for option in option_descriptors if isinstance(option, dict)
+                    }:
+                        # The installed Modular loader owns its provider list, including on saved cards.
                         field_definition["runtimeOptions"] = "choices"
                     elif normalized == "weight_loading_mode" and any(
                         option.get("value") == "ssd_stream" for option in option_descriptors if isinstance(option, dict)
@@ -7470,12 +7479,15 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "workflowSnapshot",
             "nodeId",
             "maxRuntimeSeconds",
+            "verifyAttention",
             "autoFieldOverrides",
             "optimizationQualificationForm",
             "studioExecutionSpec",
             "controlledGraphContracts",
         }
         hints = {key: value.get(key) for key in allowed if key in value}
+        if 'verifyAttention' in hints and type(hints['verifyAttention']) is not bool:
+            raise ValueError('verifyAttention must be a boolean.')
         if "executionPurpose" in value:
             hints["executionPurpose"] = execution_purpose
         if "workflowAutoPlan" in hints:
@@ -10733,6 +10745,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         while True:
             if self.current_task:
                 self.current_task["attempt_index"] = attempt_index
+                self.current_task.pop("attentionObservations", None)
                 self.current_task["progress"] = 0
             runtime_hints = deepcopy(base_runtime_hints) if base_runtime_hints else None
             active_retry_plan = (
@@ -11147,6 +11160,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     "task_id": self.current_task.get("task_id") if self.current_task else None,
                     **self._current_run_identity_payload(),
                     "executionTime": time.time() - graph_execution_time,
+                    **({"attentionObservations": self.current_task["attentionObservations"]}
+                       if self.current_task and "attentionObservations" in self.current_task else {}),
                     "runtimeFingerprint": runtime_fingerprint,
                     "deterministicMode": deterministic_receipt,
                     "runtimeHints": runtime_hints,
@@ -11742,7 +11757,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 if component_context is not None:
                     args['_reviewed_component_lora_identity'] = component_context.signature
             try:
-                self.node_cache[id](**args)
+                from modiff.attention_observation import observe_node
+                with observe_node(input_task, id, self.node_cache[id], module):
+                    self.node_cache[id](**args)
             finally:
                 if (module, action) == ('modules.ModularDiffusers', 'ModelsLoader'):
                     self.node_cache[id]._selected_component_lora_context = None

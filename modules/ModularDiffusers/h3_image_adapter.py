@@ -95,7 +95,8 @@ def execute_image_stage(node, values):
     node.record_generation_inputs(consumed)
     # The pinned public blocks getter returns a copy; instrument the tree the
     # ordinary ModularPipeline call actually executes, then restore its methods.
-    with workflow_stage_progress(node, pipeline._blocks):
+    from modiff.attention_observation import observe_denoiser
+    with workflow_stage_progress(node, pipeline._blocks), observe_denoiser(pipeline, sampling=node.stage == "denoise"):
         state = pipeline(**arguments, **({'state': state} if state is not None else {}))
     if getattr(node, '_interrupt', False):
         raise InterruptedError('Image workflow interrupted after the current stage.')

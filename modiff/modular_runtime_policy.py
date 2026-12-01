@@ -28,8 +28,8 @@ def normalize_modular_runtime_policy(
         attention_backend = 'inherit'
     if not isinstance(attention_backend, str):
         raise TypeError('Native Modular attention must be a declared backend string.')
-    if attention_backend not in {'inherit', 'auto', 'native', '_native_math'}:
-        raise ValueError('Native Modular attention must be inherit, auto, native, or _native_math.')
+    if attention_backend not in {'inherit', 'auto', 'native', '_native_math', '_native_flash', '_native_cudnn'}:
+        raise ValueError('Select a declared Modular attention provider or Automatic.')
     for name, value in (('vae_slicing', vae_slicing), ('vae_tiling', vae_tiling)):
         if value is not None and type(value) is not bool:
             raise TypeError(f'{name} must be an explicit boolean or unset.')

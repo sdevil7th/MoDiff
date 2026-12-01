@@ -145,10 +145,10 @@ def inspect_execution_recipe_controls(nodes, loader_id, literal):
             return default
         return literal(nodes, recipe_id, field)
 
-    # The eager native/math paths retain ordinary SDPA behavior. Other kernels,
-    # placement, compilation and caches need their separate accepted recipes.
+    # These settings use the installed Torch SDPA implementation. The loader
+    # validates explicit providers for its device and denoiser before sampling.
     attention_backend = str(control('attention_backend', 'auto') or 'auto')
-    if attention_backend not in {'auto', 'native', '_native_math'}:
+    if attention_backend not in {'auto', 'native', '_native_math', '_native_flash', '_native_cudnn'}:
         raise ValueError('The connected attention backend has no accepted workflow Auto recipe; select Custom memory to preserve it.')
     for field in ('regional_compile', 'layerwise_casting', 'channels_last'):
         if bool(control(field, False)):

@@ -266,7 +266,8 @@ class _OfficialWorkflowBlockMixin:
         # Instrument the actual owned loop tree, not the public authoring copy.
         # The shared bridge also preserves Stop and restores overrides on errors.
         from .progress import modular_loop_progress
-        with modular_loop_progress(self, pipeline):
+        from modiff.attention_observation import observe_denoiser
+        with modular_loop_progress(self, pipeline), observe_denoiser(pipeline, sampling=self.stage == "denoise"):
             return pipeline(**kwargs)
 
     def _prepare_pipeline(self, *, pipeline_components, pipeline_class, workflow_id, block_path):

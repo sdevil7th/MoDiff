@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
+from modiff.attention_observation import sample_pipeline
 from modiff.NodeBase import NodeBase
 from modules.DiffusersImage.call_inputs import (
     CALL_INPUT_ADDITIONS, CALL_INPUT_DEFAULTS, CALL_INPUT_PARAMS, PIPELINE_CALL_INPUTS, apply_call_inputs, normalize_call_inputs,
@@ -4232,7 +4233,7 @@ class FluxReduxPipelineBundle:
             base_kwargs["callback_on_step_end"] = callback_on_step_end
         if callback_on_step_end_tensor_inputs is not None:
             base_kwargs["callback_on_step_end_tensor_inputs"] = callback_on_step_end_tensor_inputs
-        return self.base(**base_kwargs)
+        return sample_pipeline(self.base, **base_kwargs)
 
 
 class ImagePromptAdapter(NodeBase):
@@ -4703,6 +4704,7 @@ class LoadPipeline(NodeBase):
             apply_execution_recipe_to_pipeline,
             assert_runtime_quantization_full_residency,
             enable_parallel_weight_loading,
+            require_attention_backend,
         )
 
         execution_recipe = kwargs.get("execution_recipe")
@@ -4724,6 +4726,7 @@ class LoadPipeline(NodeBase):
         model_source = model_selection["source"]
         dtype = str_to_dtype(kwargs.get("dtype") or "bfloat16")
         device = execution_recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
+        require_attention_backend(execution_recipe.get("attention_backend"), device=device, model_type=pipeline_class_name)
         revision = resolve_image_pipeline_revision(model_selection, kwargs.get("revision"))
         conditioning_selection, conditioning_revision = _loader_conditioning_selection(adapter, kwargs)
         auto_offload = bool(kwargs.get("auto_offload", True))
@@ -5165,7 +5168,7 @@ class UnconditionalGenerate(NodeBase):
         self._active_pipeline = pipeline
         try:
             record_image_call_inputs(self, values, call_kwargs, adapter)
-            result = pipeline(**call_kwargs)
+            result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None
         images = getattr(result, "images", result)
@@ -5283,7 +5286,7 @@ class PredictMap(NodeBase):
         self._active_pipeline = pipeline
         try:
             record_image_call_inputs(self, values, call_kwargs, adapter)
-            result = pipeline(**call_kwargs)
+            result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None
         prediction = result.get("prediction") if isinstance(result, dict) else getattr(result, "prediction", None)
@@ -5552,7 +5555,7 @@ class Generate(NodeBase):
         self._active_pipeline = pipeline
         try:
             with adapter.prompt_encoding_context(pipeline):
-                result = pipeline(**call_kwargs)
+                result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None
         return _image_or_latent_result(result, {**values, 'width': call_kwargs['width'], 'height': call_kwargs['height']})
@@ -5619,7 +5622,7 @@ class Edit(Generate):
         self._active_pipeline = pipeline
         try:
             with adapter.prompt_encoding_context(pipeline), adapter.edit_latent_dtype_context(pipeline):
-                result = pipeline(**call_kwargs)
+                result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None
         return _image_or_latent_result(result, values)

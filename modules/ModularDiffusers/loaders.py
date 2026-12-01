@@ -2885,7 +2885,7 @@ class ModelsLoader(NodeBase):
         "device": {"label": "Device", "type": "string", "value": DEFAULT_DEVICE, "options": DEVICE_LIST},
         "attention_backend": {
             "label": "Attention Backend", "type": "string", "default": "inherit",
-            "options": ["inherit", "auto", "native", "_native_math"],
+            "options": ["inherit", "auto", "native", "_native_math", "_native_flash", "_native_cudnn"],
             "description": "Inherit preserves existing native component defaults; explicit choices use the ordinary Diffusers attention API.",
         },
         "vae_slicing": {
@@ -3587,6 +3587,8 @@ class ModelsLoader(NodeBase):
             require_cosmos_safety_runtime()
         runtime_policy = modular_runtime_policy(attention_backend, vae_slicing, vae_tiling, inpaint_compatibility,
                                                 weight_loading_mode)
+        from modules.DiffusersRuntime.main import require_attention_backend
+        require_attention_backend(runtime_policy['attention_backend'], device=device, model_type=model_type)
         if type(trust_remote_code) is not bool:
             raise TypeError("ModelsLoader trust_remote_code must be a JSON boolean.")
         if trust_remote_code:

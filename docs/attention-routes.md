@@ -1,0 +1,29 @@
+# Attention selection and run evidence
+
+The attention setting belongs to the denoiser's model loader or its connected execution recipe. **Automatic** delegates compatible calls to the installed runtime. **Use pipeline setting** preserves the Modular component's existing policy. Choosing a required provider saves its identity with the graph. Hardware availability belongs to the worker that executes it.
+
+| Route | Selection and scope | What verification can show |
+| --- | --- | --- |
+| Modular Diffusers Denoise and reviewed whole-workflow sampling stages, including H3 Image | ModelsLoader supports inherit, automatic, native SDPA, math, PyTorch native Flash and NVIDIA cuDNN. An explicit provider needs compatible Diffusers processors in the selected denoiser. | First forward of each exercised UNet, transformer, second transformer or prior. Components unused by a conditional route have no observation. |
+| Direct Diffusers image and video, including separate encoding and sampling stages | A connected Diffusers Execution Recipe supplies attention. The loader applies provider selection to its model and leaves an existing recipe authoritative. | Actual sampling in the image or video adapter. Prompt encoding, video/audio encoding, VAE decode, upscaling and composed output are outside this scope. |
+| Direct Diffusers audio and 3D | These loaders also accept execution recipes. A supported diffusion denoiser uses the same provider validation. Other component architectures may lack a controllable processor. | First forward on a recognized denoiser component. Audio decoding, vocoding and 3D rendering are outside the trace. |
+| Older Diffusers processors | A direct PyTorch SDPA call can run in Automatic. Known SD/SDXL and Sana Sprint routes reject an unsupported explicit native selection before model materialization. Other models check their loaded processor contract. Mochi's separately reviewed math mode retains its own scoped implementation. | Verification can identify the ATen implementation of a direct SDPA call. A successful automatic observation does not grant the model a provider selector. |
+| Transformers tasks, prompt upsamplers and text or vision encoders | Each reviewed loader owns its existing library policy, including the model-specific ROCm vision policy. A denoiser-level selection has no authority over these components. | No denoiser provider claim for these stages. |
+| Custom nodes, dynamic custom Modular blocks and execution outside the reviewed adapters | The node's reviewed implementation owns its behavior. | No generic denoiser observation. |
+
+## Providers
+
+Native Flash and cuDNN are separate Torch providers. A required native provider constrains compatible Diffusers processors on every targeted denoiser, including the second expert when present. Explicit component lists in Expert recipes retain their scope. The loader rejects an incompatible device, build or known model. An input-specific restriction can surface at its first attention call. For example, the pinned Diffusers native Flash function rejects an explicit attention mask. Switching to Automatic allows the runtime to handle that input.
+
+External flash-attn, SageAttention, xFormers and other local Expert selections retain their individual package and processor requirements. Package detection alone does not establish successful execution. A Hub provider additionally needs a reviewed, immutable executable artifact for that runtime. MoDiff refuses the currently offered Hub provider IDs before Diffusers can fetch a floating kernel release. Installing the kernels client does not supply that artifact.
+
+## Receipt
+
+Queue the graph with the optional boolean `runtimeHints.verifyAttention`. The hint stays outside the node's argument and cache identities. The worker adds `attentionObservations` to the existing terminal task and `graph_completed` event when it has evidence. Read it through `GET /runs/{task_id}` under `task.attentionObservations`.
+
+- `nodeId`, `stage` and `component` identify the executed sampler and denoiser component. `requested` identifies the component policy where known.
+- `status: observed` means a recognized implementation-specific ATen operator actually ran. `providers` lists every recognized provider in the covered forward. `coverage: first_forward` limits the claim to that invocation. A mixed list does not establish why dispatch differed.
+- `status: unverified` means the profiler could not identify a provider. Coverage distinguishes an opaque first forward from a component with no trace. Compiled and custom operators can be opaque. An ordinary fresh run without verification also has no measured provider.
+- `status: cached` identifies exact node-output reuse. `sourceTaskId` points to the original retained execution when available. No sampling occurs during reuse and `providers` is empty.
+
+Observation uses CPU-side operator events inside the first real denoiser forward. It saves no tensors or trace files, stops observing after that forward, and removes its hooks on success, failure or cancellation. A task retains up to 128 compact component observations for the final attempt. Older history entries retain their original evidence. Device checks, compilation probes and cache measurements are separate from these run observations.

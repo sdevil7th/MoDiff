@@ -400,7 +400,8 @@ def encode(owner, strategy, normalized_values):
 def denoise(owner, strategy, encoding, normalized_values, callback_kwargs):
     import torch
     encoding = require_encoding(owner, strategy, encoding, normalized_values)
-    with torch.no_grad():
+    from modiff.attention_observation import observe_denoiser
+    with torch.no_grad(), observe_denoiser(owner):
         latent = strategy.denoise(owner, encoding, normalized_values, callback_kwargs)
     require_encoding(owner, strategy, encoding, normalized_values)
     frozen, _stamps, _logical, _copied = _freeze_material({'latent': latent})
