@@ -930,6 +930,26 @@ print(json.dumps({{'backend': backend, 'device': device, 'torch': torch.__versio
 """
 
 
+def _installer_attention_check(python, device, environment):
+    """Keep the optional driver/profiler check outside the required install smoke."""
+    command = [
+        str(python), "-c",
+        "import json, sys; from modiff.attention_probe import optional_attention_check; "
+        "print(json.dumps(optional_attention_check(sys.argv[1])))",
+        device,
+    ]
+    probe = _command(command, timeout=60, env=environment)
+    if probe["returncode"] == 0:
+        try:
+            record = json.loads(probe["stdout"].strip().splitlines()[-1])
+            if isinstance(record, dict) and record.get("scope") == "device_probe":
+                return record
+        except (IndexError, ValueError):
+            pass
+    return {"scope": "device_probe", "device": device, "cases": [],
+            "error": "The optional attention check did not complete."}
+
+
 def _profile_package_script(profile: str) -> str:
     """Return an isolated validation script for profile package policy."""
     specification = load_manifest()["profiles"][profile]
@@ -1062,6 +1082,8 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
     requirement = Path(plan["requirements"])
     runtime_contract = runtime_contract_paths(requirement)
     smoke_result = json.loads(smoke["stdout"].strip().splitlines()[-1])
+    if smoke_result.get("backend") in {"cuda", "rocm"}:
+        smoke_result["attentionCheck"] = _installer_attention_check(python, smoke_result["device"], smoke_environment)
     state = {
         "schema_version": 1,
         "profile": plan["profile"],

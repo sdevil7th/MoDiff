@@ -1503,6 +1503,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/runtime/resources", self.runtime_resources),
                 web.get("/runtime/options", self.runtime_options),
                 web.get("/runtime/optimizations", self.runtime_optimizations),
+                web.post("/runtime/attention-check", self.runtime_attention_check),
                 web.post("/runtime/optimizations/install", self.runtime_optimization_install),
                 web.get("/runtime/optimizations/jobs/{job_id}", self.runtime_optimization_job),
                 web.post(
@@ -13820,6 +13821,28 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 ),
             }
         )
+
+    async def runtime_attention_check(self, request):
+        from modiff.attention_probe import normalize_attention_device, probe_device_attention
+
+        async def busy():
+            return web.json_response({"error": True, "message": "Wait for the active run before checking attention."}, status=409)
+
+        if self.current_task or self.queued_tasks:
+            return await busy()
+        try:
+            body = await self._strict_runtime_control_json(request, allowed={"device"}, required={"device"}, max_bytes=128)
+            device = normalize_attention_device(body["device"])
+
+            async def check():
+                return web.json_response(await asyncio.to_thread(probe_device_attention, device))
+
+            return await self._with_node_cache_lease(check, busy_operation=busy)
+        except ValueError as exc:
+            return web.json_response({"error": True, "message": str(exc)}, status=400)
+        except (RuntimeError, ImportError):
+            logger.exception("Attention device check failed")
+            return web.json_response({"error": True, "message": "The execution worker could not complete the attention check."}, status=503)
 
     async def runtime_optimization_probe(self, request):
         if self.current_task:

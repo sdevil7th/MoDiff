@@ -226,6 +226,38 @@ the Torch-2.8-compatible release rather than resolving the newest xFormers
 package. FlashAttention is source-built because upstream does not publish one
 wheel that safely covers every supported MoDiff CUDA/ROCm combination.
 
+### Check which attention provider ran
+
+In **Model Setup → Runtime settings**, choose a device and open **Attention**.
+Automatic lets the selected model and its runtime dispatch compatible operations.
+An imported workflow can inherit the pipeline setting. If an execution recipe
+supplies the setting through a connection, edit it at its source.
+
+| Question | Evidence |
+| --- | --- |
+| Can this worker execute the operation? | Check the device. MoDiff compares a fixed input with math attention both with and without an additive mask. The result gives the measured provider, Torch build and input shape. |
+| Which provider did this model use? | Select **Verify on next run** and execute the workflow. Run details record the observed providers from the first forward of each participating, instrumented denoiser. An exact output reuse points to the original run. |
+| Can I require a particular backend? | Select a reviewed exact provider on a route that supports enforcement. Native PyTorch Flash, NVIDIA cuDNN, the external FlashAttention package and a Hub kernel have different runtime requirements. A strict refusal gives the user a choice to change policy. |
+
+The sampler may dispatch differently for another mask, sequence length, dtype or
+processor. A device test does not measure a complete model. An unrecognized or
+opaque operation leaves the provider unverified. The check runs on the selected
+worker and does not install a compiler, kernel package or model. Triton compilation
+has its own independent check.
+
+The guided NVIDIA and ROCm installers record the small attention check under
+`smoke.attentionCheck` in their environment marker. An unavailable optional
+provider leaves a successful base installation usable. To run the same diagnostic
+after either guided or native uv setup, use the installed interpreter:
+
+```powershell
+.venv/Scripts/python.exe -m modiff.preflight --attention-device cuda:0 --json
+```
+
+```bash
+./scripts/with-runtime-env.sh .venv/bin/python -m modiff.preflight --attention-device cuda:0 --json
+```
+
 The reviewed Diffusers pin removed its old `aiter` attention-backend name and
 replaced it upstream with `aiter_fa2_hub`. MoDiff exposes neither name: the old
 name no longer has an implementation at the pin, while the replacement resolves

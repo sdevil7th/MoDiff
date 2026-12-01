@@ -317,13 +317,31 @@ def main():
     parser.add_argument("--check-port", type=int, default=None, help="Server port to check. Defaults to config.ini or 8088.")
     parser.add_argument("--fail-on-error", action="store_true", help="Exit nonzero if required checks fail.")
     parser.add_argument("--full", action="store_true", help="Import recommended and optional packages too. This can be slow.")
+    parser.add_argument("--attention-device", metavar="DEVICE",
+                        help="Measure attention on this CPU or CUDA/ROCm device, e.g. cuda:0.")
     args = parser.parse_args()
 
     report = build_report(args)
+    if args.attention_device is not None:
+        from modiff.attention_probe import normalize_attention_device, optional_attention_check
+        try:
+            device = normalize_attention_device(args.attention_device)
+        except ValueError as exc:
+            parser.error(str(exc))
+        report["attentionCheck"] = optional_attention_check(device)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         print_human(report)
+        if "attentionCheck" in report:
+            check = report["attentionCheck"]
+            print(f"Attention check on {check['device']}")
+            if check.get("error"):
+                print(check["error"])
+            for case in check["cases"]:
+                mask = "additive mask" if case["masked"] else "unmasked"
+                detail = ", ".join(case["providers"]) or case["reason"]
+                print(f"  {case['requested']} ({mask}): {case['status']} — {detail}")
 
     if args.fail_on_error and report["error"]:
         return 2
