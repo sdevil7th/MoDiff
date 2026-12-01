@@ -219,6 +219,20 @@ def test_declared_library_group_optout_refuses_before_any_component_weights_load
     assert not any(event[0] == 'load' for event in events)
 
 
+@pytest.mark.parametrize('capture', [False, True])
+def test_successful_modular_loader_keeps_observed_placement_only_when_enabled(native_runtime, monkeypatch, capture):
+    loaders, _, _, _ = native_runtime
+    monkeypatch.setenv('MODIFF_CAPTURE_BUILTIN_MEDIA', '1' if capture else '0')
+    node = loaders.ModelsLoader('observed-modular-owner')
+    node.execute(**{**native_args(), 'device': 'cpu', 'auto_offload': False, 'offload_mode': 'none'})
+    record = node._execution_input_record
+    if capture:
+        assert record['inferencePlacement'] == {'schemaVersion': 1, 'source': 'modular-loader', 'device': 'cpu',
+            'components': {'transformer': 'resident', 'text_encoder': 'resident', 'vae': 'resident'}}
+    else:
+        assert 'inferencePlacement' not in record
+
+
 def test_actual_native_loader_injects_lora_before_target_disk_files_exist(native_runtime, tmp_path):
     loaders, _, events, _ = native_runtime
     node = loaders.ModelsLoader('models')

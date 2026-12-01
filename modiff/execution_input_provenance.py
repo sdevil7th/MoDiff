@@ -532,7 +532,7 @@ def bind_generation_input_origins(node_id, node, record, overrides=None, *, sour
     if media_evidence is not None:
         result['mediaEvidence'] = media_evidence
     if inference_placement is not None and (node['module'], node['action']) in {
-        ('modules.Spandrel', 'Upscaler'), ('modules.Video', 'UpscaleVideo'),
+        ('modules.Spandrel', 'Upscaler'), ('modules.Video', 'UpscaleVideo'), ('modules.ModularDiffusers', 'ModelsLoader'),
     }:
         result['inferencePlacement'] = inference_placement
     return result

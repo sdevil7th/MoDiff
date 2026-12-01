@@ -1,11 +1,13 @@
 import logging
 import hashlib
 import os
+import re
 import shutil
 import stat
 import threading
 import weakref
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path, PureWindowsPath
 from tempfile import mkdtemp
 from typing import Iterable
@@ -307,6 +309,46 @@ def _is_group_offloaded(module):
         return bool(_is_group_offload_enabled(module))
     except Exception:
         return False
+
+
+def observe_component_placement(pipeline, device):
+    """Inspect installed Diffusers group hooks or live resident tensors without moving weights."""
+    from diffusers.hooks.group_offloading import _GROUP_OFFLOADING
+
+    target = normalize_execution_device(device)
+    owners = {}
+    for name, component in pipeline.components.items():
+        if not isinstance(component, torch.nn.Module):
+            continue
+        if len(owners) >= 64 or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', name):
+            return None
+        policies = set()
+        for layer in component.modules():
+            if getattr(layer, '_hf_hook', None) is not None:
+                return None
+            registry = getattr(layer, '_diffusers_hook', None)
+            hook = registry.get_hook(_GROUP_OFFLOADING) if registry is not None else None
+            if hook is not None:
+                config = hook.config
+                if config.onload_device != target or config.offload_device != torch.device('cpu'):
+                    return None
+                level = config.offload_type.value
+                if level not in ('leaf_level', 'block_level'):
+                    return None
+                storage = 'disk' if config.offload_to_disk_path else 'cpu'
+                policies.add(f"group_{storage}_{level.removesuffix('_level')}")
+        if not policies:
+            devices = {tensor.device for tensor in chain(component.parameters(), component.buffers())}
+            if not devices:
+                continue
+            if devices != {target}:
+                return None
+            policies.add('resident')
+        if len(policies) != 1:
+            return None
+        owners[name] = policies.pop()
+    if owners:
+        return {'schemaVersion': 1, 'source': 'modular-loader', 'device': str(target), 'components': owners}
 
 
 def _streaming_component_bytes(module):

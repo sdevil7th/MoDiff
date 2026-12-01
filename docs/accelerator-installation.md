@@ -158,6 +158,12 @@ audio token loop calls their embeddings and output heads. The condition encoder
 and denoiser transfer groups of layers. The vocoder stays on the GPU because its
 weight normalization reads convolution weights before layer offload hooks run.
 
+When optional built-in evidence capture is active, a successful stock modular
+model loader records the placement it observed. Each component reports the group
+hook's transfer method or the device holding its parameters and buffers. The
+observation describes loading. Timing, peak memory and output quality come from
+the subsequent workload. The receipt omits local offload paths.
+
 Useful modes:
 
 - `--dry-run` or `--system-check`: explain the plan without changing anything.

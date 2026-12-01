@@ -4374,4 +4374,11 @@ class ModelsLoader(NodeBase):
             from modiff.applied_adapter_provenance import stage_adapter_observation
             stage_adapter_observation(self, applied_loras)
 
+        from modiff.builtin_media_evidence import enabled as capture_enabled
+        if (capture_enabled() and custom_binding is None and (use_group_offload or offload_mode == 'none')
+                and isinstance(self._execution_input_record, dict)):
+            from modiff.diffusers_offload import observe_component_placement
+            placement = observe_component_placement(self.loader, device)
+            if placement:
+                self._execution_input_record['inferencePlacement'] = placement
         return loaded_components

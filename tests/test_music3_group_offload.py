@@ -15,6 +15,33 @@ def test_music3_declares_placement_for_all_five_tensor_owners():
     assert 'language_model' not in modular_utils.component_group_offload_types('FluxModularPipeline')
 
 
+def test_loader_observation_requires_consistent_tensor_devices_and_no_other_offload_hooks():
+    component = torch.nn.Linear(2, 2)
+    pipeline = SimpleNamespace(components={'transformer': component, 'tokenizer': object()})
+    assert offload.observe_component_placement(pipeline, 'cpu')['components'] == {'transformer': 'resident'}
+    assert offload.observe_component_placement(pipeline, 'cuda:0') is None
+    component._hf_hook = object()
+    assert offload.observe_component_placement(pipeline, 'cpu') is None
+
+
+def test_successful_modular_loader_observation_survives_receipt_budgets(monkeypatch):
+    from modiff import execution_input_provenance as provenance
+
+    owner = {'module': 'modules.ModularDiffusers', 'action': 'ModelsLoader', 'params': {}}
+    placement = {'schemaVersion': 1, 'source': 'modular-loader', 'device': 'cuda:0',
+                 'components': {'transformer': 'group_cpu_block', 'vocoder': 'resident'}}
+    record = {'fields': {}, 'omittedFields': {}, 'inferencePlacement': placement}
+    bound = provenance.bind_generation_input_origins('m', owner, record)
+    def output():
+        return provenance.build_resolved_execution_inputs({'nodes': {'m': owner}}, {'m': bound},
+                                                         task_id='task', attempt_index=0, node_id='m')['nodes'][0]
+    assert output()['inferencePlacement'] == placement
+    wrong_owner = provenance.bind_generation_input_origins('m', {**owner, 'module': 'custom'}, record)
+    assert 'inferencePlacement' not in wrong_owner
+    monkeypatch.setattr(provenance, 'MAX_RECORD_BYTES', 16)
+    assert 'inferencePlacement' not in output()
+
+
 @pytest.mark.parametrize('device', ['cpu', pytest.param('cuda:0', marks=pytest.mark.skipif(
     not torch.cuda.is_available(), reason='requires a physical accelerator'))])
 def test_semantic_denoise_and_decode_entrypoints_preserve_outputs(device, monkeypatch):
@@ -34,7 +61,7 @@ def test_semantic_denoise_and_decode_entrypoints_preserve_outputs(device, monkey
             num_attention_heads=2, attention_head_dim=4, ff_inner_dim=16, rotary_dim=4, fourier_embedding_dim=8),
         vocoder=MiniMaxMusic3Vocoder(latent_channels=4, decoder_input_dim=8, decoder_hidden_dim=8, upsampling_ratios=(2,)),
     )
-    pipeline = SimpleNamespace(**models)
+    pipeline = SimpleNamespace(components=models, **models)
     for model in models.values():
         model.eval()
     def check_transfer_schedule(device, mode, module=None):
@@ -64,6 +91,10 @@ def test_semantic_denoise_and_decode_entrypoints_preserve_outputs(device, monkey
             resident_components=residents, device=device, mode='group_cpu', node_id='music3',
             synchronous_components=('language_model', 'rvq_depth_decoder'))
         assert set(result.components) == set(models) - {'vocoder'}
+        observed = offload.observe_component_placement(pipeline, device)
+        assert observed == {'schemaVersion': 1, 'source': 'modular-loader', 'device': device,
+            'components': {'language_model': 'group_cpu_leaf', 'rvq_depth_decoder': 'group_cpu_leaf',
+                           'condition_encoder': 'group_cpu_block', 'transformer': 'group_cpu_block', 'vocoder': 'resident'}}
         assert all(p.device.type == torch.device(device).type for p in pipeline.vocoder.parameters())
         for _ in range(2):
             for output, reference in zip(sample(device), expected, strict=True):
