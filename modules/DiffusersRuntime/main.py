@@ -365,6 +365,18 @@ def native_cudnn_attention_available(torch_module: Any) -> bool:
     return bool(not getattr(getattr(torch_module, "version", None), "hip", None) and callable(available) and available())
 
 
+def _hub_attention_unavailable_reason(provider, vendor):
+    # Non-NVIDIA registry diagnostics are embedded in released stock
+    # interfaces. Keep those accurate reasons and their serialized identity.
+    if vendor == "nvidia":
+        return HUB_ATTENTION_UNAVAILABLE
+    if provider in {"_flash_3_hub", "_flash_3_varlen_hub"}:
+        return "Requires Hub kernels on NVIDIA Hopper"
+    if provider == "flash_4_hub":
+        return "Requires Hub kernels and NVIDIA compute capability 9.0 or newer"
+    return "Requires the kernels package on NVIDIA CUDA"
+
+
 class AttentionProviderUnavailable(RuntimeError):
     modiff_error_code = "attention_provider_unavailable"
     modiff_category = "configuration"
@@ -1432,6 +1444,10 @@ def build_runtime_capabilities(
     xformers_available = vendor == "nvidia" and package_available("xformers")
     native_flash_available = backend == "cuda" and native_flash_attention_available(torch_module)
     native_cudnn_available = vendor == "nvidia" and native_cudnn_attention_available(torch_module)
+    cudnn_reason = "Requires NVIDIA CUDA"
+    if vendor == "nvidia":
+        cudnn_reason = ("NVIDIA cuDNN is present; verify the selected workload."
+                        if native_cudnn_available else "Requires NVIDIA CUDA with cuDNN.")
     attention = {
         "native": {"available": True, "reason": "PyTorch SDPA fallback"},
         "_native_math": {"available": True, "reason": "Portable PyTorch math fallback"},
@@ -1449,8 +1465,7 @@ def build_runtime_capabilities(
         },
         "_native_cudnn": {
             "available": native_cudnn_available,
-            "reason": ("NVIDIA cuDNN is present; verify the selected workload."
-                       if native_cudnn_available else "Requires NVIDIA CUDA with cuDNN."),
+            "reason": cudnn_reason,
         },
         "flex": {
             "available": backend == "cuda" and bool(flex_compiler.get("available")),
@@ -1474,7 +1489,7 @@ def build_runtime_capabilities(
             "available": flash_attn_available,
             "reason": "flash-attn variable-length kernels detected" if flash_attn_available else "Requires flash-attn",
         },
-        **{name: {"available": False, "reason": HUB_ATTENTION_UNAVAILABLE}
+        **{name: {"available": False, "reason": _hub_attention_unavailable_reason(name, vendor)}
            for name in sorted(HUB_ATTENTION_BACKENDS)},
         "_flash_3": {
             "available": flash_attn_3_available,

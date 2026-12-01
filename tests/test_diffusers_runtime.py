@@ -610,6 +610,11 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(result["vendor"], "amd")
         self.assertNotIn("aiter", result["attention_backends"])
         self.assertNotIn("aiter_fa2_hub", result["attention_backends"])
+        self.assertEqual(result["attention_backends"]["_native_cudnn"]["reason"], "Requires NVIDIA CUDA")
+        self.assertEqual(result["attention_backends"]["flash_hub"]["reason"], "Requires the kernels package on NVIDIA CUDA")
+        self.assertEqual(result["attention_backends"]["_flash_3_hub"]["reason"], "Requires Hub kernels on NVIDIA Hopper")
+        self.assertEqual(result["attention_backends"]["flash_4_hub"]["reason"],
+                         "Requires Hub kernels and NVIDIA compute capability 9.0 or newer")
         self.assertFalse(result["attention_backends"]["flash"]["available"])
         self.assertFalse(result["quantization_backends"]["torchao_float8"]["available"])
 
