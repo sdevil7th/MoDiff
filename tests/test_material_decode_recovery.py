@@ -307,6 +307,13 @@ def _run_native_vae_worker(tmp_path, monkeypatch, source_id=None):
     monkeypatch.setitem(CONFIG.paths, 'temp', str(tmp_path / 'data' / 'temp'))
     monkeypatch.setattr(memory_manager, 'cache', {})
     monkeypatch.setattr(memory_manager, '_active_ids', Counter())
+    # The graph and both worker processes use the CPU. Keep queue admission on
+    # that same device even when an installed GPU runtime is busy or unavailable.
+    cpu_hardware = {'torch': {'available': True, 'version': torch.__version__},
+                    'devices': [{'type': 'cpu', 'device': 'cpu:0'}], 'default_device': 'cpu:0'}
+    monkeypatch.setattr('modiff.runtime_profile.read_state', lambda _venv: None)
+    monkeypatch.setattr(importlib.import_module('modiff.server'), 'get_hardware_snapshot',
+                        lambda *args, **kwargs: deepcopy(cpu_hardware))
     supervisor_state = tmp_path / 'queue.json'
     monkeypatch.setenv('MODIFF_SUPERVISOR_QUEUE_STATE', str(supervisor_state))
     manager = ComponentsManager()
