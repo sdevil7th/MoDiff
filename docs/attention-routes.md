@@ -30,6 +30,7 @@ The following results came from completed image workflows. Each observation cove
 | Worker | Workflow | Selected attention | Observed provider |
 | --- | --- | --- | --- |
 | Windows, RTX 4080, Torch 2.11.0+cu128 | Stable Diffusion 1.5 | Automatic | PyTorch memory-efficient SDPA |
+| Windows, RTX 4080, Torch 2.11.0+cu128 | Stable Diffusion 1.5 inpainting with separate source and mask images | Automatic | PyTorch memory-efficient SDPA |
 | Windows, RTX 4080, Torch 2.11.0+cu128 | Qwen Image | Automatic / NVIDIA cuDNN, tested separately | PyTorch memory-efficient SDPA / cuDNN SDPA, respectively |
 | Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | Automatic / required PyTorch native Flash, tested separately | PyTorch native Flash in both runs |
 | Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | PyTorch math | PyTorch math SDPA |
