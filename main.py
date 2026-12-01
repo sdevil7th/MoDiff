@@ -103,16 +103,22 @@ Speak Friend and Enter: {CONFIG.server['scheme']}://{CONFIG.server['ip']}:{CONFI
         if not main_task.cancelling():
             main_task.cancel()
 
+    previous_interrupt = None
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, request_shutdown)
     except NotImplementedError:
-        # for windows
-        pass
+        # The Windows Proactor loop has no add_signal_handler. Raising the
+        # default KeyboardInterrupt here would close the loop during cleanup.
+        previous_interrupt = signal.signal(
+            signal.SIGINT, lambda *_: loop.call_soon_threadsafe(request_shutdown)
+        )
 
     try:
         loop.run_until_complete(main_task)
     finally:
+        if previous_interrupt is not None:
+            signal.signal(signal.SIGINT, previous_interrupt)
         loop.close()
         logger.info(f"{ColorCodes.BLUE}Namárië!")
 
@@ -133,6 +139,18 @@ def worker_process_command(worker_env):
     # Preserve it for source evaluation and other immutable package runtimes.
     flags = ["-B"] if sys.dont_write_bytecode else []
     return [executable, *flags, os.path.abspath(__file__), "--worker"]
+
+
+def wait_for_worker(worker):
+    if sys.platform != "win32":
+        return worker.wait()
+    # A Windows infinite process wait defers Python signal handlers until the
+    # child exits. A bounded wait lets a second Ctrl+C stop a stuck worker.
+    while True:
+        try:
+            return worker.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def run_supervisor():
@@ -171,7 +189,7 @@ def run_supervisor():
 
     def forward_signal(signum, _frame):
         nonlocal shutting_down, interrupt_seen
-        if signum == signal.SIGINT and os.name == "posix":
+        if signum == signal.SIGINT:
             # Only the supervisor can distinguish a second terminal interrupt
             # from the first signal also delivered to the foreground worker.
             if interrupt_seen:
@@ -182,6 +200,10 @@ def run_supervisor():
         shutting_down = True
         shutdown_event.set()
         controller.set_shutting_down()
+        if signum == signal.SIGINT and sys.platform == "win32":
+            # This child inherits our console and already receives its Ctrl+C.
+            # Windows Popen cannot send SIGINT to an individual process.
+            return
         if worker is not None and worker.poll() is None:
             worker.send_signal(signum)
 
@@ -202,7 +224,7 @@ def run_supervisor():
             worker_started_at = time.monotonic()
             worker = subprocess.Popen(worker_process_command(worker_env), env=worker_env)
             controller.set_worker(worker)
-            return_code = worker.wait()
+            return_code = wait_for_worker(worker)
             restart_requested = controller.consume_restart_request()
             worker_pid = worker.pid
             controller.set_worker(None)

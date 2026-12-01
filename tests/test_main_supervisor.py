@@ -61,6 +61,62 @@ class MainSupervisorTests(unittest.TestCase):
             module.run_worker()
         self.assertEqual(cleaned, [True])
 
+    def test_proactor_worker_drains_tasks_before_closing_the_loop(self):
+        module = load_main_module()
+        loop = asyncio.new_event_loop()
+        handlers = {}
+        original = object()
+        cleaned = []
+
+        def set_handler(signum, handler):
+            previous = handlers.get(signum, original)
+            handlers[signum] = handler
+            return previous
+
+        async def worker():
+            loop.call_soon(handlers[signal.SIGINT], signal.SIGINT, None)
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0)
+                cleaned.append(True)
+
+        with (
+            patch.object(module, "worker_main", worker),
+            patch.object(module.asyncio, "new_event_loop", return_value=loop),
+            patch.object(module.asyncio, "set_event_loop"),
+            patch.object(loop, "add_signal_handler", side_effect=NotImplementedError),
+            patch.object(module.signal, "signal", side_effect=set_handler) as registration,
+        ):
+            module.run_worker()
+        self.assertEqual(cleaned, [True])
+        registration.assert_called_with(signal.SIGINT, original)
+
+    def test_windows_supervisor_allows_console_shutdown_then_forces_stuck_worker(self):
+        module = load_main_module()
+        handlers = {}
+        worker = Mock(pid=4567, poll=Mock(return_value=None))
+
+        def wait(timeout):
+            self.assertGreater(timeout, 0)
+            if worker.wait.call_count == 1:
+                handlers[signal.SIGINT](signal.SIGINT, None)
+                worker.kill.assert_not_called()
+                raise subprocess.TimeoutExpired("worker", timeout)
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            return 1
+
+        worker.wait.side_effect = wait
+        with (
+            patch.object(module.sys, "platform", "win32"),
+            patch.object(module.subprocess, "Popen", return_value=worker),
+            patch.object(module.signal, "signal", side_effect=handlers.__setitem__),
+            patch.dict(os.environ, {"MODIFF_SUPERVISOR_CONTROL_PORT": "0"}),
+        ):
+            self.assertEqual(module.run_supervisor(), 1)
+        worker.send_signal.assert_not_called()
+        worker.kill.assert_called_once_with()
+
     @unittest.skipUnless(os.name == "posix", "POSIX terminal signal handling")
     def test_supervisor_second_interrupt_forces_an_unresponsive_worker(self):
         module = load_main_module()
@@ -494,7 +550,7 @@ marker.write_text(json.dumps({"replacementStarted": True, "previousWorker": stat
         def remember_handler(sig, handler):
             captured_handlers[sig] = handler
 
-        def wait():
+        def wait(timeout=None):
             captured_handlers[signal.SIGTERM](signal.SIGTERM, None)
             return 0
 

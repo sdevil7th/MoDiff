@@ -13,6 +13,21 @@ import pytest
 from modiff import install, tool_locks
 
 
+@pytest.mark.parametrize(("minor", "has_base"), [(12, True), (13, True), (12, False)])
+def test_staging_reuses_compatible_installer_python_outside_managed_store(tmp_path, monkeypatch, minor, has_base):
+    base = tmp_path / "operators-python"
+    base.touch()
+    commands = []
+    monkeypatch.setattr(install, "MANAGED_ROOT", tmp_path / ".modiff")
+    monkeypatch.setattr(install.sys, "_base_executable", str(base) if has_base else None)
+    monkeypatch.setattr(install.sys, "version_info", (3, minor))
+    monkeypatch.setattr(install, "_run", lambda command, env: commands.append(command))
+    target = tmp_path / ".venv.next"
+    install._ensure_venv("uv", target)
+    expected = str(base.resolve()) if minor == 12 and has_base else "3.12"
+    assert commands == [["uv", "venv", "--relocatable", "--python", expected, str(target)]]
+
+
 @pytest.mark.skipif(sys.version_info[:2] != (3, 12) or not shutil.which("uv"), reason="uses the native uv and Python 3.12")
 def test_console_entry_point_uses_promoted_environment(tmp_path, monkeypatch):
     # A local wheel exercises uv's platform-specific console script writer.

@@ -554,9 +554,17 @@ def _ensure_venv(uv: str, target: Path) -> Path:
         raise RuntimeError(f"Existing {target.name} is not Python 3.12")
     environment = os.environ.copy()
     environment["UV_PYTHON_INSTALL_DIR"] = str(MANAGED_ROOT / "tools" / "python")
+    # The wrapper may already be running under uv's user-managed CPython.
+    # Reuse its base binary even when the app-local download directory is empty.
+    interpreter = "3.12"
+    base_executable = getattr(sys, "_base_executable", None)
+    if base_executable and sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12):
+        base_python = Path(base_executable)
+        if base_python.is_file():
+            interpreter = str(base_python.resolve())
     # Promotion moves this directory. Activation and console entry points must
     # resolve the interpreter at its new location, including after rollback.
-    _run([uv, "venv", "--relocatable", "--python", "3.12", str(target)], env=environment)
+    _run([uv, "venv", "--relocatable", "--python", interpreter, str(target)], env=environment)
     return python
 
 
