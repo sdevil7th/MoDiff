@@ -92,6 +92,18 @@ before the first disk write. A larger GPU or a successful TorchAO import cannot
 qualify this resource combination. Evaluate group offload to RAM as a separate
 configuration. [Upstream implementation and rationale](https://github.com/huggingface/diffusers/pull/13276).
 
+Quanto 0.2.7 can save frozen FP8 weights through the model's `state_dict`
+alongside its quantization map. The documented `requantize` operation restored
+both test layers and reproduced their output exactly. Diffusers' SSD group
+hooks instead serialize each live parameter directly. The frozen Quanto tensor
+has packed data and a separate scale, and the pinned hook fails when it asks
+for a single storage pointer. In the same check, ordinary BF16 weights passed
+two forwards after offloading to disk. For FLUX Dev and FLUX Fill, use the
+dense weights for SSD group offload, or use resident FP8 on a GPU with
+sufficient memory for conversion. The two FP8-plus-SSD qualifications remain
+open. [Quanto checkpoint serialization](https://github.com/huggingface/optimum-quanto#low-level-api)
+and [Diffusers disk offload](https://huggingface.co/docs/diffusers/optimization/memory#offloading-to-disk).
+
 Diffusers' pipeline quantization needs component-aware configuration. A
 Transformers text encoder requires `transformers.BitsAndBytesConfig`, while a
 Diffusers transformer requires `diffusers.BitsAndBytesConfig`. GGUF is also not

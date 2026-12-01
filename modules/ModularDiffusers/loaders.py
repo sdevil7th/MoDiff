@@ -21,6 +21,7 @@ from huggingface_hub import constants as hub_constants
 from huggingface_hub.utils import EntryNotFoundError, HfHubHTTPError, LocalEntryNotFoundError
 
 from modiff.NodeBase import NodeBase
+from modiff.diffusers_offload_modes import validate_disk_quantizers
 from modiff.auxiliary_lora import (
     ResolvedLoraDescriptor,
     reviewed_scheduler_effective_config,
@@ -3803,6 +3804,9 @@ class ModelsLoader(NodeBase):
             self.notify(str(exc), variant="error", persist=False, autoHideDuration=MESSAGE_DURATION)
             raise exc
         self._loader_diagnostics["quantized_components"] = sorted(list(quant_config.keys())) if quant_config else []
+        if quant_config and offload_mode == OFFLOAD_MODE_GROUP_DISK:
+            disk_components = set(group_names).difference(group_entrypoint_kwargs.get("resident_components", ()))
+            validate_disk_quantizers(offload_mode, quant_config, components=disk_components)
         self._loader_diagnostics["quantization"] = safe_diagnostic_value(component_quant_config_summary(quant_config))
 
         logger.debug(f"""

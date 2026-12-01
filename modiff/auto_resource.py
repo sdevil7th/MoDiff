@@ -21,6 +21,7 @@ from modiff.diffusers_offload_modes import (
     OFFLOAD_MODE_MODEL_CPU,
     OFFLOAD_MODE_NONE,
     OFFLOAD_MODE_SEQUENTIAL_CPU,
+    disk_quantization_issue,
 )
 from modiff.diffusers_profiles import (
     ACE_STEP_REPO,
@@ -3629,6 +3630,13 @@ def build_auto_resource_plan(
     for candidate in candidates:
         candidate.pop("parameterStorageLowerBound", None)
         candidate.pop("parameterConversionReserve", None)
+        on_load_quantizer = candidate.get("quantizationMode") if candidate.get("quantizedComponents") else None
+        issue = disk_quantization_issue(candidate.get("offloadMode"), on_load_quantizer)
+        if issue:
+            candidate["requirementsMissing"] = list(dict.fromkeys([*(candidate.get("requirementsMissing") or []), issue]))
+            candidate.update(canAutoRun=False, readiness="skipped", healthBadge="Not suitable locally", skipReason=issue)
+            candidate["proof"] = {**(candidate.get("proof") or {}), "status": "skipped", "message": issue}
+            continue
         if candidate.get('boundedWeightFormatRecipe') in BOUNDED_RECIPE_IDS:
             from modiff.flux3_auto_resource import LINUX_RECIPE_ID, NF4_RECIPE_ID, linux_shared_hardware, linux_working_reserve, nf4_parameter_census, parameter_census as fp8r_census, workload_missing
             linux = candidate.get('boundedWeightFormatRecipe') == LINUX_RECIPE_ID

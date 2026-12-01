@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from modiff.NodeBase import NodeBase
+from modiff.diffusers_offload_modes import validate_disk_quantizers
 from modiff.runtime_compilation import cached_compilation_status, require_compilation
 from modiff.modular_runtime_policy import ROCM_BF16_VISION_MATH
 from modiff.model_artifact_catalog import (
@@ -1011,6 +1012,7 @@ def build_execution_recipe(
     if normalized_device_map == "manual" and not manual_map:
         raise ValueError("Manual device mapping needs at least one component placement entry.")
     normalized_offload = str(offload_mode or "none")
+    validate_disk_quantizers(normalized_offload, quantization_config)
     normalized_attention_backend = str(attention_backend or "auto")
     if normalized_attention_backend not in ATTENTION_BACKENDS:
         raise ValueError(f"Unsupported attention backend {normalized_attention_backend!r}.")
@@ -1147,6 +1149,7 @@ def assert_runtime_quantization_full_residency(
     """Admit expert on-load quantization only when the source fits entirely on one GPU."""
     if quantization_config is None:
         return {"source_weight_bytes": 0, "required_bytes": 0, "free_bytes": 0}
+    validate_disk_quantizers(offload_mode, quantization_config)
     if not model_id:
         raise ValueError("Runtime quantization needs a source model so full GPU residency can be checked.")
     if not str(device).startswith("cuda"):

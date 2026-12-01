@@ -655,6 +655,24 @@ class DiffusersOffloadSmokeTest(unittest.TestCase):
         self.assertIsNone(source._modiff_offload_node_id)
         self.assertEqual(source._modiff_modular_runtime_policy, {"source": "unchanged"})
 
+    def test_modular_loader_checks_quanto_disk_before_constructing_pipeline(self):
+        from diffusers import QuantoConfig
+
+        node = ModelsLoader("quantized-disk-loader")
+        with (
+            patch("modules.ModularDiffusers.loaders._validate_reviewed_pipeline_index",
+                  return_value=("model_index.json", {"_class_name": "QwenImagePipeline"})),
+            patch("modules.ModularDiffusers.loaders._instantiate_reviewed_builtin_pipeline") as construct,
+            self.assertRaisesRegex(ValueError, "transformer.*Quanto FP8.*SSD"),
+        ):
+            node.execute(
+                model_type="QwenImageModularPipeline", workflow_id="text2image",
+                repo_id={"source": "hub", "value": "Qwen/Qwen-Image-2512"}, device="cuda:0",
+                dtype=torch.bfloat16, offload_mode=OFFLOAD_MODE_GROUP_DISK,
+                quant_config={"transformer": QuantoConfig(weights_dtype="float8")},
+            )
+        construct.assert_not_called()
+
     def test_models_loader_cpu_contract_reaches_model_load_without_enabling_auto_offload(self):
         class StopAtModelLoad(RuntimeError):
             pass

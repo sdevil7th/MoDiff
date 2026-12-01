@@ -432,6 +432,22 @@ class AutoResourcePlanTests(unittest.TestCase):
                 data_dir=temp_data_dir,
             )
 
+    def test_saved_optimization_cannot_reenable_fp8_disk_group(self):
+        def previously_selected(candidates, hardware):
+            for item in candidates:
+                item.update(quantizationMode="quanto_float8", quantizedComponents=["transformer"],
+                            offloadMode="group_disk", canAutoRun=True,
+                            proof={"status": "passed"})
+            return candidates
+
+        with patch("modiff.auto_resource._apply_catalog_hardware_support", side_effect=previously_selected):
+            plan = self._plan(self._qwen_payload(), hardware=self._hardware())
+        self.assertIsNone(plan["selectedCandidate"])
+        self.assertTrue(plan["candidates"])
+        for candidate in plan["candidates"]:
+            self.assertFalse(candidate["canAutoRun"])
+            self.assertIn("Quanto FP8", candidate["skipReason"])
+
     def test_qwen_on_constrained_cuda_prefers_prequantized_diffusers_artifact(self):
         plan = self._plan(
             self._qwen_payload(),

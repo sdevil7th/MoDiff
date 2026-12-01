@@ -439,6 +439,42 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertNotIn("quantization_config", summary)
         self.assertEqual(summary["quantized_components"], [])
 
+    def test_fp8_disk_group_reports_provider_before_weight_loading(self):
+        from diffusers import QuantoConfig
+        from modules.DiffusersRuntime.main import assert_runtime_quantization_full_residency
+
+        for provider, config in (
+            ("Quanto FP8", QuantoConfig(weights_dtype="float8")),
+            ("TorchAO", types.SimpleNamespace(quant_method="torchao")),
+        ):
+            quant = FakePipelineQuantizationConfig(quant_mapping={"transformer": config})
+            with self.subTest(provider=provider), self.assertRaisesRegex(ValueError, provider + ".*SSD"):
+                build_execution_recipe(quantization_config=quant, offload_mode="group_disk")
+            with (
+                self.subTest(loader=provider),
+                patch("modules.DiffusersRuntime.main.inspect_diffusers_components") as inspect,
+                self.assertRaisesRegex(ValueError, provider + ".*SSD"),
+            ):
+                assert_runtime_quantization_full_residency(
+                    model_id="test/model", revision=None, quantization_config=quant,
+                    device="cuda:0", offload_mode="group_disk", device_map="none",
+                )
+            inspect.assert_not_called()
+            self.assertEqual(build_execution_recipe(
+                quantization_config=quant, offload_mode="none",
+            )["offload_mode"], "none")
+
+    def test_modular_disk_guard_limits_check_to_offloaded_owners(self):
+        from diffusers import QuantoConfig
+        from modiff.diffusers_offload_modes import validate_disk_quantizers
+
+        quant = {"text_encoder": QuantoConfig(weights_dtype="float8")}
+        validate_disk_quantizers("group_disk", quant, components={"transformer"})
+        validate_disk_quantizers("group_cpu", quant)
+        validate_disk_quantizers("group_disk", {"text_encoder": QuantoConfig(weights_dtype="int8")}, components=set())
+        with self.assertRaisesRegex(ValueError, "text_encoder.*Quanto FP8"):
+            validate_disk_quantizers("group_disk", quant, components={"text_encoder"})
+
     def test_manual_device_map_requires_component_placements(self):
         with self.assertRaisesRegex(ValueError, "needs at least one component placement entry"):
             build_execution_recipe(device_map="manual", device_map_overrides="{}")
