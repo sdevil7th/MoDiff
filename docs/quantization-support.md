@@ -85,6 +85,13 @@ quantization controls. `bnb_8bit`, GPTQ, AWQ, GGUF, and arbitrary
 | `torchao_mxfp8`, `torchao_nvfp4` | Artifact-creation helper only                                          | No supported app environment                                                                 | Not admitted                                    | Research/qualification tooling, not a user runtime feature.                                                                                         |
 | GGUF                             | Exact FLUX.1-schnell Q4_0 component loading and base-pipeline assembly | Exact app-delivered `huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0` overlay | Exact component-node contract                   | Expert exact-file path with a Linux ROCm load/run receipt; other GGUF catalog entries remain research only.                                         |
 
+The pinned Diffusers group-offloading implementation refuses TorchAO tensor
+subclasses when an SSD offload path is selected. A CPU check using the official
+TorchAO 0.17.0 wheel produced a real FP8 weight, then reproduced that refusal
+before the first disk write. A larger GPU or a successful TorchAO import cannot
+qualify this resource combination. Evaluate group offload to RAM as a separate
+configuration. [Upstream implementation and rationale](https://github.com/huggingface/diffusers/pull/13276).
+
 Diffusers' pipeline quantization needs component-aware configuration. A
 Transformers text encoder requires `transformers.BitsAndBytesConfig`, while a
 Diffusers transformer requires `diffusers.BitsAndBytesConfig`. GGUF is also not
