@@ -98,7 +98,10 @@ both test layers and reproduced their output exactly. Diffusers' SSD group
 hooks instead serialize each live parameter directly. The frozen Quanto tensor
 has packed data and a separate scale, and the pinned hook fails when it asks
 for a single storage pointer. In the same check, ordinary BF16 weights passed
-two forwards after offloading to disk. For FLUX Dev and FLUX Fill, use the
+two forwards after offloading to disk. The CPU and Radeon 8060S ROCm checks
+both reproduced this failure. The ROCm check also ran the FP8 matrix product
+and restored two frozen layers with identical FP8 bytes, BF16 scales and
+output through Quanto's checkpoint interface. For FLUX Dev and FLUX Fill, use the
 dense weights for SSD group offload, or use resident FP8 on a GPU with
 sufficient memory for conversion. The two FP8-plus-SSD qualifications remain
 open. [Quanto checkpoint serialization](https://github.com/huggingface/optimum-quanto#low-level-api)
