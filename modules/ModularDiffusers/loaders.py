@@ -4381,4 +4381,13 @@ class ModelsLoader(NodeBase):
             placement = observe_component_placement(self.loader, device)
             if placement:
                 self._execution_input_record['inferencePlacement'] = placement
+        if (capture_enabled() and custom_binding is None and quant_config
+                and isinstance(self._execution_input_record, dict)):
+            from modiff.modular_runtime_diagnostics import observed_bnb4_components
+            observed = observed_bnb4_components(self.loader, quant_config)
+            if observed:
+                placement = self._execution_input_record.setdefault('inferencePlacement', {
+                    'schemaVersion': 1, 'source': 'modular-bnb4-loader', 'device': str(device),
+                })
+                placement['quantizedComponents'] = observed
         return loaded_components

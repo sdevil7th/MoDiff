@@ -57,6 +57,15 @@ definition. In particular, the official FLUX.2 Klein FP8 catalog entry is not
 yet connected to an exact compatible-repository profile, and the community
 Qwen Image Edit 4-bit artifact is not Auto-qualified.
 
+For a private qualification run with built-in media evidence enabled, the
+modular loader records observed bitsandbytes layers in its output ancestry
+under `inferencePlacement.quantizedComponents`. Each component reports the
+native quantizer class, counts of 4-bit layers, packed NF4 weights and nested
+quantization states, compute dtypes, packed-weight devices and attached
+Accelerate model-offload targets. Inspect the component counts alongside the
+completed inference and its process memory measurement. A selected option in
+the graph alone establishes only what the user requested.
+
 The only quantized Transformers-only path is the exact SmolLM2 BnB contract
 above. Image/video-to-text, speech, and any-to-any loaders do not accept
 quantization controls. `bnb_8bit`, GPTQ, AWQ, GGUF, and arbitrary
