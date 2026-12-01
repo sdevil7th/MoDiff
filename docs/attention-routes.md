@@ -23,6 +23,22 @@ Native Flash and cuDNN are separate Torch providers. A required native provider 
 
 External flash-attn, SageAttention, xFormers and other local Expert selections retain their individual package and processor requirements. Package detection alone does not establish successful execution. A Hub provider additionally needs a reviewed, immutable executable artifact for that runtime. MoDiff refuses the currently offered Hub provider IDs before Diffusers can fetch a floating kernel release. Installing the kernels client does not supply that artifact.
 
+## Verified workflows
+
+The following results came from completed image workflows. Each observation covers the first real forward through the sampled denoiser. Use **Model Setup → Runtime settings → Attention → Verify on next run** to measure the selected model on another machine.
+
+| Worker | Workflow | Selected attention | Observed provider |
+| --- | --- | --- | --- |
+| Windows, RTX 4080, Torch 2.11.0+cu128 | Stable Diffusion 1.5 | Automatic | PyTorch memory-efficient SDPA |
+| Windows, RTX 4080, Torch 2.11.0+cu128 | Qwen Image | Automatic / NVIDIA cuDNN, tested separately | PyTorch memory-efficient SDPA / cuDNN SDPA, respectively |
+| Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | Automatic / required PyTorch native Flash, tested separately | PyTorch native Flash in both runs |
+| Linux, Radeon 8060S, ROCm | FLUX.2 Klein 4B | PyTorch math | PyTorch math SDPA |
+| Linux, Radeon 8060S, ROCm | Sana Sprint 600M | Automatic | PyTorch memory-efficient SDPA on the traced SDPA calls. Sana also uses linear attention. |
+
+The RTX 4080 worker refused a required native Flash run because its Torch build lacked that provider. On the Radeon worker, the device check used native Flash on an unmasked sample and memory-efficient attention with an additive mask. The Sana loader refused a required native Flash run because its processor cannot enforce that selection. **Check this device** reports the worker's small operation tests. **Run details** reports the workflow's observation and its scope.
+
+For the matched four-step Qwen workflow, Automatic and cuDNN differed by a mean of 1.50 RGB levels on a 0–255 scale. Six matched FLUX.2 Klein pairs had identical output bytes with verification enabled and disabled. Median elapsed graph time was 2.78 seconds with verification and 2.64 seconds without it on that workload. Reusing a finished image preserved the original run ID and left verification armed for the next fresh sample.
+
 ## Receipt
 
 Queue the graph with the optional boolean `runtimeHints.verifyAttention`. The hint stays outside the node's argument and cache identities. The worker adds `attentionObservations` to the existing terminal task and `graph_completed` event when it has evidence. Read it through `GET /runs/{task_id}` under `task.attentionObservations`.
