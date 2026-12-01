@@ -4705,6 +4705,7 @@ class LoadPipeline(NodeBase):
             assert_runtime_quantization_full_residency,
             enable_parallel_weight_loading,
             require_attention_backend,
+            validate_denoiser_cache,
         )
 
         execution_recipe = kwargs.get("execution_recipe")
@@ -4714,6 +4715,7 @@ class LoadPipeline(NodeBase):
             raise TypeError("Execution Recipe must come from a Diffusers Execution Recipe node.")
         adapter = _loader_image_pipeline_adapter(kwargs)
         pipeline_class_name = adapter.pipeline_class
+        validate_denoiser_cache(execution_recipe.get("denoiser_cache"), adapter.load_pipeline_class)
         validate_image_prompt_adapters(adapter.load_pipeline_class, kwargs.get('image_prompt_adapter'))
         validate_control_components(adapter.load_pipeline_class, kwargs.get('control_components'))
         if kwargs.get('image_prompt_adapter') is not None:

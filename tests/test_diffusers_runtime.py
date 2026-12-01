@@ -854,6 +854,24 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(disabled["disabled"], ["transformer"])
         self.assertFalse(pipeline.transformer.is_cache_enabled)
 
+    def test_klein_first_block_cache_refused_before_loading_or_mutating_a_pipeline(self):
+        from modules.DiffusersImage.main import LoadPipeline
+
+        for name in ("Flux2KleinPipeline", "Flux2KleinInpaintPipeline", "Flux2KleinKVPipeline"):
+            with self.subTest(pipeline=name):
+                mode = "inpaint" if name == "Flux2KleinInpaintPipeline" else "text_to_image"
+                with patch("modules.DiffusersImage.main.resolve_image_model_selection") as select:
+                    with self.assertRaisesRegex(ValueError, "First Block Cache.*FLUX.2 Klein"):
+                        LoadPipeline().execute(
+                            pipeline_class=name, mode=mode, execution_recipe={"denoiser_cache": "first_block"},
+                        )
+                    select.assert_not_called()
+                pipeline = type(name, (FakePipeline,), {})()
+                with self.assertRaisesRegex(ValueError, "Denoiser cache to None"):
+                    configure_denoiser_cache(pipeline, strategy="first_block")
+                self.assertFalse(pipeline.transformer.is_cache_enabled)
+                self.assertEqual(configure_denoiser_cache(pipeline, strategy="none")["requested"], "none")
+
     def test_magcache_options_build_current_diffusers_config(self):
         pipeline = FakePipeline()
         result = configure_denoiser_cache(

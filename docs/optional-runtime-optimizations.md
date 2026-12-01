@@ -676,7 +676,10 @@ disabled until explicitly selected or applied by an exact Auto receipt:
   FlashAttention, reviewed Hub FlashAttention variants, and SageAttention when
   their capability probes pass.
 - Diffusers regional compilation of repeated blocks.
-- Diffusers denoiser caches with model/workload output review.
+- Diffusers denoiser caches with model/workload output review. The reviewed
+  First Block Cache hook cannot combine the dual-stream and single-stream
+  blocks in FLUX.2 Klein. For that family, use the default `None` cache
+  setting, or calibrate MagCache at the intended step count before comparing outputs.
 - Diffusers layerwise casting with float8 storage and an explicit compute
   dtype. The runtime prevents stacking incompatible casting hooks on a cached
   pipeline.

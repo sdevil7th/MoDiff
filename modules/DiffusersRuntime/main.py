@@ -568,6 +568,18 @@ def configure_vae_memory(pipeline: Any, *, slicing: bool, tiling: bool) -> dict[
     return {"applied": applied, "unsupported": unsupported}
 
 
+def validate_denoiser_cache(strategy: str | None, pipeline_class: str) -> None:
+    # Diffusers' first-block hook subtracts the two-stream head result from the
+    # single-stream tail tensor on Klein. Its threshold cannot change these types.
+    if strategy == "first_block" and pipeline_class in {
+        "Flux2KleinPipeline", "Flux2KleinInpaintPipeline", "Flux2KleinKVPipeline",
+    }:
+        raise ValueError(
+            "First Block Cache is incompatible with the FLUX.2 Klein transformer in this Diffusers release. "
+            "Set Denoiser cache to None to sample normally."
+        )
+
+
 def configure_denoiser_cache(
     pipeline: Any,
     *,
@@ -576,6 +588,7 @@ def configure_denoiser_cache(
     options: Any = None,
 ) -> dict[str, Any]:
     requested = str(strategy or "none")
+    validate_denoiser_cache(requested, type(pipeline).__name__)
     cache_options = _json_object(options, "Denoiser cache options")
     candidates = [
         (name, getattr(pipeline, name, None))
