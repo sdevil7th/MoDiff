@@ -62,7 +62,8 @@ modular loader records observed bitsandbytes layers in its output ancestry
 under `inferencePlacement.quantizedComponents`. Each component reports the
 native quantizer class, counts of 4-bit layers, packed NF4 weights and nested
 quantization states, compute dtypes, packed-weight devices and attached
-Accelerate model-offload targets. Inspect the component counts alongside the
+model-offload targets from Accelerate or the Diffusers modular component manager.
+Inspect the component counts alongside the
 completed inference and its process memory measurement. A selected option in
 the graph alone establishes only what the user requested.
 

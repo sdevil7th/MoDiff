@@ -20,6 +20,7 @@ def observed_bnb4_components(pipeline, requested):
         return {name: {'status': 'provider_not_loaded'} for name in selected}
     import torch
     from accelerate.hooks import CpuOffload, SequentialHook
+    from diffusers.modular_pipelines.components_manager import CustomOffloadHook
 
     observations = {}
     for name in selected:
@@ -50,7 +51,9 @@ def observed_bnb4_components(pipeline, requested):
             'isLoadedIn4bit': getattr(model, 'is_loaded_in_4bit', False) is True,
             'linear4bitLayers': layers, 'packedNf4Layers': packed, 'doubleQuantizedLayers': double,
             'computeDtypes': sorted(compute_dtypes), 'packedDevices': sorted(devices),
-            'modelCpuOffloadTargets': sorted({str(item.execution_device) for item in hooks if isinstance(item, CpuOffload)}),
+            'modelCpuOffloadTargets': sorted({
+                str(item.execution_device) for item in hooks if isinstance(item, (CpuOffload, CustomOffloadHook))
+            }),
         }
     return observations
 

@@ -16,9 +16,11 @@ def test_bnb_observations_do_not_treat_a_requested_config_as_loaded(monkeypatch)
     assert 'bitsandbytes' not in sys.modules
 
 
-def test_bnb_observations_count_materialized_nf4_and_real_model_offload_separately(monkeypatch):
+@pytest.mark.parametrize("hook_source", ["accelerate", "modular_diffusers"])
+def test_bnb_observations_count_materialized_nf4_and_real_model_offload_separately(monkeypatch, hook_source):
     import torch
     from accelerate.hooks import CpuOffload, SequentialHook
+    from diffusers.modular_pipelines.components_manager import custom_offload_with_hook
 
     class QuantState:
         def __init__(self):
@@ -49,7 +51,10 @@ def test_bnb_observations_count_materialized_nf4_and_real_model_offload_separate
     model[0].weight.quant_state.state2 = QuantState()
     model[2].weight.bnb_quantized = False
     model[3].weight.quant_state.shape = (16, 8)
-    model._hf_hook = SequentialHook(CpuOffload(execution_device=torch.device('cuda:0')))
+    if hook_source == 'modular_diffusers':
+        custom_offload_with_hook('transformer', model, torch.device('cuda:0'))
+    else:
+        model._hf_hook = SequentialHook(CpuOffload(execution_device=torch.device('cuda:0')))
     model.is_loaded_in_4bit = True
     model.hf_quantizer = SimpleNamespace()
     config = SimpleNamespace(quant_method='bitsandbytes', load_in_4bit=True)
