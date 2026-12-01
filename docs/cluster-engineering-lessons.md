@@ -846,6 +846,13 @@ successful run, and retain immutable definitions and unrelated preview owners.
 
 For visual stage discovery, exercise both a name and an action alias in the picker, import a saved graph, and verify its typed wires and executable export. Search metadata belongs to the published registry. A wording change must preserve the recorded recipe and the approved asset.
 
+For accelerator controls, keep the requested setting, the active worker's device
+check and the model's observed operation separate. Name the component and trace
+coverage. An output-cache hit points to the run that actually sampled it. Test
+unsupported shapes, connected setting ownership and stale results after a
+model or device change. Compare compile or cache timings with the same inputs,
+precision, placement and cache state, including the first run and a changed shape.
+
 Keep acceptance criteria in [workbench acceptance](workbench-acceptance.md),
 implementation contracts in technical references, and dated plans/run ledgers in
 Git history or local evidence. Retiring a tracker must preserve unresolved

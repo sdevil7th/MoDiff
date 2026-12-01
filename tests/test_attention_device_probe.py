@@ -27,6 +27,8 @@ class AttentionDeviceTests(unittest.TestCase):
             report = optional_attention_check("cuda:0")
         self.assertEqual(report["cases"], [])
         self.assertIn("unavailable", report["error"])
+        with patch("modiff.attention_probe.probe_device_attention", side_effect=ValueError("GPU unavailable")):
+            self.assertEqual(optional_attention_check("cuda:0")["error"], "GPU unavailable")
 
     def test_installer_retains_optional_results_and_survives_worker_exit(self):
         import json
