@@ -14,6 +14,7 @@ from modiff.optional_runtimes import (
 from modules.DiffusersImage.main import (
     IMAGE_PIPELINE_ADAPTERS,
     _validate_image_media,
+    pipeline_class_from_name,
 )
 
 
@@ -29,6 +30,38 @@ class LongCatImageArtifactReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.review = json.loads(REVIEW_PATH.read_text(encoding="utf-8"))
+
+    def test_sequential_offload_keeps_real_tokens_for_both_pipelines(self):
+        import diffusers
+        import torch
+        from accelerate import cpu_offload
+
+        class TinyEncoder(torch.nn.Embedding):
+            @property
+            def device(self):
+                return self.weight.device
+
+        for name in ("LongCatImagePipeline", "LongCatImageEditPipeline"):
+            with self.subTest(pipeline=name):
+                factory = pipeline_class_from_name(name)
+                self.assertEqual(factory.__name__, name)
+                self.assertTrue(issubclass(factory, getattr(diffusers, name)))
+                pipeline = object.__new__(factory)
+                encoder = TinyEncoder(4, 3)
+                object.__setattr__(pipeline, "text_encoder", encoder)
+                indices = torch.tensor([1, 2])
+                expected = encoder(indices).detach().clone()
+                self.assertEqual(pipeline.device, encoder.device)
+                cpu_offload(encoder, execution_device=torch.device("cpu"))
+                self.assertEqual(encoder.weight.device.type, "meta")
+                self.assertEqual(pipeline.device.type, "meta")
+                # Diffusers records the selected target when it enables the
+                # hooks. Both upstream tokenizers explicitly use pipeline.device.
+                object.__setattr__(pipeline, "_offload_device", torch.device("cpu"))
+                torch.testing.assert_close(encoder(indices.to(pipeline.device)), expected)
+                self.assertEqual(encoder.weight.device.type, "meta")
+                object.__setattr__(pipeline, "text_encoder", TinyEncoder(4, 3, device="meta"))
+                self.assertEqual(pipeline.device.type, "meta")
 
     def test_exact_public_safetensors_snapshots_are_admitted_remote_only(self):
         expected = {

@@ -3873,6 +3873,10 @@ def pipeline_class_from_name(name: str):
         from .qwen_vl import QWEN_EDIT_PIPELINE_CLASSES
 
         return QWEN_EDIT_PIPELINE_CLASSES[name]
+    if name in ("LongCatImagePipeline", "LongCatImageEditPipeline"):
+        from . import longcat
+
+        return getattr(longcat, name)
     pipeline_class = getattr(diffusers, name, None)
     if pipeline_class is None:
         raise ValueError(f"Diffusers does not expose pipeline class {name}. Update diffusers or choose another class.")

@@ -129,6 +129,13 @@ This declaration does not qualify legacy/private profiles, other precisions,
 hardware targets, native output, Gallery or templates. A successful cold normal
 Automatic run and visual acceptance remain required independent evidence.
 
+## LongCat image generation and editing
+
+With sequential CPU offload, Accelerate keeps the LongCat encoder's weights on
+the meta device between calls. MoDiff uses the execution device recorded by
+Diffusers for LongCat's prompt tokens, masks and image inputs. The encoder's
+normal hooks load and release its weights for each forward call.
+
 ## Sequential tiled video upscaler
 
 The declared video branch uses `nateraw/real-esrgan` at immutable revision
