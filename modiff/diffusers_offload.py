@@ -750,6 +750,31 @@ def _device_map_is_fully_on_target(pipeline, device):
     return True
 
 
+def _preload_sequential_attention_pools(pipeline):
+    """Load the four HunyuanDiT projections when their owning pool is called."""
+    from accelerate import cpu_offload
+    from accelerate.hooks import remove_hook_from_module
+    from diffusers.models.embeddings import HunyuanDiTAttentionPool
+
+    excluded = getattr(pipeline, "_exclude_from_cpu_offload", ())
+    for name in ("transformer", "controlnet"):
+        component = getattr(pipeline, name, None)
+        if name in excluded or not isinstance(component, torch.nn.Module):
+            continue
+        for pool in component.modules():
+            if not isinstance(pool, HunyuanDiTAttentionPool):
+                continue
+            # Diffusers installed independent leaf hooks. The pool reads the
+            # projection weights directly, bypassing those four forwards.
+            hook = getattr(pool, "_hf_hook", None)
+            if not getattr(hook, "offload", False) or hook.place_submodules:
+                continue
+            device, buffers = hook.execution_device, hook.offload_buffers
+            remove_hook_from_module(pool, recurse=True)
+            cpu_offload(pool, execution_device=device, offload_buffers=buffers,
+                        preload_module_classes=[type(pool).__name__])
+
+
 def apply_pipeline_offload(
     pipeline,
     *,
@@ -817,6 +842,7 @@ def apply_pipeline_offload(
         if not hasattr(pipeline, "enable_sequential_cpu_offload"):
             raise RuntimeError("This Diffusers pipeline does not expose enable_sequential_cpu_offload().")
         pipeline.enable_sequential_cpu_offload(device=normalized_device)
+        _preload_sequential_attention_pools(pipeline)
         return OffloadResult(mode=mode, applied=True, method="enable_sequential_cpu_offload", components=[])
 
     if mode in (OFFLOAD_MODE_GROUP_CPU, OFFLOAD_MODE_GROUP_DISK):

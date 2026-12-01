@@ -145,6 +145,13 @@ measurements still distinguish physical available RAM, process commit and CUDA
 allocator counters, especially under Windows WDDM. The upstream behavior is
 documented in [Diffusers group offloading](https://huggingface.co/docs/diffusers/en/optimization/memory#group-offloading).
 
+With sequential CPU offload, HunyuanDiT reads four projection layers' weights
+inside its attention pool. MoDiff loads these layers together for the pool's
+forward call and offloads them again afterward. This applies to the denoiser
+and ControlNet when they contain the same Diffusers pool. The remaining layers
+follow the pipeline's normal sequential hooks. See the `preload_module_classes`
+option in [Accelerate CPU offload](https://huggingface.co/docs/accelerate/package_reference/big_modeling#accelerate.cpu_offload).
+
 Useful modes:
 
 - `--dry-run` or `--system-check`: explain the plan without changing anything.

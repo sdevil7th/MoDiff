@@ -342,6 +342,37 @@ class DiffusersOffloadSmokeTest(unittest.TestCase):
         self.assertTrue(sequential_result.applied)
         self.assertEqual(sequential_pipeline.calls, [("sequential_cpu", "cuda:0")])
 
+    def test_sequential_offload_keeps_hunyuan_functional_projections_together(self):
+        from accelerate import cpu_offload
+        from accelerate.hooks import remove_hook_from_module
+        from diffusers.models.embeddings import HunyuanDiTAttentionPool
+
+        pipeline = FakePipeline()
+        pools = []
+        for name in ("transformer", "controlnet"):
+            component = torch.nn.Module()
+            component.pool = HunyuanDiTAttentionPool(3, 8, 2, output_dim=4).eval()
+            component.other = torch.nn.Linear(8, 1)
+            setattr(pipeline, name, component)
+            pools.append(component.pool)
+        data = torch.arange(48, dtype=torch.float32).reshape(2, 3, 8) / 48
+        with torch.no_grad():
+            expected = [pool(data) for pool in pools]
+            # CPU is the execution device of the test hooks, including in CPU-only CI.
+            # Accelerate still parks each inactive parameter on the meta device.
+            def install(device):
+                for component in (pipeline.transformer, pipeline.controlnet):
+                    cpu_offload(component, execution_device=torch.device("cpu"))
+
+            pipeline.enable_sequential_cpu_offload = install
+            apply_pipeline_offload(pipeline, mode="sequential_cpu", device="cuda:0", node_id="hunyuan")
+            for component, reference in zip((pipeline.transformer, pipeline.controlnet), expected):
+                for _ in range(2):
+                    torch.testing.assert_close(component.pool(data), reference)
+                    self.assertTrue(all(p.device.type == "meta" for p in component.parameters()))
+                remove_hook_from_module(component, recurse=True)
+                torch.testing.assert_close(component.pool(data), reference)
+
     def test_pipeline_cpu_and_mps_execution_never_install_cpu_offload_hooks(self):
         for device in ("cpu:0", "mps"):
             for mode in (
