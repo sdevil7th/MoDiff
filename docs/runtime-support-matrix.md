@@ -55,6 +55,15 @@ remain distinct. No cross-platform qualification follows from this accounting fi
 
 ## Model families and support boundaries
 
+To qualify a memory configuration from a saved run, use its completed task
+detail (`GET /runs/{task_id}`), submitted graph and original output. Queue
+summaries can omit the workflow snapshot. Match the task, attempt, model
+revision, executed precision and placement to the reviewed workload, then
+check its elapsed time and peak device allocation. Record a fallback as a
+diagnostic and leave the requested configuration open. A workflow pass and a resource recipe
+pass answer different questions, and each measurement belongs to its original
+machine.
+
 The backend catalog and exact execution specifications determine available
 routes. A family name does not authorize every upstream pipeline, arbitrary
 composition, model switch, or resource configuration. Ordinary pipeline Blocks
