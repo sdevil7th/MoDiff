@@ -23,13 +23,16 @@ def classify_sdpa_operators(names):
 
 
 def normalize_attention_device(device):
+    # MoDiff's device registry emits cpu:0. Torch's CPU allocator is unindexed.
+    if device == "cpu:0":
+        return "cpu"
     if not isinstance(device, str) or not re.fullmatch(r"cpu|cuda(?::(?:0|[1-9][0-9]?))?", device):
         raise ValueError("Choose a CPU or CUDA/ROCm device available in this worker.")
     return device
 
 
 def probe_device_attention(device_name):
-    normalize_attention_device(device_name)
+    device_name = normalize_attention_device(device_name)
     import torch
     from torch.nn.attention import SDPBackend, sdpa_kernel
     from torch.nn.functional import scaled_dot_product_attention

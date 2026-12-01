@@ -51,6 +51,14 @@ that PyAV can load the H.264 encoder and decoder. Accelerator extras route Torch
 its companion wheels to their matching official index. Basic CUDA setup does
 not require xFormers, bitsandbytes, or a Triton compiler on Windows.
 
+To compare accelerator behavior between native uv and guided setup, run
+`python -m modiff.preflight --attention-device cuda:0 --json` with the chosen
+environment's interpreter. The report names the installed Torch build, the
+tested providers and their masked and unmasked results. The running app offers
+the same check in Model Setup. Changing npm dependencies changes the client;
+the selected Python worker supplies the attention implementations.
+See [attention verification](optional-runtime-optimizations.md#check-which-attention-provider-ran).
+
 Setup downloads Python packages, not model weights. Open <http://127.0.0.1:8088>
 for the bundled app. Model downloads and gated-model access still use the normal
 model-manager flow. Ctrl+C stops the supervised backend.

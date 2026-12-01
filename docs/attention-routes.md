@@ -1,5 +1,11 @@
 # Attention selection and run evidence
 
+LoRA changes also affect comparisons. For an in-place swap, the active slot must
+cover the replacement's native PEFT targets and base dimensions. The reviewed
+Diffusers loader cannot hotswap text-encoder weights. Load that adapter normally
+and encode the prompt again. Comparing timings across different adapter weights
+does not isolate an attention change.
+
 The attention setting belongs to the denoiser's model loader or its connected execution recipe. **Automatic** delegates compatible calls to the installed runtime. **Use pipeline setting** preserves the Modular component's existing policy. Choosing a required provider saves its identity with the graph. Hardware availability belongs to the worker that executes it.
 
 | Route | Selection and scope | What verification can show |

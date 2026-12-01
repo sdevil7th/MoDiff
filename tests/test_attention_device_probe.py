@@ -53,6 +53,7 @@ class AttentionDeviceTests(unittest.TestCase):
         ]), ["_native_cudnn", "_native_efficient", "cpu_flash"])
 
     def test_device_is_bounded_before_loading_torch(self):
+        self.assertEqual(normalize_attention_device("cpu:0"), "cpu")
         for value in ("cpu", "cuda", "cuda:0", "cuda:12"):
             self.assertEqual(normalize_attention_device(value), value)
         for value in (None, 0, {}, "cuda:-1", "other:0", "cuda:0\n", "cuda:100000"):

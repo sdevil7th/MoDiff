@@ -174,6 +174,36 @@ class LoRAStackMix(NodeBase):
         return {"output": kwargs.get("pipeline"), "active_mix": json.dumps(report, sort_keys=True)}
 
 
+def _validate_hotswap_targets(pipeline, path, slot):
+    """Reject incompatible native PEFT factors before Diffusers can remove the active slot."""
+    from safetensors import safe_open
+
+    components = getattr(pipeline, "_lora_loadable_modules", ())
+    with safe_open(path, framework="pt", device="cpu") as weights:
+        for key in weights.keys():
+            component_name, _, local_key = key.partition(".")
+            if key.startswith(("text_encoder.", "text_encoder_2.", "text_encoder_3.",
+                               "lora_te_", "lora_te1_", "lora_te2_")):
+                raise ValueError("The installed Diffusers loader cannot hotswap text-encoder LoRA weights. "
+                                 "Load the replacement adapter normally and encode the prompt again.")
+            if component_name not in components or not local_key.endswith((".lora_A.weight", ".lora_B.weight")):
+                continue  # Other adapter formats use the pipeline's own conversion.
+            component = getattr(pipeline, component_name, None)
+            target, factor, _ = local_key.rsplit(".", 2)
+            try:
+                layer = component.get_submodule(target)
+                active_shape = tuple(getattr(layer, factor)[slot].weight.shape)
+            except (AttributeError, KeyError):
+                raise ValueError(f"LoRA slot {slot!r} has no {component_name}.{target} {factor} weights. "
+                                 "Load an initial adapter covering the replacement targets.") from None
+            new_shape = tuple(weights.get_slice(key).get_shape())
+            # A new rank is supported for compatible layers. The base dimensions must match.
+            rank_axis = 0 if factor == "lora_A" else 1
+            if (len(active_shape) != len(new_shape) or
+                    any(a != b for i, (a, b) in enumerate(zip(active_shape, new_shape)) if i != rank_axis)):
+                raise ValueError(f"The replacement {key} has incompatible base dimensions.")
+
+
 class LoRAHotswap(NodeBase):
     label = "Hotswap Diffusers LoRA"
     category = "Diffusers Adapters"
@@ -199,6 +229,7 @@ class LoRAHotswap(NodeBase):
         activate = getattr(pipeline, "set_adapters", None)
         if not callable(load) or not callable(activate):
             raise ValueError("This Diffusers pipeline does not expose the reviewed LoRA hotswap API.")
+        _validate_hotswap_targets(pipeline, adapter.load_directory / adapter.weight_name, slot)
         load(
             str(adapter.load_directory),
             weight_name=adapter.weight_name,
