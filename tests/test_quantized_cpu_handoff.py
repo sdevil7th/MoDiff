@@ -3,6 +3,7 @@
 import sys
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -213,8 +214,6 @@ def test_finish_releases_only_for_a_successful_staging_device(cuda_calls):
 
 
 def test_cleanup_restores_custom_strategy_if_native_removal_rebuilt_enabled_hooks():
-    from unittest.mock import Mock
-
     owner = torch.nn.Linear(2, 2)
     strategy = object()
     manager = Mock(_auto_offload_enabled=True, _offload_strategy=strategy)
@@ -229,3 +228,124 @@ def test_cleanup_restores_custom_strategy_if_native_removal_rebuilt_enabled_hook
     handoff.discard_failed_cpu_handoff(pipeline, 'transformer', owner, 'cuda:0', strategy)
     manager.enable_auto_cpu_offload.assert_not_called()
     manager.set_offload_strategy.assert_called_once_with(strategy)
+
+
+@pytest.fixture
+def switch_case(monkeypatch):
+    from diffusers.modular_pipelines import components_manager as sdk
+
+    # The actual Diffusers strategy chooses owners using these measured sizes.
+    # Only the free-device query and the eventual packed transfer are simulated.
+    monkeypatch.setattr(sdk, 'TorchDeviceBackend', lambda _: SimpleNamespace(mem_get_info=lambda: (100, 200)))
+    manager = sdk.ComponentsManager()
+    manager.enable_auto_cpu_offload(device='cpu', memory_reserve_margin=0)
+    original = manager._offload_strategy
+    staged = Mock()
+    monkeypatch.setattr(handoff, 'prepare_quantized_cpu_handoff', staged)
+
+    def entry(name, size, hook_type=sdk.CustomOffloadHook):
+        model = torch.nn.Linear(1, 1)
+        model.get_memory_footprint = lambda: size
+        model.hf_quantizer = SimpleNamespace(quantization_config=object())
+        hook = hook_type(execution_device='cpu', offload_strategy=original)
+        wrapped = sdk.UserCustomOffloadHook(name, model, hook)
+        wrapped.attach()
+        manager.model_hooks.append(wrapped)
+        return wrapped
+
+    def request(entries, size=110):
+        return dict(hooks=entries, model_id='incoming',
+                    model=SimpleNamespace(get_memory_footprint=lambda: size), execution_device=torch.device('cpu'))
+
+    return SimpleNamespace(sdk=sdk, manager=manager, original=original, entry=entry, request=request, staged=staged)
+
+
+def test_switch_leaves_selection_order_and_final_dense_transfers_to_the_native_strategy(switch_case):
+    case = switch_case
+    first, small, last = [case.entry(name, size) for name, size in [('decoder', 6), ('aux', 2), ('encoder', 4)]]
+    entries = [first, small, last]
+    expected = case.original(**case.request(entries))
+    assert expected == [first, last]
+    assert handoff.install_quantized_switch_handoff(case.manager, [entry.model for entry in entries])
+    for entry in entries:
+        entry.offload = Mock(wraps=entry.offload)
+
+    assert first.hook.offload_strategy(**case.request(entries)) == expected
+    assert [call.args[0] for call in case.staged.call_args_list] == [first.model, last.model]
+    for call, entry in zip(case.staged.call_args_list, expected):
+        assert call.kwargs == dict(quantization_config=entry.model.hf_quantizer.quantization_config,
+                                   offload_mode='model_cpu', manager=case.manager, active_hook=entry.hook)
+    assert all(entry.model._hf_hook is entry.hook and entry.offload.call_count == 0 for entry in entries)
+    case.staged.reset_mock()
+    assert first.hook.offload_strategy(**case.request(entries, size=10)) == []
+    case.staged.assert_not_called()
+
+
+@pytest.mark.parametrize('reason', ['empty', 'disabled', 'custom', 'subclass'])
+def test_runtime_switch_keeps_existing_strategy_when_ineligible(switch_case, reason):
+    case = switch_case
+    outgoing = case.entry('outgoing', 2)
+    if reason == 'custom':
+        case.manager.set_offload_strategy(lambda **kwargs: [])
+    elif reason == 'subclass':
+        class CustomStrategy(case.sdk.AutoOffloadStrategy):
+            pass
+        case.manager.set_offload_strategy(CustomStrategy())
+    elif reason == 'disabled':
+        case.manager._auto_offload_enabled = False
+    strategy = case.manager._offload_strategy
+    assert not handoff.install_quantized_switch_handoff(case.manager, [] if reason == 'empty' else [outgoing.model])
+    assert case.manager._offload_strategy is strategy
+    assert outgoing.hook.offload_strategy is strategy
+
+
+@pytest.mark.parametrize('reason', ['unadmitted', 'detached', 'hook_subclass'])
+def test_selected_owner_needs_its_original_admission_and_attached_native_hook(switch_case, reason):
+    case = switch_case
+
+    class CustomHook(case.sdk.CustomOffloadHook):
+        pass
+
+    outgoing = case.entry('outgoing', 20, CustomHook if reason == 'hook_subclass' else case.sdk.CustomOffloadHook)
+    admitted = torch.nn.Linear(1, 1) if reason == 'unadmitted' else outgoing.model
+    assert handoff.install_quantized_switch_handoff(case.manager, [admitted])
+    if reason == 'detached':
+        outgoing.remove()
+    assert case.manager._offload_strategy(**case.request([outgoing])) == [outgoing]
+    case.staged.assert_not_called()
+
+
+@pytest.mark.parametrize('repair_fails', [False, True])
+def test_runtime_switch_repairs_only_failed_owner_and_preserves_initial_error(switch_case, repair_fails):
+    case = switch_case
+    broken = case.entry('broken', 12)
+    unused = case.entry('unused', 4)
+    assert handoff.install_quantized_switch_handoff(case.manager, [broken.model, unused.model])
+    error = RuntimeError('packed transfer failed')
+    case.staged.side_effect = error
+    broken.offload = Mock(wraps=broken.offload, side_effect=RuntimeError('repair failed') if repair_fails else None)
+    unused.offload = Mock()
+
+    with pytest.raises(RuntimeError) as caught:
+        case.manager._offload_strategy(**case.request([broken, unused]))
+    assert caught.value is error
+    assert case.manager._offload_strategy is case.original
+    assert broken.hook.offload_strategy is case.original
+    broken.offload.assert_called_once_with()
+    unused.offload.assert_not_called()
+    if repair_fails:
+        assert broken.model._modiff_modular_runtime_policy == {'configuration_failed': True}
+        assert any('repair failed' in note for note in error.__notes__)
+    else:
+        assert not hasattr(broken.model, '_modiff_modular_runtime_policy')
+
+
+def test_runtime_move_only_exempts_the_exact_hook_on_the_outgoing_root(cuda_calls):
+    model = torch.nn.Sequential(Linear4bit())
+    model._hf_hook = active = object()
+    model[0]._hf_hook = active
+    assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=active) is None
+    del model[0]._hf_hook
+    assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=object()) is None
+    assert not cuda_calls
+    assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=active) == torch.device('cuda:0')

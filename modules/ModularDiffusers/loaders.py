@@ -4402,6 +4402,14 @@ class ModelsLoader(NodeBase):
                 self.mm_remove(checker_model_id)
             raise
 
+        staged_names = self._loader_diagnostics.get("bounded_packed_cpu_handoff", [])
+        if offload_mode == OFFLOAD_MODE_MODEL_CPU and (staged_names or getattr(components, "_modiff_nf4_switch_owners", None)):
+            from modiff.quantized_cpu_handoff import install_quantized_switch_handoff
+
+            eligible = [getattr(self.loader, name) for name in staged_names]
+            bounded_switch = install_quantized_switch_handoff(components, eligible)
+            self._loader_diagnostics["bounded_packed_runtime_handoff"] = bounded_switch
+            logger.debug("NF4 model CPU handoff prepared %s; bounded runtime switches: %s", staged_names, bounded_switch)
         logger.debug(f" ModelsLoader: Final component_manager state: {components}")
 
         if requested_disk_lora_policy({**generation_inputs, 'lora_list': lora_list}, component_context=component_context) != disk_lora_policy:

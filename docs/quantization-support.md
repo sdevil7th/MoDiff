@@ -72,8 +72,11 @@ offload can temporarily reserve both its GPU allocation and its RAM copy.
 MoDiff moves exclusively owned, already packed linear layers through the native
 bitsandbytes CPU transfer and releases unused CUDA allocator segments between
 batches. Diffusers then registers the complete component and installs its usual
-execution hook. Shared weights and buffers, existing hooks, external components
-and other placement policies retain their ordinary loading path.
+execution hook. When the default Diffusers strategy chooses one of these
+components to leave the GPU before another forward, MoDiff stages that outgoing
+transfer the same way. Diffusers selects the owners, finishes the moves and brings
+the next component onto the GPU. Shared weights and buffers, custom hooks,
+external components and custom placement strategies retain their ordinary roles.
 
 The only quantized Transformers-only path is the exact SmolLM2 BnB contract
 above. Image/video-to-text, speech, and any-to-any loaders do not accept

@@ -2,6 +2,7 @@
 
 import sys
 from collections import Counter
+from weakref import WeakValueDictionary, ref
 
 
 def _storage_key(tensor):
@@ -12,11 +13,11 @@ def _storage_key(tensor):
     return (tensor.device, pointer) if pointer else None
 
 
-def _has_hooks(module):
-    return any(getattr(module, name, None) for name in (
-        "_hf_hook", "_diffusers_hook", "_forward_hooks", "_forward_pre_hooks",
+def _has_hooks(module, allowed=None):
+    return (getattr(module, "_hf_hook", None) is not allowed or any(getattr(module, name, None) for name in (
+        "_diffusers_hook", "_forward_hooks", "_forward_pre_hooks",
         "_backward_hooks", "_backward_pre_hooks",
-    ))
+    )))
 
 
 def _state_on_cpu(state):
@@ -59,9 +60,9 @@ def _ownership_counts(modules):
     return storage_counts, state_counts
 
 
-def _move_packed_leaves(component, linear_class, torch, batch_bytes):
+def _move_packed_leaves(component, linear_class, torch, batch_bytes, *, active_hook=None):
     modules = list(component.named_modules(remove_duplicate=False))
-    if any(_has_hooks(module) for _, module in modules):
+    if any(_has_hooks(module, active_hook if module is component else None) for _, module in modules):
         return None
     try:
         storage_counts, state_counts = _ownership_counts(modules)
@@ -113,8 +114,8 @@ def _move_packed_leaves(component, linear_class, torch, batch_bytes):
     return moved_device
 
 
-def prepare_quantized_cpu_handoff(component, *, quantization_config, offload_mode, manager):
-    """Stage eligible packed leaves before the manager installs its ordinary whole-model hook."""
+def prepare_quantized_cpu_handoff(component, *, quantization_config, offload_mode, manager, active_hook=None):
+    """Stage eligible packed leaves before the manager transfers a component to CPU."""
     if (sys.platform != "win32" or offload_mode != "model_cpu"
             or getattr(quantization_config, "load_in_4bit", False) is not True
             or getattr(quantization_config, "quant_method", None) != "bitsandbytes"
@@ -133,7 +134,8 @@ def prepare_quantized_cpu_handoff(component, *, quantization_config, offload_mod
     if any(p.device != target for p in component.parameters()):
         return None
     owned_modules = {id(module) for module in component.modules()}
-    others = [owner for owner in getattr(manager, "components", {}).values() if isinstance(owner, torch.nn.Module)]
+    others = [owner for owner in getattr(manager, "components", {}).values() if isinstance(owner, torch.nn.Module)
+              and not (owner is component and active_hook is not None)]
     if any(id(module) in owned_modules for owner in others for module in owner.modules()):
         return None
     if others:
@@ -148,7 +150,66 @@ def prepare_quantized_cpu_handoff(component, *, quantization_config, offload_mod
 
     from bitsandbytes.nn import Linear4bit
 
-    return _move_packed_leaves(component, Linear4bit, torch, 192 * 1024 ** 2)
+    return _move_packed_leaves(component, Linear4bit, torch, 192 * 1024 ** 2, active_hook=active_hook)
+
+
+def install_quantized_switch_handoff(manager, owners):
+    """Stage only outgoing NF4 owners selected by Diffusers' default model CPU strategy."""
+    admitted = getattr(manager, "_modiff_nf4_switch_owners", None)
+    if not (owners or admitted) or not getattr(manager, "_auto_offload_enabled", False):
+        return False
+    from diffusers.modular_pipelines.components_manager import AutoOffloadStrategy, CustomOffloadHook
+
+    original = manager._offload_strategy
+    previous = getattr(manager, "_modiff_nf4_switch_strategy", None)
+    already_installed = previous is not None and previous() is original
+    if not already_installed and type(original) is not AutoOffloadStrategy:
+        return False
+    if admitted is None:
+        admitted = manager._modiff_nf4_switch_owners = WeakValueDictionary()
+    admitted.update((id(owner), owner) for owner in owners)
+    if already_installed:
+        return True
+    manager_ref = ref(manager)
+
+    def bounded_strategy(**kwargs):
+        selected = original(**kwargs)
+        current = manager_ref()
+        if current is None:
+            return selected
+        for entry in selected:
+            owner, hook = entry.model, entry.hook
+            if (admitted.get(id(owner)) is not owner or type(hook) is not CustomOffloadHook
+                    or getattr(owner, "_hf_hook", None) is not hook):
+                continue
+            try:
+                prepare_quantized_cpu_handoff(
+                    owner, quantization_config=owner.hf_quantizer.quantization_config,
+                    offload_mode="model_cpu", manager=current, active_hook=hook,
+                )
+            except Exception as error:
+                # Repair a partially transferred established owner through its
+                # ordinary native hook. Keep the original failure visible. If
+                # repair fails, loader reuse must require a fresh component.
+                admitted.pop(id(owner), None)
+                try:
+                    entry.offload()
+                except Exception as repair:
+                    owner._modiff_modular_runtime_policy = {"configuration_failed": True}
+                    error.add_note(f"Native CPU offload recovery failed: {repair}")
+                if current._offload_strategy is bounded_strategy:
+                    try:
+                        current.set_offload_strategy(original)
+                    except Exception as restore:
+                        error.add_note(f"Native offload strategy recovery failed: {restore}")
+                raise
+        # Diffusers owns the decision, order and final hook passes, including
+        # moving each owner's remaining dense parameters and clearing its cache.
+        return selected
+
+    manager.set_offload_strategy(bounded_strategy)
+    manager._modiff_nf4_switch_strategy = ref(bounded_strategy)
+    return True
 
 
 def finish_quantized_cpu_handoff(device):
