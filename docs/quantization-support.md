@@ -1,5 +1,12 @@
 # Quantization Support Matrix
 
+In Studio, Qwen Image Layered's modular Expert 4-bit preset keeps the input,
+output, timestep and first image-modulation projections at BF16. The remaining
+eligible transformer and text-encoder weights use NF4 with single quantization.
+Quantizing the first modulation projection can produce unusable layers. The
+portrait qualification checks the foreground cutouts and their reconstruction.
+Other Qwen presets retain their existing quantization settings.
+
 The native `uv sync --extra cuda` installation includes Transformers and PEFT,
 but does not require quantization packages or a Triton compiler. Quantization
 remains an explicit optional choice. Current GGUF, Quanto, and media overlays

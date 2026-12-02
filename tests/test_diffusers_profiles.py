@@ -12,6 +12,7 @@ from modiff.diffusers_profiles import (
     MPS_UNQUALIFIED_WITH_Z_IMAGE_FALLBACK_POLICY,
     QWEN_EXPERT_CUDA_POLICY,
     QWEN_EXPERT_QUANTIZATION_POLICY,
+    QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY,
     execution_profiles_for_execution,
 )
 from modiff.model_artifact_catalog import catalog_revision
@@ -306,10 +307,10 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
                     profile.expert_cuda_policy,
                     QWEN_EXPERT_CUDA_POLICY if profile_id in qwen_profile_ids else None,
                 )
-                self.assertIs(
-                    profile.expert_quantization_policy,
-                    QWEN_EXPERT_QUANTIZATION_POLICY if profile_id in qwen_profile_ids else None,
-                )
+                expected_quantization = QWEN_EXPERT_QUANTIZATION_POLICY if profile_id in qwen_profile_ids else None
+                if profile_id == "qwen-layered:modular":
+                    expected_quantization = QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY
+                self.assertIs(profile.expert_quantization_policy, expected_quantization)
                 self.assertEqual(
                     "expert_cuda_policy" in profile.to_public_dict(),
                     profile_id in qwen_profile_ids,
@@ -460,6 +461,17 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Invalid reviewed Expert CUDA policy"):
                     ExpertCudaPolicy(**{**values, **update})
 
+    def test_layered_modular_profile_keeps_the_conditioning_projections_in_compute_dtype(self):
+        profile = DIFFUSERS_EXECUTION_PROFILES["qwen-layered:modular"]
+        policy = profile.to_public_dict()["expert_quantization_policy"]
+        self.assertIs(policy["double_quant"], False)
+        self.assertEqual(policy["preserve_modules"], [
+            "time_text_embed", "img_in", "txt_in", "norm_out", "proj_out", "transformer_blocks.0.img_mod",
+        ])
+        other = DIFFUSERS_EXECUTION_PROFILES["qwen-edit:modular"].to_public_dict()["expert_quantization_policy"]
+        self.assertNotIn("preserve_modules", other)
+        self.assertIs(other["double_quant"], True)
+
     def test_expert_quantization_policy_rejects_unreviewed_values(self):
         cases = (
             {"schema_version": 2},
@@ -471,6 +483,10 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             {"four_bit_quant_type": "int4"},
             {"compute_dtype": "float64"},
             {"double_quant": 1},
+            {"preserve_modules": ("../img_mod",)},
+            {"preserve_modules": ("a.0", "a.0")},
+            {"preserve_modules": ("a" * 129,)},
+            {"preserve_modules": ["a.0"]},
         )
         values = {
             "schema_version": 1,

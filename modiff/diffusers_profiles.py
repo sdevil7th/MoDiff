@@ -157,6 +157,7 @@ class ExpertQuantizationPolicy:
     four_bit_quant_type: str
     compute_dtype: str
     double_quant: bool
+    preserve_modules: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         token = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -176,6 +177,14 @@ class ExpertQuantizationPolicy:
             or self.four_bit_quant_type not in {"nf4", "fp4"}
             or self.compute_dtype not in {"float32", "float16", "bfloat16"}
             or not isinstance(self.double_quant, bool)
+            or not isinstance(self.preserve_modules, tuple)
+            or len(self.preserve_modules) > 32
+            or any(
+                not isinstance(name, str) or len(name) > 128
+                or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.(?:[a-zA-Z][a-zA-Z0-9_]*|[0-9]+))*", name)
+                for name in self.preserve_modules
+            )
+            or len(set(self.preserve_modules)) != len(self.preserve_modules)
         ):
             raise ValueError("Invalid reviewed Expert quantization policy.")
 
@@ -190,6 +199,16 @@ QWEN_EXPERT_QUANTIZATION_POLICY = ExpertQuantizationPolicy(
     four_bit_quant_type="nf4",
     compute_dtype="bfloat16",
     double_quant=True,
+)
+
+# Keep the first image-conditioning projection and the input, time and output
+# projections in the compute dtype. Quantizing all of them destroys separation.
+QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY = replace(
+    QWEN_EXPERT_QUANTIZATION_POLICY,
+    double_quant=False,
+    preserve_modules=(
+        "time_text_embed", "img_in", "txt_in", "norm_out", "proj_out", "transformer_blocks.0.img_mod",
+    ),
 )
 
 
@@ -592,6 +611,10 @@ class DiffusersExecutionProfile:
             public.pop("expert_cuda_policy")
         if not self.expert_quantization_policy:
             public.pop("expert_quantization_policy")
+        elif self.expert_quantization_policy.preserve_modules:
+            public["expert_quantization_policy"]["preserve_modules"] = list(self.expert_quantization_policy.preserve_modules)
+        else:
+            public["expert_quantization_policy"].pop("preserve_modules")
         if not self.expert_quantization_modes:
             public.pop("expert_quantization_modes")
         if not self.expert_mps_policy:
@@ -902,7 +925,10 @@ for profile_id in (
     DIFFUSERS_EXECUTION_PROFILES[profile_id] = replace(
         DIFFUSERS_EXECUTION_PROFILES[profile_id],
         expert_cuda_policy=QWEN_EXPERT_CUDA_POLICY,
-        expert_quantization_policy=QWEN_EXPERT_QUANTIZATION_POLICY,
+        expert_quantization_policy=(
+            QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY if profile_id == "qwen-layered:modular"
+            else QWEN_EXPERT_QUANTIZATION_POLICY
+        ),
         expert_quantization_modes=("bnb_4bit",),
         expert_mps_policy=(
             MPS_UNQUALIFIED_WITH_Z_IMAGE_FALLBACK_POLICY
