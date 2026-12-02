@@ -210,3 +210,22 @@ def test_finish_releases_only_for_a_successful_staging_device(cuda_calls):
     assert not cuda_calls
     handoff.finish_quantized_cpu_handoff(torch.device('cuda:0'))
     assert cuda_calls == ['empty_cache']
+
+
+def test_cleanup_restores_custom_strategy_if_native_removal_rebuilt_enabled_hooks():
+    from unittest.mock import Mock
+
+    owner = torch.nn.Linear(2, 2)
+    strategy = object()
+    manager = Mock(_auto_offload_enabled=True, _offload_strategy=strategy)
+    pipeline = SimpleNamespace(transformer=owner, _components_manager=manager)
+
+    def unload(*, names):
+        assert names == ['transformer']
+        pipeline.transformer = None
+        manager._offload_strategy = object()
+
+    pipeline.unload_components = unload
+    handoff.discard_failed_cpu_handoff(pipeline, 'transformer', owner, 'cuda:0', strategy)
+    manager.enable_auto_cpu_offload.assert_not_called()
+    manager.set_offload_strategy.assert_called_once_with(strategy)

@@ -180,3 +180,7 @@ def discard_failed_cpu_handoff(pipeline, name, component, device, strategy):
         finally:
             if manager._auto_offload_enabled is not True:
                 manager.enable_auto_cpu_offload(device, offload_strategy=strategy)
+            elif strategy is not None and manager._offload_strategy is not strategy:
+                # Native remove() can recreate enabled hooks with the default
+                # strategy. Restore any prior custom strategy on those hooks.
+                manager.set_offload_strategy(strategy)
