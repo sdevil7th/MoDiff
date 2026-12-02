@@ -172,44 +172,64 @@ def install_quantized_switch_handoff(manager, owners):
         return True
     manager_ref = ref(manager)
 
+    def stage_owner(current, entry, *, finish=False):
+        owner, hook = entry.model, entry.hook
+        if (admitted.get(id(owner)) is not owner or type(hook) is not CustomOffloadHook
+                or getattr(owner, "_hf_hook", None) is not hook or hook.offload_strategy is not bounded_strategy):
+            return
+        try:
+            device = prepare_quantized_cpu_handoff(
+                owner, quantization_config=owner.hf_quantizer.quantization_config,
+                offload_mode="model_cpu", manager=current, active_hook=hook,
+            )
+            if finish and device is not None:
+                entry.offload()
+                finish_quantized_cpu_handoff(device)
+        except Exception as error:
+            # Reconcile any partial transfer before a later run can reuse this owner.
+            admitted.pop(id(owner), None)
+            try:
+                entry.offload()
+            except Exception as repair:
+                owner._modiff_modular_runtime_policy = {"configuration_failed": True}
+                error.add_note(f"Native CPU offload recovery failed: {repair}")
+            if current._offload_strategy is bounded_strategy:
+                try:
+                    current.set_offload_strategy(original)
+                except Exception as restore:
+                    error.add_note(f"Native offload strategy recovery failed: {restore}")
+            raise
+
     def bounded_strategy(**kwargs):
         selected = original(**kwargs)
         current = manager_ref()
-        if current is None:
-            return selected
-        for entry in selected:
-            owner, hook = entry.model, entry.hook
-            if (admitted.get(id(owner)) is not owner or type(hook) is not CustomOffloadHook
-                    or getattr(owner, "_hf_hook", None) is not hook):
-                continue
-            try:
-                prepare_quantized_cpu_handoff(
-                    owner, quantization_config=owner.hf_quantizer.quantization_config,
-                    offload_mode="model_cpu", manager=current, active_hook=hook,
-                )
-            except Exception as error:
-                # Repair a partially transferred established owner through its
-                # ordinary native hook. Keep the original failure visible. If
-                # repair fails, loader reuse must require a fresh component.
-                admitted.pop(id(owner), None)
-                try:
-                    entry.offload()
-                except Exception as repair:
-                    owner._modiff_modular_runtime_policy = {"configuration_failed": True}
-                    error.add_note(f"Native CPU offload recovery failed: {repair}")
-                if current._offload_strategy is bounded_strategy:
-                    try:
-                        current.set_offload_strategy(original)
-                    except Exception as restore:
-                        error.add_note(f"Native offload strategy recovery failed: {restore}")
-                raise
+        if current is not None:
+            for entry in selected:
+                stage_owner(current, entry)
         # Diffusers owns the decision, order and final hook passes, including
         # moving each owner's remaining dense parameters and clearing its cache.
         return selected
 
+    bounded_strategy.stage_owner = stage_owner
     manager.set_offload_strategy(bounded_strategy)
     manager._modiff_nf4_switch_strategy = ref(bounded_strategy)
     return True
+
+
+def release_sampled_quantized_denoisers(manager, pipeline):
+    """Make room for decode even when a resident VAE bypasses Diffusers' onload strategy."""
+    installed = getattr(manager, "_modiff_nf4_switch_strategy", None)
+    if installed is None or not getattr(manager, "_auto_offload_enabled", False):
+        return
+    strategy = installed()
+    if strategy is None or manager._offload_strategy is not strategy:
+        return
+    from modiff.attention_observation import DENOISER_COMPONENT_NAMES
+
+    owners = {id(getattr(pipeline, name, None)) for name in DENOISER_COMPONENT_NAMES}
+    for entry in manager.model_hooks or ():
+        if id(entry.model) in owners:
+            strategy.stage_owner(manager, entry, finish=True)
 
 
 def finish_quantized_cpu_handoff(device):

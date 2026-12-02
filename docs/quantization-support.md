@@ -74,8 +74,11 @@ bitsandbytes CPU transfer and releases unused CUDA allocator segments between
 batches. Diffusers then registers the complete component and installs its usual
 execution hook. When the default Diffusers strategy chooses one of these
 components to leave the GPU before another forward, MoDiff stages that outgoing
-transfer the same way. Diffusers selects the owners, finishes the moves and brings
-the next component onto the GPU. Shared weights and buffers, custom hooks,
+transfer the same way. At the end of sampling MoDiff uses the same native CPU
+hook to release the graph's admitted NF4 denoiser. This leaves room for decoder
+activations even when the VAE is already on the GPU following image encoding.
+The attached hook brings the denoiser back for its next forward pass.
+Shared weights and buffers, custom hooks,
 external components and custom placement strategies retain their ordinary roles.
 
 The only quantized Transformers-only path is the exact SmolLM2 BnB contract

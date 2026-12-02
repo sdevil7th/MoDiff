@@ -349,3 +349,46 @@ def test_runtime_move_only_exempts_the_exact_hook_on_the_outgoing_root(cuda_call
     assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=object()) is None
     assert not cuda_calls
     assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=active) == torch.device('cuda:0')
+
+
+@pytest.mark.parametrize('case_name', ['resident_decoder', 'different_graph', 'replaced_strategy',
+                                       'detached', 'ineligible_transfer', 'disabled', 'dense_failure'])
+def test_sample_completion_releases_only_its_admitted_denoiser(switch_case, cuda_calls, case_name):
+    case = switch_case
+    denoiser = case.entry('sampler', 90)
+    decoder = case.entry('already_resident_decoder', 1)
+    other = case.entry('other_graph_sampler', 80)
+    owners = [denoiser.model, other.model]
+    assert handoff.install_quantized_switch_handoff(case.manager, owners)
+    denoiser.offload = Mock(wraps=denoiser.offload)
+    decoder.offload = Mock()
+    other.offload = Mock()
+    case.staged.return_value = None if case_name == 'ineligible_transfer' else torch.device('cuda:0')
+    pipeline = SimpleNamespace(transformer=denoiser.model, vae=decoder.model)
+    if case_name == 'different_graph':
+        pipeline.transformer = torch.nn.Linear(1, 1)
+    elif case_name == 'replaced_strategy':
+        case.manager.set_offload_strategy(lambda **kwargs: [])
+    elif case_name == 'disabled':
+        case.manager._auto_offload_enabled = False
+    elif case_name == 'detached':
+        denoiser.remove()
+    elif case_name == 'dense_failure':
+        denoiser.offload.side_effect = RuntimeError('dense transfer failed')
+        with pytest.raises(RuntimeError, match='dense transfer failed'):
+            handoff.release_sampled_quantized_denoisers(case.manager, pipeline)
+        assert denoiser.model._modiff_modular_runtime_policy == {'configuration_failed': True}
+        assert case.manager._offload_strategy is case.original
+        other.offload.assert_not_called()
+        decoder.offload.assert_not_called()
+        return
+    handoff.release_sampled_quantized_denoisers(case.manager, pipeline)
+    if case_name == 'resident_decoder':
+        denoiser.offload.assert_called_once_with()
+        assert denoiser.model._hf_hook is denoiser.hook
+        assert cuda_calls == ['empty_cache']
+    else:
+        denoiser.offload.assert_not_called()
+        assert not cuda_calls
+    other.offload.assert_not_called()
+    decoder.offload.assert_not_called()

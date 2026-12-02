@@ -7,7 +7,7 @@ from logging import getLogger
 
 log = getLogger(__name__)
 _dispatch = ContextVar('modiff_attention_observation', default=None)
-_DENOISERS = ('unet', 'transformer', 'transformer_2', 'prior')
+DENOISER_COMPONENT_NAMES = ('unet', 'transformer', 'transformer_2', 'prior')
 
 
 def sample_host_resources():
@@ -131,7 +131,7 @@ def observe_denoiser(pipeline, *, sampling=True):
             'no viable backend for scaled_dot_product_attention',
         )):
             if any(getattr(getattr(pipeline, name, None), '_modiff_requested_attention', None)
-                   in {'_native_flash', '_native_cudnn'} for name in _DENOISERS):
+                   in {'_native_flash', '_native_cudnn'} for name in DENOISER_COMPONENT_NAMES):
                 exc.modiff_error_code = 'attention_provider_unavailable'
                 exc.modiff_category = 'configuration'
                 exc.modiff_recovery_hint = 'Choose Automatic to let PyTorch handle this input.'
@@ -150,7 +150,7 @@ def _observe_forward(pipeline, sampling):
         return
     with ExitStack() as cleanup:
         seen = set()
-        for name in _DENOISERS:
+        for name in DENOISER_COMPONENT_NAMES:
             component = getattr(pipeline, name, None)
             if (component is None or not hasattr(component, 'forward') or id(component) in seen
                     or name in state['components']):

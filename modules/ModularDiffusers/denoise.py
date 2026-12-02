@@ -11,6 +11,7 @@ from diffusers import BaseGuidance, ComponentsManager
 from diffusers.modular_pipelines import BlockState, LoopSequentialPipelineBlocks, ModularPipelineBlocks
 
 from modiff.NodeBase import NodeBase
+from modiff.quantized_cpu_handoff import release_sampled_quantized_denoisers
 
 from . import MESSAGE_DURATION, MODULAR_DENOISE_OPTIONS, components, qwen_t2i_bundle_input_param
 from .component_bundle import normalize_component_bundle_inputs
@@ -1335,4 +1336,5 @@ class Denoise(NodeBase):
                     vae_scale_factor=(route_geometry[1] if route_geometry is not None else None),
                 )
 
+        release_sampled_quantized_denoisers(components, self._pipeline)
         return outputs
