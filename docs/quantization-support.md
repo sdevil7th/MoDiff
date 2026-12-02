@@ -9,7 +9,7 @@ Other Qwen presets retain their existing quantization settings.
 
 The native `uv sync --extra cuda` installation includes Transformers and PEFT,
 but does not require quantization packages or a Triton compiler. Quantization
-remains an explicit optional choice. Current GGUF, Quanto, and media overlays
+remains an explicit optional choice. Current GGUF, Quanto, TorchAO, and media overlays
 install only their additional packages and use the verified base model
 libraries. Their Linux x86-64 installation checks execute small CPU operations;
 they do not establish model, accelerator, Auto, or performance qualification.
@@ -101,34 +101,27 @@ quantization controls. `bnb_8bit`, GPTQ, AWQ, GGUF, and arbitrary
 | -------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bnb_4bit`                       | Yes, including separate Diffusers and Transformers component configs   | Yes in the NVIDIA CUDA application profile                                                   | Exact Qwen and FLUX profiles                    | Supported only at the tiers listed above.                                                                                                           |
 | `bnb_8bit`                       | Yes                                                                    | Yes in the NVIDIA CUDA application profile                                                   | Exact FLUX profiles                             | Expert contract; no blanket model/platform claim.                                                                                                   |
-| `quanto_float8`                  | Yes                                                                    | Auxiliary Quanto/Ninja overlay using native base libraries on Linux x86-64                   | Exact FLUX profiles when that overlay is active | Expert contract; current CPU installation check passed. Prior ROCm receipts are historical; each full model recipe still needs matching live proof. |
+| `quanto_float8` | Diffusers component quantization | Reviewed Quanto/Ninja overlay on Linux x86-64 | Expert on the declared FLUX profiles | FLUX.1-dev text-to-image and FLUX Fill inpainting both completed their 1,024 × 1,024 recipes with SSD group offload on Radeon 8060S. |
 | `quanto_int8`                    | Backend generic loader only                                            | No                                                                                           | Not admitted by Studio profiles                 | Documented research.                                                                                                                                |
-| `torchao_float8`                 | Yes                                                                    | No; the legacy `torchao` package entry has no reviewed immutable install lock                | Hidden as unavailable at runtime                | Not end-to-end supported.                                                                                                                           |
+| `torchao_float8` | Diffusers weight-only configuration | Reviewed optional TorchAO 0.17.0 on Linux x86-64 | Expert on compatible hardware and model profiles | The Radeon 8060S FLUX Kontext path stores FP8 denoiser weights with separate scales. |
 | `torchao_int8_weight_only`       | Backend generic loader only                                            | No                                                                                           | Not admitted by Studio profiles                 | Documented research.                                                                                                                                |
 | `torchao_mxfp8`, `torchao_nvfp4` | Artifact-creation helper only                                          | No supported app environment                                                                 | Not admitted                                    | Research/qualification tooling, not a user runtime feature.                                                                                         |
 | GGUF                             | Exact FLUX.1-schnell Q4_0 component loading and base-pipeline assembly | Exact app-delivered `huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0` overlay | Exact component-node contract                   | Expert exact-file path with a Linux ROCm load/run receipt; other GGUF catalog entries remain research only.                                         |
 
-The pinned Diffusers group-offloading implementation refuses TorchAO tensor
-subclasses when an SSD offload path is selected. A CPU check using the official
-TorchAO 0.17.0 wheel produced a real FP8 weight, then reproduced that refusal
-before the first disk write. A larger GPU or a successful TorchAO import cannot
-qualify this resource combination. Evaluate group offload to RAM as a separate
-configuration. [Upstream implementation and rationale](https://github.com/huggingface/diffusers/pull/13276).
+For FLUX.1-dev and Fill with Quanto, and FLUX.1-Kontext-dev with TorchAO,
+select the pinned model and the corresponding optional runtime. Choose Expert,
+BF16, the FP8 provider, and group offload to SSD. The reviewed Linux ROCm
+path targets Radeon 8060S (gfx1151). A fresh full-precision source must fit
+on the accelerator during initial conversion. Disk space is needed for the
+packed denoiser and the other offloaded components.
 
-Quanto 0.2.7 can save frozen FP8 weights through the model's `state_dict`
-alongside its quantization map. The documented `requantize` operation restored
-both test layers and reproduced their output exactly. Diffusers' SSD group
-hooks instead serialize each live parameter directly. The frozen Quanto tensor
-has packed data and a separate scale, and the pinned hook fails when it asks
-for a single storage pointer. In the same check, ordinary BF16 weights passed
-two forwards after offloading to disk. The CPU and Radeon 8060S ROCm checks
-both reproduced this failure. The ROCm check also ran the FP8 matrix product
-and restored two frozen layers with identical FP8 bytes, BF16 scales and
-output through Quanto's checkpoint interface. For FLUX Dev and FLUX Fill, use the
-dense weights for SSD group offload, or use resident FP8 on a GPU with
-sufficient memory for conversion. The two FP8-plus-SSD qualifications remain
-open. [Quanto checkpoint serialization](https://github.com/huggingface/optimum-quanto#low-level-api)
-and [Diffusers disk offload](https://huggingface.co/docs/diffusers/optimization/memory#offloading-to-disk).
+Diffusers' group hooks operate on individual tensors. Both providers represent a
+weight with separate data and scale tensors. MoDiff exposes each to the native
+hooks, preserving the provider's forward pass and checkpoint representation.
+The loader verifies the exact model, placement and packed tensor layout. Weight
+storage precision alone cannot establish which arithmetic kernel executed.
+[Diffusers disk offload](https://huggingface.co/docs/diffusers/optimization/memory#offloading-to-disk)
+and [TorchAO weight representations](https://github.com/pytorch/ao/blob/v0.17.0/torchao/utils.py).
 
 Diffusers' pipeline quantization needs component-aware configuration. A
 Transformers text encoder requires `transformers.BitsAndBytesConfig`, while a
@@ -260,7 +253,7 @@ public-template reference, separately from experimental Gallery publication.
 
 Remaining expansion work:
 
-1. Deliver an immutable TorchAO runtime before making TorchAO selectable.
+1. Test additional TorchAO targets and model profiles before expanding their install and execution scope.
 2. Add model-level live load/run/resource evidence before promoting the exact
    Quanto or Transformers BnB contracts beyond Expert, and qualify the reviewed
    GGUF recipe on additional hardware before widening its Linux ROCm scope.

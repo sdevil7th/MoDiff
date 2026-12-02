@@ -5,13 +5,14 @@ import hashlib
 import json
 import importlib.util
 import os
+import sys
 import threading
 from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from modiff.NodeBase import NodeBase
-from modiff.diffusers_offload_modes import validate_disk_quantizers
+from modiff.diffusers_offload_modes import packed_transformer_disk_provider, validate_disk_quantizers
 from modiff.runtime_compilation import cached_compilation_status, require_compilation
 from modiff.modular_runtime_policy import ROCM_BF16_VISION_MATH
 from modiff.model_artifact_catalog import (
@@ -1012,12 +1013,14 @@ def build_execution_recipe(
     if normalized_device_map == "manual" and not manual_map:
         raise ValueError("Manual device mapping needs at least one component placement entry.")
     normalized_offload = str(offload_mode or "none")
-    validate_disk_quantizers(normalized_offload, quantization_config)
+    packed_disk = packed_transformer_disk_provider(normalized_offload, quantization_config)
+    if not packed_disk:
+        validate_disk_quantizers(normalized_offload, quantization_config)
     normalized_attention_backend = str(attention_backend or "auto")
     if normalized_attention_backend not in ATTENTION_BACKENDS:
         raise ValueError(f"Unsupported attention backend {normalized_attention_backend!r}.")
     if quantization_config is not None and (
-        normalized_offload != "none" or normalized_device_map not in {"none", "cuda"}
+        (normalized_offload != "none" and not packed_disk) or normalized_device_map not in {"none", "cuda"}
     ):
         raise ValueError(
             "Runtime quantization cannot use CPU/disk offload or a split device map. "
@@ -1145,22 +1148,29 @@ def assert_runtime_quantization_full_residency(
     device: str,
     offload_mode: str,
     device_map: Any,
+    packed_disk: bool = False,
 ) -> dict[str, int]:
     """Admit expert on-load quantization only when the source fits entirely on one GPU."""
     if quantization_config is None:
         return {"source_weight_bytes": 0, "required_bytes": 0, "free_bytes": 0}
-    validate_disk_quantizers(offload_mode, quantization_config)
+    packed_disk = packed_disk and packed_transformer_disk_provider(offload_mode, quantization_config)
+    if not packed_disk:
+        validate_disk_quantizers(offload_mode, quantization_config)
     if not model_id:
         raise ValueError("Runtime quantization needs a source model so full GPU residency can be checked.")
     if not str(device).startswith("cuda"):
         raise ValueError("Runtime quantization requires a CUDA/ROCm GPU. Use a pre-quantized artifact on this backend.")
-    if str(offload_mode or "none") != "none" or device_map not in {None, "none", "cuda"}:
+    if (str(offload_mode or "none") != "none" and not packed_disk) or device_map not in (None, "none", "cuda"):
         raise ValueError(
             "Runtime quantization is blocked while CPU/disk offload or split placement is enabled. "
             "Use Create optimized copy instead."
         )
 
-    inventory = inspect_diffusers_components(model_id, revision)
+    source = model_id
+    if packed_disk:
+        from utils.huggingface import exact_cached_snapshot_path
+        source = str(exact_cached_snapshot_path(model_id, revision))
+    inventory = inspect_diffusers_components(source, revision)
     source_bytes = int(inventory.get("total_weight_bytes") or 0)
     if source_bytes <= 0:
         raise ValueError(
@@ -1532,6 +1542,7 @@ def build_runtime_capabilities(
     quanto_installed = package_available("optimum.quanto") or package_available("quanto")
     bitsandbytes_installed = package_available("bitsandbytes")
     torchao_fp8_device = vendor == "nvidia" and capability is not None and capability >= (8, 9)
+    rocm_weight_only = vendor == "amd" and sys.platform == "linux" and accelerator.get("architecture") == "gfx1151"
     blackwell_device = vendor == "nvidia" and capability is not None and capability >= (10, 0)
     quantization = {
         "none": {
@@ -1563,8 +1574,9 @@ def build_runtime_capabilities(
             "reason": "TorchAO package detected" if torchao_installed else "TorchAO package is not installed",
         },
         "torchao_float8": {
-            "available": torchao_installed and torchao_fp8_device,
-            "reason": "TorchAO detected on an FP8-capable NVIDIA device"
+            "available": torchao_installed and (torchao_fp8_device or rocm_weight_only),
+            "reason": "Weight-only FP8 on Radeon 8060S for reviewed profiles" if rocm_weight_only and torchao_installed
+            else "TorchAO detected on an FP8-capable NVIDIA device"
             if torchao_fp8_device
             else "Requires TorchAO and a qualified NVIDIA compute capability of at least 8.9",
         },

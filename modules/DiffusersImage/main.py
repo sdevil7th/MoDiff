@@ -36,7 +36,10 @@ from modiff.diffusers_offload import (
     apply_pipeline_offload,
     normalize_offload_mode,
     offload_mode_param,
+    reset_pipeline_device_map_for_runtime,
 )
+from modiff.diffusers_offload_modes import packed_transformer_disk_provider
+from modiff.diffusers_packed_disk import fp8_config, prepare_packed_transformer, supports_packed_disk
 from modiff.model_artifact_catalog import (
     IMMUTABLE_HUB_REVISION,
     catalog_artifact_file,
@@ -3898,29 +3901,12 @@ def quant_config_for(method: str, dtype: Any, modules_to_not_convert: list[str] 
         from diffusers import BitsAndBytesConfig
 
         return BitsAndBytesConfig(load_in_8bit=True, llm_int8_skip_modules=excluded)
-    if method == "quanto_float8":
-        from diffusers import QuantoConfig
-
-        return QuantoConfig(weights_dtype="float8", modules_to_not_convert=excluded)
+    if method in {"quanto_float8", "torchao_float8"}:
+        return fp8_config(method, excluded)
     if method == "quanto_int8":
         from diffusers import QuantoConfig
 
         return QuantoConfig(weights_dtype="int8", modules_to_not_convert=excluded)
-    if method == "torchao_float8":
-        from diffusers import TorchAoConfig
-
-        try:
-            from torchao.quantization import Float8WeightOnlyConfig
-        except ImportError as exc:
-            raise RuntimeError(
-                "TorchAO FP8 requires the optional torchao quantization package. "
-                "Install MoDiff's quantization dependencies and retry."
-            ) from exc
-
-        return TorchAoConfig(
-            quant_type=Float8WeightOnlyConfig(),
-            modules_to_not_convert=excluded,
-        )
     if method == "torchao_int8_weight_only":
         from diffusers import TorchAoConfig
 
@@ -4782,6 +4768,10 @@ class LoadPipeline(NodeBase):
                 )
             else:
                 quant_config = build_pipeline_quantization_config(quantization_mode, quantized_components, dtype)
+        disk_provider = packed_transformer_disk_provider(offload_mode, quant_config)
+        packed_disk = bool(disk_provider) and supports_packed_disk(
+            disk_provider, model_id, pipeline_class_name, model_source, revision, dtype, device, kwargs.get("device_map"),
+        )
         if quant_config is not None:
             assert_runtime_quantization_full_residency(
                 model_id=model_id,
@@ -4790,6 +4780,7 @@ class LoadPipeline(NodeBase):
                 device=str(device),
                 offload_mode=offload_mode,
                 device_map=execution_recipe.get("device_map") or "none",
+                packed_disk=packed_disk,
             )
 
         load_kwargs = {
@@ -4971,6 +4962,9 @@ class LoadPipeline(NodeBase):
             [pipeline.prior, pipeline.base] if isinstance(pipeline, FluxReduxPipelineBundle) else [pipeline]
         )
         for index, target in enumerate(offload_targets):
+            if packed_disk:
+                reset_pipeline_device_map_for_runtime(target)
+                prepare_packed_transformer(target.transformer, disk_provider)
             adapter_offload = ({'component_names': (*DEFAULT_GROUP_COMPONENTS, 'image_encoder', 'controlnet')}
                                if kwargs.get('image_prompt_adapter') is not None else {})
             offload_result = apply_pipeline_offload(

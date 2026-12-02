@@ -189,6 +189,21 @@ class ExpertQuantizationPolicy:
             raise ValueError("Invalid reviewed Expert quantization policy.")
 
 
+@dataclass(frozen=True)
+class PackedDiskQuantizationPolicy:
+    quantization_mode: str
+    schema_version: int = 1
+    offload_mode: str = OFFLOAD_MODE_GROUP_DISK
+    modular_node: str = "modules.ModularDiffusers.QuantizationConfigNode"
+    subfolder: str = "transformer"
+    component: str = "transformer"
+    preserve_modules: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if self.quantization_mode not in {"quanto_float8", "torchao_float8"}:
+            raise ValueError("Unsupported disk-backed FP8 provider.")
+
+
 QWEN_EXPERT_QUANTIZATION_POLICY = ExpertQuantizationPolicy(
     schema_version=1,
     quantization_mode="bnb_4bit",
@@ -362,7 +377,7 @@ class DiffusersExecutionProfile:
     compatible_repos: tuple[str, ...] = ()
     expert_quantization_modes: tuple[str, ...] = ()
     expert_cuda_policy: ExpertCudaPolicy | None = None
-    expert_quantization_policy: ExpertQuantizationPolicy | None = None
+    expert_quantization_policy: ExpertQuantizationPolicy | PackedDiskQuantizationPolicy | None = None
     expert_mps_policy: ExpertMpsPolicy | None = None
     public: bool = True
     # Private reviewed loading targets; discovery never imports model classes.
@@ -907,6 +922,13 @@ DIFFUSERS_EXECUTION_PROFILES.update(
         for profile_id, definition in studio_execution_profile_definitions().items()
     }
 )
+
+for profile_id, fp8_mode in (("flux-dev:modular", "quanto_float8"), ("flux-kontext:modular", "torchao_float8")):
+    DIFFUSERS_EXECUTION_PROFILES[profile_id] = replace(
+        DIFFUSERS_EXECUTION_PROFILES[profile_id],
+        expert_quantization_policy=PackedDiskQuantizationPolicy(fp8_mode),
+        expert_quantization_modes=(fp8_mode,),
+    )
 
 for profile_id in (
     "qwen-image:t2i-direct",

@@ -448,8 +448,14 @@ class DiffusersRuntimeTests(unittest.TestCase):
             ("TorchAO", types.SimpleNamespace(quant_method="torchao")),
         ):
             quant = FakePipelineQuantizationConfig(quant_mapping={"transformer": config})
-            with self.subTest(provider=provider), self.assertRaisesRegex(ValueError, provider + ".*SSD"):
-                build_execution_recipe(quantization_config=quant, offload_mode="group_disk")
+            with self.subTest(provider=provider):
+                if provider == "Quanto FP8":
+                    self.assertEqual(build_execution_recipe(quantization_config=quant, offload_mode="group_disk")["offload_mode"], "group_disk")
+                    with self.assertRaises(ValueError):
+                        build_execution_recipe(quantization_config=quant, offload_mode="group_disk", device_map="balanced")
+                else:
+                    with self.assertRaisesRegex(ValueError, provider + ".*SSD"):
+                        build_execution_recipe(quantization_config=quant, offload_mode="group_disk")
             with (
                 self.subTest(loader=provider),
                 patch("modules.DiffusersRuntime.main.inspect_diffusers_components") as inspect,
@@ -653,6 +659,12 @@ class DiffusersRuntimeTests(unittest.TestCase):
                          "Requires Hub kernels and NVIDIA compute capability 9.0 or newer")
         self.assertFalse(result["attention_backends"]["flash"]["available"])
         self.assertFalse(result["quantization_backends"]["torchao_float8"]["available"])
+        hardware["devices"][0]["architecture"] = "gfx1151"
+        with patch("sys.platform", "linux"):
+            for installed in (False, True):
+                checked = build_runtime_capabilities(hardware, torch_module=fake_torch,
+                    package_available=lambda name: installed and name == "torchao")
+                self.assertEqual(checked["quantization_backends"]["torchao_float8"]["available"], installed)
 
     def test_native_flash_requires_actual_torch_build_support(self):
         for support in (False, True, None, "raises"):

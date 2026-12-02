@@ -2897,7 +2897,7 @@
       "status": "executable"
     }
   ],
-  "contentHash": "sha256:ce78242d10d3866014ef54ca2a2ae3f88dafde6a85dcc577bde56d7ce9127fd6",
+  "contentHash": "sha256:2a98a03d2be11c0f0cc0806a0fad69fcda0dea7d8ea890855aac934a14fbc374",
   "diffusersPipelines": [
     {
       "artifactReviews": [],
@@ -12864,7 +12864,7 @@
     },
     "qualificationBoundary": "Executable means source/graph admission only; it does not imply live output, Auto, Gallery, hardware, license, or release qualification.",
     "templateBundle": "web/assets/studio-templates.js",
-    "templateBundleSha256": "c2aaec9a062fedfce59276d15c9fc3e21d81279b71c4580777dd895229140cff",
+    "templateBundleSha256": "42f79ed7498b3303003e56f5e2c0fa9f27c58d47948a86c7e1904496db58c8eb",
     "transformers": {
       "currentBaseCoverageVerified": false,
       "currentBaseRuntime": {

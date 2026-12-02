@@ -21,7 +21,8 @@ from huggingface_hub import constants as hub_constants
 from huggingface_hub.utils import EntryNotFoundError, HfHubHTTPError, LocalEntryNotFoundError
 
 from modiff.NodeBase import NodeBase
-from modiff.diffusers_offload_modes import validate_disk_quantizers
+from modiff.diffusers_offload_modes import packed_transformer_disk_provider, validate_disk_quantizers
+from modiff.diffusers_packed_disk import fp8_config, prepare_packed_transformer, supports_packed_disk
 from modiff.auxiliary_lora import (
     ResolvedLoraDescriptor,
     reviewed_scheduler_effective_config,
@@ -1773,6 +1774,7 @@ def load_components_strict(
     cuda_weight_loading=None,
     weight_format_binding=None,
     ssd_weight_loading=None,
+    packed_disk_provider=None,
 ):
     if names is None:
         names = [
@@ -1804,6 +1806,9 @@ def load_components_strict(
     loaded_components = dict(selected_components or {})
     components_to_load = [name for name in names if name in pipeline._component_specs]
     deferred = set(deferred_group_offload_components)
+    if packed_disk_provider and (not incremental_group_offload or 'transformer' not in components_to_load
+            or 'transformer' in deferred or getattr(pipeline, 'transformer', None) is not None):
+        raise ValueError("FP8 disk loading requires a fresh denoiser and immediate SSD group offload.")
     text_nf4 = getattr(weight_format_binding, 'text_encoder_quantization', None)
     if text_nf4 is not None:
         from modiff.flux3_text_encoder_quantization import validate_text_encoder_nf4_descriptor
@@ -1854,6 +1859,9 @@ def load_components_strict(
         ):
             spec = pipeline._component_specs[name]
             load_kwargs = component_load_kwargs_for(name, component_load_kwargs)
+            pack = name == 'transformer' and packed_disk_provider
+            if pack:
+                load_kwargs['device_map'] = {'': str(incremental_group_offload['device'])}
             if text_nf4 is not None:
                 from modiff.flux3_text_encoder_quantization import assert_text_encoder_nf4_loading_capacity
                 text_nf4_capacity = assert_text_encoder_nf4_loading_capacity(
@@ -1958,6 +1966,10 @@ def load_components_strict(
                             or any(parameter.dtype != dtype or str(parameter.device) != 'cuda:0'
                                    for parameter in component.parameters())):
                         raise ValueError(f'Official CUDA loading did not materialize uniform BF16 primary-GPU parameters for {name}.')
+                if pack:
+                    diagnostics['packed_transformer'] = {
+                        'provider': pack, 'layers': prepare_packed_transformer(component, pack),
+                    }
                 if (load_kwargs.get("quantization_config") is not None and name not in loaded_components
                         and getattr(pipeline, name, None) is None
                         and not load_kwargs.get("trust_remote_code") and weight_format_binding is None
@@ -2060,7 +2072,7 @@ def load_components_strict(
                         offload_diag["disk_path"] = result.disk_path
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
-                elif staged:
+                elif staged or pack:
                     raise RuntimeError(f'CUDA weight loading requires immediate official disk hooks for {name}.')
 
         if text_nf4 is not None:
@@ -2287,7 +2299,7 @@ class QuantizationConfigNode(NodeBase):
         "quant_type": {
             "label": "Quant Type",
             "type": "string",
-            "options": ["bnb_4bit", "bnb_8bit"],
+            "options": ["bnb_4bit", "bnb_8bit", "quanto_float8", "torchao_float8"],
             "value": "bnb_4bit",
             "onChange": {
                 "bnb_4bit": ["bnb_4bit_quant_type", "bnb_4bit_compute_dtype", "bnb_4bit_use_double_quant"],
@@ -2514,7 +2526,11 @@ class QuantizationConfigNode(NodeBase):
                         resolved.extend(blocks[block_keys[idx]])
                 skip_modules = resolved
 
-        if component == QWEN_LOW_VRAM_COMPONENT:
+        if quant_type in {"quanto_float8", "torchao_float8"}:
+            if component != "transformer" or subfolder != "transformer" or skip_modules:
+                raise ValueError("This FP8 recipe requires the full transformer.")
+            quantization_config = {"transformer": fp8_config(quant_type)}
+        elif component == QWEN_LOW_VRAM_COMPONENT:
             if quant_type != "bnb_4bit":
                 raise ValueError("Qwen low-VRAM bundle currently supports only bnb_4bit quantization.")
             quantization_config = {
@@ -3841,9 +3857,23 @@ class ModelsLoader(NodeBase):
             self.notify(str(exc), variant="error", persist=False, autoHideDuration=MESSAGE_DURATION)
             raise exc
         self._loader_diagnostics["quantized_components"] = sorted(list(quant_config.keys())) if quant_config else []
+        packed_provider = packed_transformer_disk_provider(offload_mode, quant_config)
         if quant_config and offload_mode == OFFLOAD_MODE_GROUP_DISK:
             disk_components = set(group_names).difference(group_entrypoint_kwargs.get("resident_components", ()))
-            validate_disk_quantizers(offload_mode, quant_config, components=disk_components)
+            if packed_provider and supports_packed_disk(
+                packed_provider, real_repo_id, model_type, _source, revision, dtype, device, None,
+            ):
+                if ('transformer' not in disk_components or weight_binding or weight_variant
+                        or weight_loading_mode != 'cpu' or lora_list or any(x is not None for x in (unet, vae, controlnet))):
+                    raise ValueError("FP8 disk loading requires the unmodified model and its SSD-backed denoiser.")
+                from modules.DiffusersRuntime.main import assert_runtime_quantization_full_residency
+                assert_runtime_quantization_full_residency(
+                    model_id=real_repo_id, revision=revision, quantization_config=quant_config,
+                    device=str(device), offload_mode=offload_mode, device_map=None, packed_disk=True,
+                )
+            else:
+                packed_provider = None
+                validate_disk_quantizers(offload_mode, quant_config, components=disk_components)
         self._loader_diagnostics["quantization"] = safe_diagnostic_value(component_quant_config_summary(quant_config))
 
         logger.debug(f"""
@@ -4066,7 +4096,7 @@ class ModelsLoader(NodeBase):
 
         for comp_name in components_to_load:
             comp_spec = self.loader.get_component_spec(comp_name)
-            if component_context is not None and comp_name in disk_lora_targets:
+            if (packed_provider and comp_name == 'transformer') or (component_context is not None and comp_name in disk_lora_targets):
                 components_to_reload.append(comp_name)
                 continue
             if comp_spec.load_id != "null":
@@ -4164,6 +4194,7 @@ class ModelsLoader(NodeBase):
                 cuda_weight_loading=cuda_weight_loading,
                 weight_format_binding=weight_binding,
                 ssd_weight_loading=ssd_weight_loading,
+                **({'packed_disk_provider': packed_provider} if packed_provider else {}),
             )
         self.loader.update_components(**components_to_update)
 
@@ -4429,6 +4460,8 @@ class ModelsLoader(NodeBase):
             from modiff.diffusers_offload import observe_component_placement
             placement = observe_component_placement(self.loader, device)
             if placement:
+                if packed_provider:
+                    placement['packedTransformer'] = self._loader_diagnostics['packed_transformer']
                 self._execution_input_record['inferencePlacement'] = placement
         if (capture_enabled() and custom_binding is None and quant_config
                 and isinstance(self._execution_input_record, dict)):

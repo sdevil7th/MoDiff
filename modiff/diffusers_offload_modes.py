@@ -35,6 +35,22 @@ def disk_quantization_issue(offload_mode, quantizer):
             "Choose unquantized weights for SSD offload, or a resident quantized model that fits this GPU.")
 
 
+def packed_transformer_disk_provider(offload_mode, config):
+    """The execution-recipe stage knows the provider and component, but not the model yet."""
+    mapping = getattr(config, "quant_mapping", config)
+    if offload_mode != OFFLOAD_MODE_GROUP_DISK or not isinstance(mapping, Mapping) or set(mapping) != {"transformer"}:
+        return None
+    quantizer = mapping["transformer"]
+    method = getattr(quantizer, "quant_method", None)
+    if method == "quanto" and getattr(quantizer, "weights_dtype", None) == "float8":
+        return "quanto"
+    if method == "torchao":
+        config_type = type(getattr(quantizer, "quant_type", None))
+        if (config_type.__name__, config_type.__module__) == ("Float8WeightOnlyConfig", "torchao.quantization.quant_api"):
+            return "torchao"
+    return None
+
+
 def validate_disk_quantizers(offload_mode, config, *, components=None):
     """Only components actually assigned to disk must pass the hook's storage contract."""
     mapping = getattr(config, "quant_mapping", config)

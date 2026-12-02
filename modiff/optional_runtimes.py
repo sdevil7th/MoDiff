@@ -30,6 +30,7 @@ DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7
 TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-peft-5.14.1-0.20.0"
 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0"
 GALLERY_MEDIA_RUNTIME_PROFILE_ID = "gallery-media-opencv-5.0.0.93-pyav-18.1.0"
+TORCHAO_RUNTIME_PROFILE_ID = "pytorch-torchao-0.17.0"
 TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-quanto-0.2.7"
 TRANSFORMERS_MAIN_PEFT_GGUF_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0"
 TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID = (
@@ -1611,6 +1612,34 @@ _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE = _native_base_auxiliary_profile(
     diffusers_symbols=("QuantoConfig",),
     linux_installation_qualified=True,
 )
+_TORCHAO_PROFILE = OptionalRuntimeProfile(
+    id=TORCHAO_RUNTIME_PROFILE_ID,
+    label="TorchAO 0.17.0",
+    packages=(OptionalRuntimePackageContract(
+        distribution="torchao", import_name="torchao", version="0.17.0", publisher="PyTorch",
+        project_url="https://github.com/pytorch/ao", distribution_url="https://pypi.org/project/torchao/0.17.0/",
+        license="BSD-3-Clause", role="runtime_root", required_symbols=("quantize_",),
+    ),),
+    base_packages=_TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE.base_packages,
+    required_diffusers_symbols=("TorchAoConfig",),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    artifact_locks=({
+        "distribution": "torchao", "version": "0.17.0", "platform": "linux", "machine": "x86_64", "pythonTag": "cp312",
+        "filename": "torchao-0.17.0-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+        "url": "https://files.pythonhosted.org/packages/32/fe/a4036a8e80fa800c92dbcbf75f541cd4c106248b6b579db6dab1800f616a/"
+               "torchao-0.17.0-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "87a418ce0ec064a821ceab83c921b501acef0ce9a6ccd1be358fcd16c3ae8c58", "byteSize": 3_206_172,
+    },),
+    target_contracts=tuple(
+        OptionalRuntimeTargetContract(
+            platform=platform_name, machine=machine,
+            contract_state="qualified" if qualified else "candidate_unqualified",
+            cutover_ready=qualified, install_action_available=qualified, activation_available=qualified,
+        )
+        for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+        for qualified in [(platform_name, machine) == ("linux", "x86_64")]
+    ),
+)
 _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE = _native_base_auxiliary_profile(
     _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE,
     label="GGUF 0.19.0",
@@ -1800,6 +1829,7 @@ OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyTy
         _TRANSFORMERS_PEFT_PROFILE.id: _TRANSFORMERS_PEFT_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE,
+        _TORCHAO_PROFILE.id: _TORCHAO_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE,
         _GALLERY_MEDIA_PROFILE.id: _GALLERY_MEDIA_PROFILE,

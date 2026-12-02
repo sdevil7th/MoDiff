@@ -37,6 +37,7 @@ from typing import Any
 
 from modiff.optional_runtimes import (
     OPTIONAL_RUNTIME_PROFILES,
+    TORCHAO_RUNTIME_PROFILE_ID,
     TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID,
     TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
     optional_runtime_base_contracts,
@@ -1321,9 +1322,9 @@ def _bitsandbytes_package_root(version: str | None) -> Path | None:
         return None
 
 
-def _bitsandbytes_overlay_current(package_root, profile, catalog, state) -> bool:
+def _verified_package_overlay_current(package_root, profile, catalog, state, profile_id) -> bool:
     """Join the current sealed startup selection to its metadata-only catalog."""
-    declared = OPTIONAL_RUNTIME_PROFILES[TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID]
+    declared = OPTIONAL_RUNTIME_PROFILES[profile_id]
     target = declared.contract_for_target()
     environment_id = _public_environment_id(state.get("activeEnvironmentId"))
     if (package_root is None or not isinstance(profile, dict) or not isinstance(catalog, dict)
@@ -1442,13 +1443,11 @@ def public_catalog(
         base_profile_delivered = bool(
             capability_id == "bitsandbytes" and profile_id == "nvidia-cuda" and package_root in native_roots
         )
-        optional_runtime_profile_id = (
-            TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID
-            if capability_id == "optimum_quanto"
-            else TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID
-            if capability_id == "bitsandbytes"
-            else None
-        )
+        optional_runtime_profile_id = {
+            "optimum_quanto": TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID,
+            "bitsandbytes": TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
+            "torchao": TORCHAO_RUNTIME_PROFILE_ID,
+        }.get(capability_id)
         optional_profile = optional_profiles.get(optional_runtime_profile_id)
         optional_profile_delivered = bool(
             capability_id == "optimum_quanto"
@@ -1458,9 +1457,9 @@ def public_catalog(
             and optional_profile.get("cutoverReady") is True
             and optional_profile.get("overlayStatus") == "active"
         )
-        if capability_id == "bitsandbytes":
-            optional_profile_delivered = _bitsandbytes_overlay_current(
-                package_root, optional_profile, optional_runtime_catalog, state,
+        if capability_id in {"bitsandbytes", "torchao"}:
+            optional_profile_delivered = _verified_package_overlay_current(
+                package_root, optional_profile, optional_runtime_catalog, state, optional_runtime_profile_id,
             )
         delivery_qualified = base_profile_delivered or optional_profile_delivered
         can_enable = compatible and (
