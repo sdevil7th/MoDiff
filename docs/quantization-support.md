@@ -67,6 +67,14 @@ Inspect the component counts alongside the
 completed inference and its process memory measurement. A selected option in
 the graph alone establishes only what the user requested.
 
+On Windows NVIDIA CUDA, loading a freshly packed NF4 component for Model CPU
+offload can temporarily reserve both its GPU allocation and its RAM copy.
+MoDiff moves exclusively owned, already packed linear layers through the native
+bitsandbytes CPU transfer and releases unused CUDA allocator segments between
+batches. Diffusers then registers the complete component and installs its usual
+execution hook. Shared weights and buffers, existing hooks, external components
+and other placement policies retain their ordinary loading path.
+
 The only quantized Transformers-only path is the exact SmolLM2 BnB contract
 above. Image/video-to-text, speech, and any-to-any loaders do not accept
 quantization controls. `bnb_8bit`, GPTQ, AWQ, GGUF, and arbitrary

@@ -1885,6 +1885,7 @@ def load_components_strict(
                 )
                 continue
 
+            handoff_device = None
             try:
                 if weight_format_binding is not None and name == "transformer":
                     weight_format_binding.assert_current()
@@ -1957,6 +1958,23 @@ def load_components_strict(
                             or any(parameter.dtype != dtype or str(parameter.device) != 'cuda:0'
                                    for parameter in component.parameters())):
                         raise ValueError(f'Official CUDA loading did not materialize uniform BF16 primary-GPU parameters for {name}.')
+                if (load_kwargs.get("quantization_config") is not None and name not in loaded_components
+                        and getattr(pipeline, name, None) is None
+                        and not load_kwargs.get("trust_remote_code") and weight_format_binding is None
+                        and not staged and ssd_weight_loading is None and incremental_group_offload is None):
+                    from modiff.quantized_cpu_handoff import prepare_quantized_cpu_handoff
+
+                    try:
+                        handoff_device = prepare_quantized_cpu_handoff(
+                            component, quantization_config=load_kwargs["quantization_config"],
+                            offload_mode=offload_mode, manager=getattr(pipeline, "_components_manager", None),
+                        )
+                    except Exception as error:
+                        # A retained diagnostic must not keep gigabytes of the
+                        # unregistered owner alive through completed move frames.
+                        component = None
+                        traceback.clear_frames(error.__traceback__)
+                        raise
             except Exception as exc:
                 traceback_text = traceback.format_exc()
                 failure = {
@@ -1987,7 +2005,26 @@ def load_components_strict(
                     loaded_components[name] = component
                     component = None
                     continue
-            pipeline.register_components(**{name: component})
+            if handoff_device is not None:
+                from modiff.quantized_cpu_handoff import discard_failed_cpu_handoff, finish_quantized_cpu_handoff
+
+                strategy = getattr(pipeline._components_manager, "_offload_strategy", None)
+                try:
+                    pipeline.register_components(**{name: component})
+                    finish_quantized_cpu_handoff(handoff_device)
+                except BaseException as error:
+                    diagnostics.setdefault("packed_handoff_failures", {})[name] = traceback.format_exc()
+                    _clear_nf4_failure_tracebacks(error)
+                    try:
+                        discard_failed_cpu_handoff(pipeline, name, component, handoff_device, strategy)
+                    except Exception as cleanup_error:
+                        diagnostics.setdefault("packed_handoff_cleanup_failures", {})[name] = str(cleanup_error)
+                        _clear_nf4_failure_tracebacks(cleanup_error)
+                    component = None
+                    raise
+                diagnostics.setdefault("bounded_packed_cpu_handoff", []).append(name)
+            else:
+                pipeline.register_components(**{name: component})
             if staged:
                 # A failed hook installation cannot leave a component eligible for
                 # default-policy reuse. Successful publication replaces this marker.

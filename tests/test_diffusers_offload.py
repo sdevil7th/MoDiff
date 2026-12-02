@@ -1100,6 +1100,96 @@ class DiffusersOffloadSmokeTest(unittest.TestCase):
         self.assertIn("CUDA out of memory", str(context.exception))
         self.assertEqual(diagnostics["components_failed"][0]["name"], "text_encoder")
 
+    def test_fresh_packed_component_is_staged_before_native_registration(self):
+        from unittest.mock import Mock
+
+        pipeline = FakeStrictPipeline({"transformer": FakeComponentSpec("transformer")})
+        pipeline._components_manager = Mock()
+        events = Mock()
+        diagnostics = {}
+        with (
+            patch("modiff.quantized_cpu_handoff.prepare_quantized_cpu_handoff", return_value="cuda:0") as stage,
+            patch.object(pipeline, "register_components", wraps=pipeline.register_components) as register,
+            patch("modiff.quantized_cpu_handoff.finish_quantized_cpu_handoff") as finish,
+        ):
+            events.attach_mock(stage, "stage")
+            events.attach_mock(register, "register")
+            events.attach_mock(finish, "finish")
+            load_components_strict(
+                pipeline, ["transformer"], required_names={"transformer"}, model_id="example/model",
+                dtype="bfloat16", offload_mode=OFFLOAD_MODE_MODEL_CPU, quant_config={"transformer": "nf4"},
+                diagnostics=diagnostics, component_load_kwargs={"quantization_config": {"transformer": "nf4"}},
+            )
+        self.assertEqual([call[0] for call in events.mock_calls], ["stage", "register", "finish"])
+        self.assertIs(stage.call_args.args[0], pipeline.registered["transformer"])
+        self.assertEqual(diagnostics["bounded_packed_cpu_handoff"], ["transformer"])
+
+    def test_failed_packed_handoff_is_not_registered_and_can_be_retried(self):
+        pipeline = FakeStrictPipeline({"transformer": FakeComponentSpec("transformer")})
+        diagnostics = {}
+        options = dict(required_names={"transformer"}, model_id="example/model", dtype="bfloat16",
+                       offload_mode=OFFLOAD_MODE_MODEL_CPU, quant_config={"transformer": "nf4"},
+                       diagnostics=diagnostics, component_load_kwargs={"quantization_config": {"transformer": "nf4"}})
+        with patch("modiff.quantized_cpu_handoff.prepare_quantized_cpu_handoff",
+                   side_effect=[RuntimeError("packed transfer failed"), None]):
+            with self.assertRaisesRegex(RequiredComponentLoadError, "packed transfer failed"):
+                load_components_strict(pipeline, ["transformer"], **options)
+            self.assertNotIn("transformer", pipeline.registered)
+            load_components_strict(pipeline, ["transformer"], **options)
+        self.assertIn("transformer", pipeline.registered)
+        self.assertEqual(diagnostics["components_failed"][0]["name"], "transformer")
+        self.assertNotIn("bounded_packed_cpu_handoff", diagnostics)
+
+    def test_partial_native_packed_registration_unloads_only_the_new_owner(self):
+        from diffusers import ComponentsManager
+        from unittest.mock import Mock
+
+        retained = torch.nn.Linear(2, 2)
+        original_weight = retained.weight.detach().clone()
+        manager = ComponentsManager()
+        manager.add("previous", retained, collection="earlier")
+        strategy = Mock()
+        spec = FakeComponentSpec("transformer")
+        pipeline = FakeStrictPipeline({"transformer": spec})
+        pipeline._components_manager = manager
+        failed = torch.nn.Linear(2, 2)
+        failed.bias = retained.bias
+
+        def fail_register(**owners):
+            pipeline.transformer = owners["transformer"]
+            manager.add("transformer", pipeline.transformer, collection="current")
+            raise RuntimeError("native manager handoff failed")
+
+        def unload(*, names):
+            self.assertEqual(names, ["transformer"])
+            manager.remove(f"transformer_{id(pipeline.transformer)}")
+            pipeline.transformer = None
+
+        manager._offload_strategy = strategy
+        diagnostics = {}
+        options = dict(required_names={"transformer"}, model_id="example/model", dtype="bfloat16",
+                       offload_mode=OFFLOAD_MODE_MODEL_CPU, quant_config={"transformer": "nf4"},
+                       diagnostics=diagnostics, component_load_kwargs={"quantization_config": {"transformer": "nf4"}})
+        with (
+            patch.object(spec, "load", return_value=failed),
+            patch.object(pipeline, "register_components", side_effect=fail_register),
+            patch.object(pipeline, "unload_components", side_effect=unload, create=True),
+            patch.object(manager, "enable_auto_cpu_offload") as restore,
+            patch("modiff.quantized_cpu_handoff.prepare_quantized_cpu_handoff", return_value="cuda:0"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "native manager handoff failed"):
+                load_components_strict(pipeline, ["transformer"], **options)
+        restore.assert_called_once_with("cuda:0", offload_strategy=strategy)
+        self.assertIsNone(pipeline.transformer)
+        self.assertEqual(list(manager.components.values()), [retained])
+        self.assertEqual(manager.collections["earlier"], {f"previous_{id(retained)}"})
+        self.assertTrue(torch.equal(retained.weight, original_weight))
+        self.assertIsNotNone(retained.bias)
+        self.assertIn("native manager handoff failed", diagnostics["packed_handoff_failures"]["transformer"])
+        self.assertNotIn("packed_handoff_cleanup_failures", diagnostics)
+        load_components_strict(pipeline, ["transformer"], **options)
+        self.assertIsNot(pipeline.transformer, failed)
+
     @patch("huggingface_hub.constants.HF_HUB_OFFLINE", False)
     def test_strict_component_loading_forwards_reviewed_weight_variant(self):
         pipeline = FakeStrictPipeline({"unet": FakeComponentSpec("unet")})
