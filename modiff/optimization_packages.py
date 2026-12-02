@@ -1299,20 +1299,21 @@ def _public_sha256_digest(value: Any) -> str | None:
     )
 
 
-def _bitsandbytes_package_root(version: str | None) -> Path | None:
+def _verified_top_level_package_root(name: str, version: str | None) -> Path | None:
     """Observe package/metadata co-location without importing the distribution."""
-    if version != "0.50.0":
+    versions = {"bitsandbytes": "0.50.0", "torchao": "0.17.0"}
+    if name not in versions or version != versions[name]:
         return None
     try:
-        distribution = importlib.metadata.distribution("bitsandbytes")
+        distribution = importlib.metadata.distribution(name)
         if distribution.version != version:
             return None
         metadata_path = Path(distribution._path).resolve(strict=True)
-        spec = importlib.util.find_spec("bitsandbytes")
+        spec = importlib.util.find_spec(name)
         if not metadata_path.is_dir() or spec is None or not isinstance(spec.origin, str):
             return None
         root = metadata_path.parent
-        package = (root / "bitsandbytes").resolve(strict=True)
+        package = (root / name).resolve(strict=True)
         origin = Path(spec.origin).resolve(strict=True)
         locations = [Path(path).resolve(strict=True) for path in spec.submodule_search_locations or ()]
         if origin != package / "__init__.py" or locations != [package]:
@@ -1433,7 +1434,7 @@ def public_catalog(
             reason = "The upstream feature is documented, but MoDiff has not qualified a safe execution contract yet."
         installed_version = _package_version(str(item.get("distribution"))) if item.get("distribution") else None
         installed = bool(installed_version) if item.get("distribution") else implemented
-        package_root = _bitsandbytes_package_root(installed_version) if capability_id == "bitsandbytes" else None
+        package_root = _verified_top_level_package_root(capability_id, installed_version)
         native_roots = set()
         if package_root is not None:
             try:

@@ -137,9 +137,11 @@ class OptimizationPackageTests(unittest.TestCase):
         self.assertEqual(quanto["optionalRuntimeProfileId"], profile_id)
         self.assertIsNone(quanto["disabledReason"])
 
-    def bitsandbytes_overlay_catalog(self, provider_id, mutate=None):
+    def sealed_package_catalog(self, provider_id, mutate=None):
+        torchao = provider_id == optimizations.TORCHAO_RUNTIME_PROFILE_ID
+        platform, package, version = ("linux", "torchao", "0.17.0") if torchao else ("windows", "bitsandbytes", "0.50.0")
         declared = optimizations.OPTIONAL_RUNTIME_PROFILES[
-            optimizations.TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID
+            provider_id if torchao else optimizations.TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID
         ]
         provider = optimizations.OPTIONAL_RUNTIME_PROFILES[provider_id]
         site = optimizations.ENVIRONMENTS_DIR / self.ACTIVE_ENVIRONMENT_ID / "site-packages"
@@ -157,7 +159,7 @@ class OptimizationPackageTests(unittest.TestCase):
                     "id": declared.id, "specDigest": declared.spec_digest,
                     "status": "present_unqualified", "contractState": "qualified",
                     "cutoverReady": True, "installActionAvailable": True,
-                    "activationAvailable": True, "platform": "windows",
+                    "activationAvailable": True, "platform": platform,
                     "machine": "x86_64", "overlayStatus": "active",
                 }],
                 "overlay": {
@@ -184,18 +186,27 @@ class OptimizationPackageTests(unittest.TestCase):
             mutate(fixture)
         with (
             mock.patch.dict(os.environ, fixture["environment"]),
-            mock.patch("modiff.optional_runtimes.optional_runtime_target", return_value=("windows", "x86_64")),
+            mock.patch("modiff.optional_runtimes.optional_runtime_target", return_value=(platform, "x86_64")),
             mock.patch.object(optimizations, "read_state", return_value=fixture["state"]),
-            mock.patch.object(optimizations, "_normalized_platform", return_value="windows"),
-            mock.patch.object(optimizations, "_package_version", return_value="0.50.0"),
-            mock.patch.object(optimizations, "_bitsandbytes_package_root", return_value=fixture["packageRoot"]),
+            mock.patch.object(optimizations, "_normalized_platform", return_value=platform),
+            mock.patch.object(optimizations, "_package_version", return_value=version),
+            mock.patch.object(optimizations, "_verified_top_level_package_root",
+                              side_effect=lambda name, actual: fixture["packageRoot"] if (name, actual) == (package, version) else None),
             mock.patch.object(optimizations, "_environment_inspection", return_value=fixture["inspection"]),
         ):
             catalog = optimizations.public_catalog(
-                runtime_profile={"installed": "nvidia-cuda"},
+                runtime_profile={"installed": "amd-rocm-linux" if torchao else "nvidia-cuda"},
                 optional_runtime_catalog=deepcopy(fixture["catalog"]),
             )
-        return next(item for item in catalog["capabilities"] if item["id"] == "bitsandbytes")
+        return next(item for item in catalog["capabilities"] if item["id"] == package)
+
+    def test_torchao_checks_its_own_sealed_installation(self):
+        def use_foreign_package(fixture):
+            fixture["packageRoot"] = optimizations.OPTIMIZATION_ROOT / "foreign-site"
+
+        profile = optimizations.TORCHAO_RUNTIME_PROFILE_ID
+        self.assertTrue(self.sealed_package_catalog(profile)["availableForExecution"])
+        self.assertFalse(self.sealed_package_catalog(profile, use_foreign_package)["availableForExecution"])
 
     def test_current_bitsandbytes_overlay_accepts_exact_standalone_and_composite(self):
         for provider_id in (
@@ -203,7 +214,7 @@ class OptimizationPackageTests(unittest.TestCase):
             DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID,
         ):
             with self.subTest(provider=provider_id):
-                item = self.bitsandbytes_overlay_catalog(provider_id)
+                item = self.sealed_package_catalog(provider_id)
                 self.assertTrue(item["deliveryQualified"])
                 self.assertTrue(item["availableForExecution"])
                 self.assertEqual(item["delivery"], "optional_overlay")
@@ -224,7 +235,7 @@ class OptimizationPackageTests(unittest.TestCase):
             nested.setUp()
         try:
             self.assertEqual(optimizations.MANAGED_ROOT, optimizations.MANAGED_ROOT.resolve(strict=True))
-            item = nested.bitsandbytes_overlay_catalog(DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID)
+            item = nested.sealed_package_catalog(DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID)
             self.assertTrue(item["deliveryQualified"])
         finally:
             nested.tearDown()
@@ -253,7 +264,7 @@ class OptimizationPackageTests(unittest.TestCase):
         }
         for label, (path, value) in cases.items():
             with self.subTest(case=label):
-                item = self.bitsandbytes_overlay_catalog(
+                item = self.sealed_package_catalog(
                     DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID, set_path(path, value),
                 )
                 self.assertFalse(item["deliveryQualified"])
