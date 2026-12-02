@@ -78,6 +78,8 @@ transfer the same way. At the end of sampling MoDiff uses the same native CPU
 hook to release the graph's admitted NF4 denoiser. This leaves room for decoder
 activations even when the VAE is already on the GPU following image encoding.
 The attached hook brings the denoiser back for its next forward pass.
+Sampling can leave an empty Diffusers hook registry on the model. MoDiff
+checks for registered hooks before moving packed weights.
 Shared weights and buffers, custom hooks,
 external components and custom placement strategies retain their ordinary roles.
 

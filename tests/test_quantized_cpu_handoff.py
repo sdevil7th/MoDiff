@@ -351,6 +351,27 @@ def test_runtime_move_only_exempts_the_exact_hook_on_the_outgoing_root(cuda_call
     assert handoff._move_packed_leaves(model, Linear4bit, torch, 128, active_hook=active) == torch.device('cuda:0')
 
 
+def test_native_cache_context_leaves_an_empty_registry_after_sampling(cuda_calls):
+    from diffusers.models.cache_utils import CacheMixin
+    from diffusers.hooks.hooks import HookRegistry, ModelHook
+
+    model = torch.nn.Sequential(Linear4bit())
+    with CacheMixin.cache_context(model, 'cond'):
+        pass
+    assert type(model._diffusers_hook) is HookRegistry
+    child = HookRegistry.check_if_exists_or_initialize(model[0])
+    child.register_hook(ModelHook(), 'live_hook')
+    assert move(model) is None
+    assert not cuda_calls
+    child.remove_hook('live_hook')
+    model[0]._diffusers_hook = SimpleNamespace(hooks={}, _hook_order=[], _fn_refs=[])
+    assert move(model) is None
+    model[0]._diffusers_hook = model._diffusers_hook
+    assert move(model) is None
+    model[0]._diffusers_hook = child
+    assert move(model) == torch.device('cuda:0')
+
+
 @pytest.mark.parametrize('case_name', ['resident_decoder', 'different_graph', 'replaced_strategy',
                                        'detached', 'ineligible_transfer', 'disabled', 'dense_failure'])
 def test_sample_completion_releases_only_its_admitted_denoiser(switch_case, cuda_calls, case_name):

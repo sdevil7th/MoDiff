@@ -14,8 +14,17 @@ def _storage_key(tensor):
 
 
 def _has_hooks(module, allowed=None):
+    registry = getattr(module, "_diffusers_hook", None)
+    if registry is not None:
+        # Upstream cache_context creates a registry even with caching disabled.
+        # An empty native registry has installed no forward wrapper.
+        from diffusers.hooks.hooks import HookRegistry
+
+        if (type(registry) is not HookRegistry or registry._module_ref is not module
+                or registry.hooks or registry._hook_order or registry._fn_refs):
+            return True
     return (getattr(module, "_hf_hook", None) is not allowed or any(getattr(module, name, None) for name in (
-        "_diffusers_hook", "_forward_hooks", "_forward_pre_hooks",
+        "_forward_hooks", "_forward_pre_hooks",
         "_backward_hooks", "_backward_pre_hooks",
     )))
 
