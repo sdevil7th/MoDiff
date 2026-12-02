@@ -927,7 +927,6 @@ for profile_id, fp8_mode in (("flux-dev:modular", "quanto_float8"), ("flux-konte
     DIFFUSERS_EXECUTION_PROFILES[profile_id] = replace(
         DIFFUSERS_EXECUTION_PROFILES[profile_id],
         expert_quantization_policy=PackedDiskQuantizationPolicy(fp8_mode),
-        expert_quantization_modes=(fp8_mode,),
     )
 
 for profile_id in (

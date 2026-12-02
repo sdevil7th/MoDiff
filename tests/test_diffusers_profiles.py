@@ -7,6 +7,7 @@ from modiff.diffusers_profiles import (
     ExpertCudaPolicy,
     ExpertMpsPolicy,
     ExpertQuantizationPolicy,
+    PackedDiskQuantizationPolicy,
     MPS_EXPERIMENTAL_POLICY,
     MPS_UNQUALIFIED_POLICY,
     MPS_UNQUALIFIED_WITH_Z_IMAGE_FALLBACK_POLICY,
@@ -285,7 +286,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
         self.assertEqual(profile.execution_path, "direct-diffusers-image")
         self.assertEqual(profile.pipeline_class, "ZImagePipeline")
 
-    def test_qwen_profiles_publish_reviewed_expert_resource_policies(self):
+    def test_profiles_publish_only_their_reviewed_expert_resource_policies(self):
         qwen_profile_ids = {
             "qwen-image:t2i-direct",
             "qwen-image:img2img-direct",
@@ -301,6 +302,10 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "qwen-image-edit-plus:direct",
         }
 
+        packed_policies = {
+            "flux-dev:modular": PackedDiskQuantizationPolicy("quanto_float8"),
+            "flux-kontext:modular": PackedDiskQuantizationPolicy("torchao_float8"),
+        }
         for profile_id, profile in DIFFUSERS_EXECUTION_PROFILES.items():
             with self.subTest(profile=profile_id):
                 self.assertIs(
@@ -310,14 +315,16 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
                 expected_quantization = QWEN_EXPERT_QUANTIZATION_POLICY if profile_id in qwen_profile_ids else None
                 if profile_id == "qwen-layered:modular":
                     expected_quantization = QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY
-                self.assertIs(profile.expert_quantization_policy, expected_quantization)
+                if profile_id in packed_policies:
+                    expected_quantization = packed_policies[profile_id]
+                self.assertEqual(profile.expert_quantization_policy, expected_quantization)
                 self.assertEqual(
                     "expert_cuda_policy" in profile.to_public_dict(),
                     profile_id in qwen_profile_ids,
                 )
                 self.assertEqual(
                     "expert_quantization_policy" in profile.to_public_dict(),
-                    profile_id in qwen_profile_ids,
+                    expected_quantization is not None,
                 )
 
         public = DIFFUSERS_EXECUTION_PROFILES["qwen-image:t2i-direct"].to_public_dict()
