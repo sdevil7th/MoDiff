@@ -67,6 +67,26 @@ def qwen_inpaint_policy_graph(monkeypatch, candidate):
     return make
 
 
+@pytest.mark.parametrize("module,action,field", [
+    ("modules.Video", "Preview", "clip"),
+    ("modules.Video", "ExportClip", "clip"),
+    ("modules.VideoConditioning", "ClipEdgePreprocessor", "clip"),
+    ("modules.VideoConditioning", "EdgePreprocessor", "video"),
+    ("modules.ImageFilters", "Canny", "image"),
+])
+def test_local_media_stages_plan_without_a_model(setup, module, action, field):
+    plan, _, _, requests = setup
+    input_name = "image" if field == "image" else "video"
+    graph = {"nodes": {
+        "input": {"module": "modules.MediaSource", "action": "ReadLocalMedia", "params": {}},
+        "output": {"module": module, "action": action,
+                   "params": {input_name: {"sourceId": "input", "sourceKey": field}}},
+    }, "paths": [["input", "output"]]}
+    result = plan(graph)
+    assert result["canAutoRun"], result["issues"]
+    assert not result["loaders"] and not requests
+
+
 def test_multiple_blocks_count_separate_model_owners_and_preserve_graph(setup):
     plan, _, _, requests = setup
     g = graph(two=True)

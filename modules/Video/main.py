@@ -282,6 +282,52 @@ class Export(NodeBase):
         }
 
 
+class ExportClip(NodeBase):
+    """Save a connected clip or frame sequence as MP4. Keep a clip's embedded sound unless muted."""
+
+    label = "Save clip as MP4"
+    category = "Video"
+    resizable = True
+    # The original Export signature is embedded in registered Block definitions.
+    # Ordinary clip delivery shares its encoder without changing those saved contracts.
+    params = {
+        **Export.params,
+        "video": {"label": "Clip or frames", "display": "input", "type": ["video", "video_asset", "str"]},
+        "clip_audio": {"label": "Embedded clip audio", "type": "string", "options": ["preserve", "omit"], "default": "preserve"},
+    }
+
+    def execute(self, **kwargs):
+        video = kwargs.get("video")
+        if not isinstance(video, (str, Path, dict)):
+            return Export.execute(self, **kwargs)
+
+        from modiff.builtin_media_evidence import begin_media_capture
+        from modiff.media_assets import coerce_video_asset, probe_video_file, run_ffmpeg
+
+        capture = begin_media_capture(self, kwargs, inputs={"video": video})
+        source = Path(coerce_video_asset(video)["path"]).resolve()
+        destination = Path(parse_filename(kwargs.get("filename") or self.params["filename"]["default"])).resolve()
+        if destination == source or (destination.exists() and destination.samefile(source)):
+            raise ValueError("Choose a destination different from the input video.")
+        fps = float(kwargs.get("fps", 24))
+        quality = int(kwargs.get("quality", 8))
+        if not 1 <= fps <= 240 or not 1 <= quality <= 10:
+            raise ValueError("Choose a frame rate from 1 to 240 and a quality from 1 to 10.")
+        audio = ["-map", "0:a?", "-c:a", "aac"] if kwargs.get("clip_audio", "preserve") == "preserve" else ["-an"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".modiff-export-") as temporary:
+            encoded = run_ffmpeg(
+                ["-i", str(source), "-map", "0:v:0", *audio, "-vf", f"fps={fps}", "-c:v", "libx264",
+                 "-crf", str(max(12, 32 - quality * 2)), "-movflags", "+faststart"],
+                Path(temporary) / "video.mp4",
+            )
+            metadata = probe_video_file(encoded)
+            encoded.replace(destination)
+        capture.finish({"file": str(destination)})
+        return {"file": str(destination), "width": metadata["width"], "height": metadata["height"],
+                "frames": metadata["frame_count"]}
+
+
 def _pil_frames(value):
     """Normalize any supported in-memory video value to RGB PIL frames."""
     import numpy as np
@@ -1098,14 +1144,11 @@ class ExportAsset(NodeBase):
     }
 
     def execute(self, **kwargs):
-        import imageio
-        import numpy as np
         from modiff.media_assets import (
             allocate_video_path,
             coerce_video_asset,
             current_task_id,
             register_derived_video_asset,
-            register_video_asset,
             run_ffmpeg,
         )
 
@@ -1147,35 +1190,74 @@ class ExportAsset(NodeBase):
             )
             return {"asset": asset, "file": str(destination), "duration_seconds": asset["duration_seconds"]}
 
-        frames = _pil_frames(video)
-        if not frames:
-            raise ValueError("Export Retained Video Asset needs non-empty video frames.")
-        writer = imageio.get_writer(
-            destination,
-            fps=fps,
-            quality=int(kwargs.get("quality") or 8),
-            codec="libx264",
-        )
-        try:
+        asset = _write_frame_asset(self, video, destination, asset_id, task_id, fps,
+                                   int(kwargs.get("quality") or 8), bool(kwargs.get("pin", False)))
+        return {"asset": asset, "file": str(destination), "duration_seconds": asset["duration_seconds"]}
+
+
+def _write_frame_asset(node, video, destination, asset_id, task_id, fps, quality, pinned):
+    import imageio.v2 as imageio
+    import numpy as np
+    from modiff.media_assets import register_video_asset
+
+    frames = _pil_frames(video)
+    if not frames:
+        raise ValueError("Video encoding needs non-empty video frames.")
+    try:
+        with imageio.get_writer(destination, fps=fps, quality=quality, codec="libx264") as writer:
             for index, frame in enumerate(frames):
+                if node._interrupt:
+                    raise InterruptedError("Video encoding interrupted.")
                 writer.append_data(np.asarray(frame.convert("RGB")))
                 if index % max(1, len(frames) // 100) == 0:
-                    self.progress(index / len(frames), phase="encoding", message="Writing retained video")
-        finally:
-            writer.close()
+                    node.progress(index / len(frames), phase="encoding", message="Writing video frames")
         width, height = frames[0].size
-        asset = register_video_asset(
-            destination,
-            asset_id=asset_id,
-            task_id=task_id,
-            width=width,
-            height=height,
-            fps=fps,
-            frame_count=len(frames),
-            temporary=True,
-            pinned=bool(kwargs.get("pin", False)),
+        return register_video_asset(
+            destination, asset_id=asset_id, task_id=task_id, width=width, height=height,
+            fps=fps, frame_count=len(frames), temporary=True, pinned=pinned,
         )
-        return {"asset": asset, "file": str(destination), "duration_seconds": asset["duration_seconds"]}
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+
+
+class Preview(NodeBase):
+    """Play an existing clip with its original sound, or preview connected frames at the chosen rate."""
+
+    label = "Preview Video"
+    category = "Video"
+    resizable = True
+    params = {
+        "video": {"label": "Clip or frames", "display": "input", "type": ["video", "video_asset", "str"]},
+        "fps": {"label": "Frame sequence FPS", "type": "float", "default": 24, "min": 1, "max": 240,
+                "description": "Used for frames. A clip plays at its recorded frame rate."},
+        "preview": {"display": "ui_video", "type": "url", "dataSource": "file"},
+        "file": {"label": "Playback file", "display": "output", "type": "video"},
+    }
+
+    def execute(self, **kwargs):
+        from modiff.media_assets import allocate_video_path, current_task_id
+
+        source = kwargs.get("video")
+        if isinstance(source, (str, Path, dict)):
+            import av
+
+            value = (source.get("path") or source.get("file")) if isinstance(source, dict) else source
+            if not isinstance(value, (str, Path)) or not value:
+                raise ValueError("Video Preview needs a local clip or connected frames.")
+            path = resolve_runtime_input_path(value).resolve()
+            with path.open("rb") as stream, av.open(stream, options={"protocol_whitelist": "pipe"}) as container:
+                if not container.streams.video:
+                    raise ValueError("The selected file has no video stream.")
+            return {"file": str(path)}
+
+        fps = float(kwargs.get("fps", 24))
+        if not 1 <= fps <= 240:
+            raise ValueError("Frame sequence FPS must be between 1 and 240.")
+        task_id = current_task_id()
+        asset_id, path = allocate_video_path(task_id=task_id)
+        _write_frame_asset(self, source, path, asset_id, task_id, fps, quality=8, pinned=False)
+        return {"file": str(path)}
 
 
 def _file_asset_collection(value):
@@ -1763,6 +1845,8 @@ class UpscaleVideo(NodeBase):
     category = "Video"
     resizable = True
     params = {
+        "source": {"label": "Connected clip or frames", "display": "input", "type": ["video", "video_asset"],
+                   "fieldOptions": {"omitInactiveDefault": True}},
         "video": {
             "label": "Source Video",
             "display": "filebrowser",
@@ -1839,6 +1923,9 @@ class UpscaleVideo(NodeBase):
             raise ValueError("Upscale Video received an unsupported pipeline contract identity.")
         if kwargs.get("operation", VIDEO_UPSCALE_MODE) != VIDEO_UPSCALE_MODE:
             raise ValueError("Upscale Video received an unsupported operation.")
+        if kwargs.get("source") is not None:
+            with _editing_sources(kwargs["source"], kwargs.get("fps"), interrupted=lambda: self._interrupt) as sources:
+                return self._execute_upscale(sources, [], kwargs)
         with snapshot_video_inputs(kwargs.get("video")) as (video, snapshot_files):
             return self._execute_upscale(video, snapshot_files, kwargs)
 
@@ -1869,16 +1956,18 @@ class UpscaleVideo(NodeBase):
             raise ValueError("Video upscale tile size must be between 64 and 2048 pixels.")
         if not 0 <= tile_overlap <= min(256, tile_size // 2):
             raise ValueError("Video upscale tile overlap exceeds the bounded tile contract.")
-        output_fps = float(kwargs.get("fps") or 24)
+        wired = kwargs.get("source") is not None
+        output_fps = float(source["fps"] if wired else kwargs.get("fps") or 24)
         if not math.isfinite(output_fps) or not 1 <= output_fps <= 120:
             raise ValueError("Video upscale output FPS must be between 1 and 120.")
         device = kwargs.get("device") or DEFAULT_DEVICE
+        source_field = "source" if wired else "video"
         capture = begin_media_capture(
             self,
             {"pipeline_class": VIDEO_UPSCALE_PIPELINE_CLASS, "operation": VIDEO_UPSCALE_MODE,
              "tile_size": tile_size, "tile_overlap": tile_overlap, "device": device, "fps": output_fps},
-            inputs={"video": source["path"]},
-            files={"video": snapshot_files or []},
+            inputs={source_field: source["path"]},
+            files={source_field: snapshot_files or []},
         )
 
         asset_id, destination = allocate_video_path(task_id=current_task_id())
@@ -1890,6 +1979,8 @@ class UpscaleVideo(NodeBase):
         output_width = output_height = 0
         try:
             for raw_frame in reader:
+                if self._interrupt:
+                    raise InterruptedError("Video upscaling interrupted.")
                 if decoded_frames >= frame_count or decoded_frames >= MAX_VIDEO_UPSCALE_FRAMES:
                     raise ValueError("Decoded video frames exceed the reviewed source metadata bound.")
                 result = upscaler.execute(
@@ -1944,6 +2035,18 @@ class UpscaleVideo(NodeBase):
         if decoded_frames != frame_count:
             destination.unlink(missing_ok=True)
             raise ValueError("Decoded video frame count does not match the reviewed source metadata.")
+        if wired and _timeline_audio_sources([source], True):
+            from modiff.media_assets import run_ffmpeg
+            muxed = destination.with_suffix(".mux.mp4")
+            try:
+                run_ffmpeg(["-i", str(destination), "-i", source["path"], "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy", "-c:a", "aac", "-shortest", "-movflags", "+faststart"], muxed)
+                muxed.replace(destination)
+            except Exception:
+                destination.unlink(missing_ok=True)
+                raise
+            finally:
+                muxed.unlink(missing_ok=True)
         result = _derived_asset_result(destination, asset_id, [source], "spandrel-video-upscale")
         capture.finish({"video_out": result["file"]})
         if isinstance(placement, dict) and isinstance(self._execution_input_record, dict):

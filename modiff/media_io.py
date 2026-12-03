@@ -285,6 +285,30 @@ def media_capabilities() -> dict[str, Any]:
     }
 
 
+def local_media_streams(path: Path) -> tuple[str, bool]:
+    """Identify one local file for the canvas without hashing it or following external streams."""
+    try:
+        with Image.open(path) as image:
+            image.verify()
+        return "image", False
+    except (UnidentifiedImageError, OSError, ValueError):
+        pass
+
+    import av
+
+    try:
+        with path.open("rb") as stream, av.open(stream, options={"protocol_whitelist": "pipe"}) as container:
+            audio = any(track.codec_context.sample_rate > 0 for track in container.streams.audio)
+            if any(track.width and track.height and not (track.disposition & av.stream.Disposition.attached_pic)
+                   for track in container.streams.video):
+                return "video", audio
+            if audio:
+                return "audio", False
+    except av.error.FFmpegError as exc:
+        raise ValueError("Choose a readable local image, video or audio recording.") from exc
+    raise ValueError("Choose a readable local image, video or audio recording.")
+
+
 def _ffmpeg_probe(path: Path) -> tuple[str | None, str]:
     result = subprocess.run(
         [get_ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path), "-t", "0", "-f", "null", "-"],

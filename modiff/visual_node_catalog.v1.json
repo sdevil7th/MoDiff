@@ -46,6 +46,7 @@
       "tier": "browse",
       "summary": "Open an image, clip or recording as a source.",
       "modes": [
+        {"node":"modules.MediaSource.ReadLocalMedia","label":"Detect local media","terms":["open file","detect image video audio","audio track"]},
         {"node":"modules.Image.Load","label":"Load Image","terms":["LoadImage","load photo"]},
         {"node":"modules.MediaSource.LocalMedia","label":"Local Media","terms":["managed file","local path"]},
         {"node":"modules.MediaSource.WebMedia","label":"Web Media"},
@@ -296,8 +297,9 @@
       "tier": "browse",
       "summary": "Increase image or video resolution using a model.",
       "modes": [
-        {"node":"modules.Spandrel.Upscaler","label":"Upscale with model","terms":["Spandrel","super resolution","upscale image"]},
-        {"node":"modules.Video.UpscaleVideo","label":"Upscale Video","terms":["upscale frames","super resolution video"]}
+        {"node":"modules.Primitive.ConnectedMedia","label":"From connected media","awaitWire":"source","settings":{"stage":"upscale"},"wireTypes":["image","video","video_asset"]},
+        {"node":"modules.Spandrel.Upscaler","label":"Upscale with model","terms":["Spandrel","super resolution","upscale image"],"fromWire":{"input":"image","types":["image"]}},
+        {"node":"modules.Video.UpscaleVideo","label":"Upscale Video","terms":["upscale frames","super resolution video"],"fromWire":{"input":"source","types":["video","video_asset"]}}
       ]
     },
     {
@@ -306,10 +308,12 @@
       "tier": "browse",
       "summary": "Inspect a result without creating a delivery file.",
       "modes": [
-        {"node":"modules.Image.Preview","label":"Preview Image","terms":["PreviewImage"]},
-        {"node":"modules.ModularDiffusers.LatentsPreview","label":"Latents Preview","terms":["latent preview"]},
-        {"node":"modules.Audio.Preview","label":"Preview Audio","terms":["listen","play audio"]},
-        {"node":"modules.Primitive.DataViewer","label":"Data Viewer","terms":["inspect data"]}
+        {"node":"modules.Primitive.ConnectedMedia","label":"From connected media","awaitWire":"source","settings":{"stage":"preview"},"wireTypes":["image","video","video_asset","latent","audio","string","int","float","bool","dict","collection","json"]},
+        {"node":"modules.Image.Preview","label":"Preview Image","terms":["PreviewImage"],"fromWire":{"input":"image","types":["image"]}},
+        {"node":"modules.ModularDiffusers.LatentsPreview","label":"Latents Preview","terms":["latent preview"],"fromWire":{"input":"latents","types":["latent"]}},
+        {"node":"modules.Audio.Preview","label":"Preview Audio","terms":["listen","play audio"],"fromWire":{"input":"audio","types":["audio"]}},
+        {"node":"modules.Video.Preview","label":"Preview Video","terms":["watch clip","play video","playback","preview frames"],"fromWire":{"input":"video","types":["video","video_asset"]}},
+        {"node":"modules.Primitive.DataViewer","label":"Data Viewer","terms":["inspect data"],"fromWire":{"input":"value","types":["int","float","bool","dict","json","collection"]}}
       ]
     },
     {
@@ -318,12 +322,14 @@
       "tier": "browse",
       "summary": "Save an image, video, audio or data file.",
       "modes": [
-        {"node":"modules.Image.Save","label":"Save Image","terms":["SaveImage","save PNG"]},
-        {"node":"modules.Audio.Export","label":"Export Audio","terms":["save WAV"]},
-        {"node":"modules.Video.Export","label":"Export Video","terms":["export MP4","SaveVideo"]},
+        {"node":"modules.Primitive.ConnectedMedia","label":"From connected media","awaitWire":"source","settings":{"stage":"export"},"wireTypes":["image","video","video_asset","audio","string","int","float","bool","dict","collection","json"]},
+        {"node":"modules.Image.Save","label":"Save Image","terms":["SaveImage","save PNG"],"fromWire":{"input":"image","types":["image"]}},
+        {"node":"modules.Audio.Export","label":"Export Audio","terms":["save WAV"],"fromWire":{"input":"audio","types":["audio"]}},
+        {"node":"modules.Video.Export","label":"Export Video","terms":["SaveVideo"],"fromWire":{"input":"video","types":["video"],"manual":true}},
+        {"node":"modules.Video.ExportClip","label":"Save clip as MP4","terms":["export MP4","embedded audio"],"fromWire":{"input":"video","types":["video","video_asset"]}},
         {"node":"modules.Video.ExportAsset","label":"Export Retained Video Asset"},
         {"node":"modules.Video.ExportWithAudio","label":"Export Video with Audio"},
-        {"node":"modules.Primitive.ExportData","label":"Export Data","terms":["export JSON"]}
+        {"node":"modules.Primitive.ExportData","label":"Export Data","terms":["export JSON"],"fromWire":{"input":"value","types":["int","float","bool","dict","collection","json"]}}
       ],
       "members": ["modules.Video.MuxAudioAsset"]
     },
@@ -408,8 +414,10 @@
       "tier": "task",
       "summary": "Build a structural guide from images or video.",
       "modes": [
-        {"node":"modules.ImageFilters.Canny","label":"Canny Edge Detection","terms":["Canny","edge map","detect edges"]},
-        {"node":"modules.VideoConditioning.EdgePreprocessor","label":"Video Edge / Sketch Preprocessor","terms":["video edges","sketch guide"]}
+        {"node":"modules.Primitive.ConnectedMedia","label":"From connected media","awaitWire":"source","settings":{"stage":"control-map"},"wireTypes":["image","video","video_asset"]},
+        {"node":"modules.ImageFilters.Canny","label":"Canny Edge Detection","terms":["Canny","edge map","detect edges"],"fromWire":{"input":"image","types":["image"]}},
+        {"node":"modules.VideoConditioning.EdgePreprocessor","label":"Video Edge / Sketch Preprocessor","terms":["video edges","sketch guide"],"fromWire":{"input":"video","types":["video"]}},
+        {"node":"modules.VideoConditioning.ClipEdgePreprocessor","label":"Edges from a retained clip","terms":["clip edges","sketch video file"],"fromWire":{"input":"video","types":["video_asset"]}}
       ]
     },
     {

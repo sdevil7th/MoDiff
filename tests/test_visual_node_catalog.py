@@ -24,9 +24,9 @@ def test_catalog_covers_every_builtin_and_all_selectable_presets():
         assert stage["summary"] and stage["modes"]
         names = [mode["label"].casefold() for mode in stage["modes"]]
         assert len(names) == len(set(names)), f"Ambiguous action selector in {stage['label']}"
-        concrete = {mode["node"] for mode in stage["modes"]}
-        assert not standalone.intersection(concrete), "Every standalone action needs one canonical stage"
-        standalone.update(concrete)
+        runnable = {m['node'] for m in stage['modes'] if not m.get('awaitWire')}
+        assert not standalone.intersection(runnable), "Every executable action needs one canonical stage"
+        standalone.update(runnable)
         guidance = {mode["guidance"]: mode for mode in stage["modes"] if "guidance" in mode}
         if guidance:
             assert set(guidance) == {"plain", "guided"}
@@ -37,6 +37,15 @@ def test_catalog_covers_every_builtin_and_all_selectable_presets():
             covered.add(mode["node"])
             schema = schemas[mode["node"]]
             assert mode["label"] and not schema.get("hidden")
+            if mode.get("awaitWire"):
+                assert mode["node"] == "modules.Primitive.ConnectedMedia"
+                assert mode["settings"] == {"stage": stage["id"]}
+                assert schema["params"][mode["awaitWire"]]["display"] == "input"
+            if route := mode.get("fromWire"):
+                field = schema["params"][route["input"]]
+                assert field["display"] == "input"
+                accepted = [field["type"]] if isinstance(field["type"], str) else field["type"]
+                assert "any" in accepted or set(route["types"]).issubset(accepted)
             for field, value in mode.get("settings", {}).items():
                 options = schema["params"][field]["options"]
                 assert value in [o.get("value") if isinstance(o, dict) else o for o in options]

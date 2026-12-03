@@ -3,6 +3,63 @@ from modiff.media_import import import_web_media, import_youtube_media
 from modiff.path_identifiers import resolve_runtime_input_path
 
 
+class ReadLocalMedia(NodeBase):
+    """Read a local image, video or audio recording. Select the audio track to use a clip as sound."""
+
+    label = "Detect local media"
+    category = "Media sources"
+    resizable = True
+    params = {
+        "file": {"label": "Local file", "display": "filebrowser", "type": "str",
+                 "fieldOptions": {"fileTypes": ["image", "video", "audio"], "editable": False}, "onChange": "show_reader"},
+        "audio_track": {"label": "Use the audio track", "type": "bool", "default": False, "hidden": True,
+                        "onChange": "show_reader", "fieldOptions": {"suppressInitialFieldAction": True}},
+        "image": {"label": "Image", "display": "output", "type": "image", "hidden": True},
+        "audio": {"label": "Audio", "display": "output", "type": "audio", "hidden": True},
+        "clip": {"label": "Original clip", "display": "output", "type": "video_asset", "hidden": True},
+        "video": {"label": "Video frames", "display": "output", "type": "video", "hidden": True},
+    }
+
+    def _identify(self, values):
+        from modiff.media_io import local_media_streams
+
+        selected = values.get("file")
+        selected = selected[0] if isinstance(selected, list) and selected else selected
+        if not selected:
+            return None, None, False
+        path = resolve_runtime_input_path(selected).resolve()
+        kind, soundtrack = local_media_streams(path)
+        if soundtrack and values.get("audio_track"):
+            kind = "audio"
+        return path, kind, soundtrack
+
+    def show_reader(self, values, ref):
+        kind, soundtrack = None, False
+        try:
+            _, kind, soundtrack = self._identify(values)
+        finally:
+            self.set_field_visibility({"audio_track": soundtrack, "image": kind == "image",
+                                       "audio": kind == "audio", "video": kind == "video", "clip": kind == "video"})
+
+    def execute(self, **kwargs):
+        path, kind, _ = self._identify(kwargs)
+        if path is None:
+            raise ValueError("Choose a local image, audio recording or clip.")
+        result = dict.fromkeys(("image", "audio", "video", "clip"))
+        if kind == "image":
+            from modules.Image.main import Load
+            result["image"] = Load().execute(file=[str(path)])["image"]
+        elif kind == "audio":
+            from modules.Audio.main import Load
+            result["audio"] = Load().execute(file=[str(path)])["audio"]
+        elif kind == "video":
+            from modiff.media_assets import coerce_video_asset
+            from modules.Video.main import load_video_file
+            result["clip"] = coerce_video_asset(str(path))
+            result["video"] = load_video_file(str(path), interrupted=lambda: self._interrupt)["video"]
+        return result
+
+
 class LocalMedia(NodeBase):
     """Select a backend-managed image, audio file, or video file."""
 

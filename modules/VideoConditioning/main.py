@@ -464,42 +464,69 @@ class EdgePreprocessor(NodeBase):
     }
 
     def execute(self, **kwargs):
-        import numpy as np
-        try:
-            import cv2
-        except ImportError as exc:
-            raise RuntimeError("Video edge preprocessing needs the gallery-media extra (OpenCV).") from exc
+        source = kwargs.get("video")
+        if isinstance(source, str) or getattr(source, "ndim", 0) >= 3:
+            from modules.Video.main import _pil_frames
+            source = _pil_frames(source)
+        return _control_edge_frames(self, as_frames(source), kwargs)
 
-        algorithm = str(kwargs.get("algorithm") or "canny")
-        blur = max(0, int(kwargs.get("blur_radius") or 0))
-        if blur and blur % 2 == 0:
-            blur += 1
-        output = []
-        for frame in as_frames(kwargs.get("video")):
-            rgb = np.asarray(to_image(frame).convert("RGB"))
-            gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-            if blur:
-                gray = cv2.GaussianBlur(gray, (blur, blur), 0)
-            if algorithm == "canny":
-                edge = cv2.Canny(
-                    gray,
-                    int(kwargs.get("low_threshold") or 0),
-                    int(kwargs.get("high_threshold") or 0),
-                )
-            elif algorithm == "sobel":
-                x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-                y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-                edge = cv2.convertScaleAbs(cv2.magnitude(x, y))
-            elif algorithm == "sketch":
-                inverted = 255 - gray
-                smooth = cv2.GaussianBlur(inverted, (max(3, blur or 21), max(3, blur or 21)), 0)
-                edge = cv2.divide(gray, 255 - smooth, scale=256)
-            else:
-                raise ValueError(f"Unsupported edge algorithm {algorithm!r}.")
-            if bool(kwargs.get("invert", False)):
-                edge = 255 - edge
-            output.append(Image.fromarray(edge).convert("RGB"))
-        return {"output": output}
+
+class ClipEdgePreprocessor(NodeBase):
+    """Read a clip one frame at a time to create an edge or sketch control video."""
+
+    label = "Clip Edge / Sketch Preprocessor"
+    category = "Video Conditioning"
+    resizable = True
+    params = {**EdgePreprocessor.params, "video": {"label": "Original clip", "display": "input", "type": "video_asset"}}
+
+    def execute(self, **kwargs):
+        import imageio.v2 as imageio
+        from modiff.media_assets import coerce_video_asset
+
+        source = coerce_video_asset(kwargs.get("video"))
+        with imageio.get_reader(source["path"], "ffmpeg") as frames:
+            return _control_edge_frames(self, frames, kwargs)
+
+
+def _control_edge_frames(node, frames, kwargs):
+    import numpy as np
+    try:
+        import cv2
+    except ImportError as exc:
+        raise RuntimeError("Video edge preprocessing needs the gallery-media extra (OpenCV).") from exc
+
+    algorithm = str(kwargs.get("algorithm") or "canny")
+    blur = max(0, int(kwargs.get("blur_radius") or 0))
+    if blur and blur % 2 == 0:
+        blur += 1
+    output = []
+    for frame in frames:
+        if node._interrupt:
+            raise InterruptedError("Control map interrupted.")
+        rgb = np.asarray(to_image(frame).convert("RGB"))
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        if blur:
+            gray = cv2.GaussianBlur(gray, (blur, blur), 0)
+        if algorithm == "canny":
+            edge = cv2.Canny(
+                gray,
+                int(kwargs.get("low_threshold") or 0),
+                int(kwargs.get("high_threshold") or 0),
+            )
+        elif algorithm == "sobel":
+            x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+            y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+            edge = cv2.convertScaleAbs(cv2.magnitude(x, y))
+        elif algorithm == "sketch":
+            inverted = 255 - gray
+            smooth = cv2.GaussianBlur(inverted, (max(3, blur or 21), max(3, blur or 21)), 0)
+            edge = cv2.divide(gray, 255 - smooth, scale=256)
+        else:
+            raise ValueError(f"Unsupported edge algorithm {algorithm!r}.")
+        if bool(kwargs.get("invert", False)):
+            edge = 255 - edge
+        output.append(Image.fromarray(edge).convert("RGB"))
+    return {"output": output}
 
 
 class ObjectMaskPropagate(NodeBase):

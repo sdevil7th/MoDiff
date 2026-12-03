@@ -420,3 +420,9 @@ reopen on reload. The executor ignores presentation when resolving inputs and
 operators. A legacy expanded flag on its own opens the normal single stage.
 **Convert to independent nodes** previews the affected operations and requires a
 separate confirmation before removing their wrapper.
+
+## Connecting a media stage
+
+A new Export, Preview, Upscale, or Control Map card can start with **From connected media**. Connect a typed output to choose an appropriate operation. An ambiguous output opens a choice. Replacing the input of an existing ordinary stage with another medium requires confirmation. Cancel keeps the old connection. Choose the upscaling model or edge algorithm on the resolved card. To use a different soundtrack, select **Export Video with Audio** and connect both inputs.
+
+Choose **Detect local media** in Media Input for a local image, recording, or clip. A clip with sound starts in video mode. **Use the audio track** exposes its soundtrack. **Original clip** preserves timing and embedded sound, while **Video frames** supplies decoded pictures for processing. A Video Preview can play the original or create a temporary playback file from frames.
