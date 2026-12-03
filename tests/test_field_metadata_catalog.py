@@ -90,6 +90,23 @@ def test_each_ordinary_context_copies_declarations_without_inheriting_executable
     assert fn.__self__.__class__.params is not original.params
 
 
+def test_local_media_selection_updates_ports_while_a_model_is_running(tmp_path):
+    from PIL import Image
+    source = tmp_path / "still.png"
+    Image.new("RGB", (3, 2)).save(source)
+    fn = metadata_field_callback("ReadLocalMedia", "show_reader", module="modules.MediaSource", node_id="select", sid="user")
+    context = fn.__self__
+    assert isinstance(context, FieldMessageContext) and not hasattr(context, "execute")
+    context.set_field_visibility = Mock()
+    fn({"file": [str(source)]}, {})
+    assert context.set_field_visibility.call_args.args[0] == {
+        "audio_track": False, "image": True, "audio": False, "video": False, "clip": False,
+    }
+    with pytest.raises(ValueError, match="existing local media file"):
+        fn({"file": [str(tmp_path)]}, {})
+    assert not any(context.set_field_visibility.call_args.args[0].values())
+
+
 def test_builtin_field_action_audit_keeps_model_construction_on_execution_lease():
     from modules import MODULE_MAP
     from modiff.server import WebServer

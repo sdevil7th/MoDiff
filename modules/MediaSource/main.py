@@ -3,6 +3,22 @@ from modiff.media_import import import_web_media, import_youtube_media
 from modiff.path_identifiers import resolve_runtime_input_path
 
 
+def _identify_local_media(values):
+    from modiff.media_io import local_media_streams
+
+    selected = values.get("file")
+    selected = selected[0] if isinstance(selected, list) and selected else selected
+    if not selected:
+        return None, None, False
+    path = resolve_runtime_input_path(selected).resolve()
+    if not path.is_file():
+        raise ValueError("Choose an existing local media file.")
+    kind, soundtrack = local_media_streams(path)
+    if soundtrack and values.get("audio_track"):
+        kind = "audio"
+    return path, kind, soundtrack
+
+
 class ReadLocalMedia(NodeBase):
     """Read a local image, video or audio recording. Select the audio track to use a clip as sound."""
 
@@ -20,29 +36,16 @@ class ReadLocalMedia(NodeBase):
         "video": {"label": "Video frames", "display": "output", "type": "video", "hidden": True},
     }
 
-    def _identify(self, values):
-        from modiff.media_io import local_media_streams
-
-        selected = values.get("file")
-        selected = selected[0] if isinstance(selected, list) and selected else selected
-        if not selected:
-            return None, None, False
-        path = resolve_runtime_input_path(selected).resolve()
-        kind, soundtrack = local_media_streams(path)
-        if soundtrack and values.get("audio_track"):
-            kind = "audio"
-        return path, kind, soundtrack
-
     def show_reader(self, values, ref):
         kind, soundtrack = None, False
         try:
-            _, kind, soundtrack = self._identify(values)
+            _, kind, soundtrack = _identify_local_media(values)
         finally:
             self.set_field_visibility({"audio_track": soundtrack, "image": kind == "image",
                                        "audio": kind == "audio", "video": kind == "video", "clip": kind == "video"})
 
     def execute(self, **kwargs):
-        path, kind, _ = self._identify(kwargs)
+        path, kind, _ = _identify_local_media(kwargs)
         if path is None:
             raise ValueError("Choose a local image, audio recording or clip.")
         result = dict.fromkeys(("image", "audio", "video", "clip"))

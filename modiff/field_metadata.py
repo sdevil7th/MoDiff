@@ -21,6 +21,7 @@ MODULAR_METADATA_ACTIONS = {
 }
 
 METADATA_ACTIONS = {
+    "modules.MediaSource": {"ReadLocalMedia": frozenset({"show_reader"})},
     "modules.Spandrel": {"Upscaler": frozenset({"update_model_selection"})},
     "modules.Video": {"UpscaleVideo": frozenset({"update_model_selection"})},
     "modules.ModularDiffusers": MODULAR_METADATA_ACTIONS,

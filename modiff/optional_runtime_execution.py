@@ -113,6 +113,9 @@ _NODE_OPTIONAL_RUNTIME_PROFILES = {
     ("modules.VideoConditioning", "EdgePreprocessor"): (
         _GALLERY_MEDIA_EXECUTION_PROFILE,
     ),
+    ("modules.VideoConditioning", "ClipEdgePreprocessor"): (
+        _GALLERY_MEDIA_EXECUTION_PROFILE,
+    ),
     ("modules.VideoConditioning", "ObjectMaskPropagate"): (
         _GALLERY_MEDIA_EXECUTION_PROFILE,
     ),

@@ -880,7 +880,7 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
         self.assertEqual(requirement["executionProfileIds"], ["wav2vec2-base-960h:ctc-direct"])
 
     def test_gallery_media_nodes_require_the_exact_app_owned_codec_overlay(self):
-        for action in ("EdgePreprocessor", "ObjectMaskPropagate"):
+        for action in ("EdgePreprocessor", "ClipEdgePreprocessor", "ObjectMaskPropagate"):
             graph = {
                 "nodes": {
                     "media": {

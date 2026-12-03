@@ -125,6 +125,26 @@ class PublicTemplateReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicTemplateReconciliationError, "without lastSuccessfulRealRun"):
             classify_public_template(_template("broken", historical={"status": "current", "reasons": []}))
 
+    def test_private_recipe_can_supersede_stale_media_without_releasing_it(self):
+        recipe = {
+            **_template("private_recipe", eligible=True, historical={"status": "stale", "reasons": []}),
+            "graphHash": "current-graph", "exactModelRevision": "pinned-model", "preview": "withheld",
+            "qualificationReceiptScope": "research_academic_only", "reviewedExampleReleaseApproved": False,
+            "lastSuccessfulRealRun": {
+                "proofKind": "real_backend_private_workflow", "evidenceMatch": "exact_private_template",
+                "canonicalWorkflowHash": "current-graph", "modelRevision": "pinned-model", "templateId": "private_recipe",
+            },
+        }
+        for historical in (None, recipe["historicalEvidence"]):
+            item = classify_public_template({**recipe, "historicalEvidence": historical})
+            self.assertEqual(item["bucket"], BUCKET_CURRENT)
+            self.assertEqual(item["action"], "keep_private_execution_withhold_preview")
+        for change in ({"graphHash": "other"}, {"exactModelRevision": "variant"}, {"preview": "published"},
+                       {"reviewedExampleReleaseApproved": True}, {"qualificationReceiptScope": "unreviewed"},
+                       {"id": "different"}):
+            with self.subTest(change=change), self.assertRaisesRegex(PublicTemplateReconciliationError, "private execution"):
+                classify_public_template({**recipe, **change})
+
     def test_legacy_current_status_remains_readable(self):
         current = classify_public_template(
             _template(
@@ -279,6 +299,12 @@ class PublicTemplateReconciliationLiveLedgerTests(unittest.TestCase):
                 self.assertTrue(template["releaseEligible"])
                 self.assertTrue(template["reviewedExampleReleaseApproved"])
                 self.assertEqual(template["lastSuccessfulRealRun"]["proofKind"], "reviewed_retained_template_execution")
+                expected[BUCKET_CURRENT].add(template["id"])
+            elif (template.get("lastSuccessfulRealRun") or {}).get("evidenceMatch") == "exact_private_template":
+                self.assertTrue(template["releaseEligible"])
+                self.assertFalse(template["reviewedExampleReleaseApproved"])
+                self.assertEqual(template["preview"], "withheld")
+                self.assertEqual(template["lastSuccessfulRealRun"]["canonicalWorkflowHash"], template["graphHash"])
                 expected[BUCKET_CURRENT].add(template["id"])
             elif evidence is None:
                 expected[BUCKET_NEVER].add(template["id"])

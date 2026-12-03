@@ -26,6 +26,9 @@ CURRENT_STATUS = "current"
 LEGACY_CURRENT_STATUS = "legacy_node_contract_match"
 RETAINED_RECEIPT_SCOPE = "current_reviewed_retained_recipe"
 RETAINED_PROOF_KIND = "reviewed_retained_template_execution"
+PRIVATE_PROOF_KIND = "real_backend_private_workflow"
+PRIVATE_EVIDENCE_MATCH = "exact_private_template"
+PRIVATE_RECIPE_SCOPES = {"research_academic_only", "personal_noncommercial"}
 STALE_STATUS = "stale"
 BUCKET_CURRENT = "current_keep"
 BUCKET_STALE = "stale_canary_required"
@@ -118,6 +121,28 @@ def classify_public_template(template: dict) -> dict:
         )
     elif not isinstance(workflow_id, str) or not workflow_id:
         raise PublicTemplateReconciliationError(f"Public template {template_id} is missing canonicalWorkflowId.")
+    elif isinstance(last_run, dict) and (
+        last_run.get("proofKind") == PRIVATE_PROOF_KIND or last_run.get("evidenceMatch") == PRIVATE_EVIDENCE_MATCH
+    ):
+        if (
+            last_run.get("proofKind") != PRIVATE_PROOF_KIND
+            or last_run.get("evidenceMatch") != PRIVATE_EVIDENCE_MATCH
+            or last_run.get("templateId") != template_id
+            or not template.get("graphHash")
+            or last_run.get("canonicalWorkflowHash") != template["graphHash"]
+            or not template.get("exactModelRevision")
+            or last_run.get("modelRevision") != template["exactModelRevision"]
+            or template.get("qualificationReceiptScope") not in PRIVATE_RECIPE_SCOPES
+            or template.get("preview") != "withheld"
+            or template.get("reviewedExampleReleaseApproved") is not False
+            or template.get("releaseEligible") is not True
+            or (historical is not None and not isinstance(historical, dict))
+            or missing
+        ):
+            raise PublicTemplateReconciliationError(f"Public template {template_id} has inconsistent private execution evidence.")
+        bucket = BUCKET_CURRENT
+        action = "keep_private_execution_withhold_preview"
+        note = "The saved private run matches this recipe. Keep the output private and the public preview withheld."
     elif retained_proof or retained_scope:
         graph_hash = template.get("graphHash")
         if (
