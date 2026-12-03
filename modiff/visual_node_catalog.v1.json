@@ -280,13 +280,14 @@
       "id": "process-audio",
       "label": "Process Audio",
       "tier": "browse",
-      "summary": "Trim, join or match audio to a timeline.",
+      "summary": "Trim, join, layer or match recordings to a timeline.",
       "modes": [
         {"node":"modules.Audio.ProcessAudio","label":"Process Audio"},
         {"node":"modules.Audio.ProcessAudio","label":"Trim audio","terms":["trim audio"],"settings":{"operation":"audio_trim"}},
         {"node":"modules.Audio.ProcessAudio","label":"Match loudness","terms":["match loudness","normalize loudness"],"settings":{"operation":"audio_loudness_match"}},
         {"node":"modules.Audio.TrimPad","label":"Trim / Pad Audio"},
         {"node":"modules.Audio.FitDuration","label":"Fit Audio Duration","terms":["fit audio duration"]},
+        {"node":"modules.Audio.MixLayer","label":"Mix sound layer","terms":["mix audio","overlay audio","sound effects","ambience","foley","soundtrack mixer"]},
         {"node":"modules.Audio.Join","label":"Join Audio"},
         {"node":"modules.Audio.MatchLoudness","label":"Match Audio Loudness","terms":["normalize loudness","match loudness"]}
       ]

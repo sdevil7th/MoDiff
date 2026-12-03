@@ -39,6 +39,13 @@ Shared, ambiguous or custom branches require explicit structural editing.
 
 ## Sources and task controls
 
+In **Process Audio → Mix sound layer**, connect the main recording and the sound
+layer to their named inputs. Set the layer level in dB and its start time in
+seconds. The main track sets the duration and sample rate. A mono recording can
+mix with a multichannel recording. Two different multichannel layouts require
+conversion first. Excess layer audio is trimmed at the end of the main track.
+If the sum would clip, the mixer reduces the overall gain to fit.
+
 ACE variation, continuation and repaint require a connected source audio node.
 Keep upload, preview, playback and seek available on that source. Continuation
 can retain separate loudness-match and join operations; repaint keeps its bounded

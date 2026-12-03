@@ -712,6 +712,67 @@ class MatchLoudness(NodeBase):
         }
 
 
+class MixLayer(NodeBase):
+    """Play a second recording over the main track. Keep the main timeline and reduce gain only to prevent clipping."""
+
+    label = "Mix sound layer"
+    category = "Audio"
+    resizable = True
+    params = {
+        "main": {"label": "Main track", "display": "input", "type": "audio",
+                 "description": "This recording sets the finished duration and sample rate."},
+        "layer": {"label": "Sound layer", "display": "input", "type": "audio",
+                  "description": "The recording to play over the main track, such as ambience or a sound effect."},
+        "level_db": {"label": "Layer level (dB)", "type": "float", "default": 0.0, "min": -96, "max": 24, "step": 0.5,
+                     "description": "At 0 dB the layer plays at its original level. Negative values make it quieter."},
+        "start_seconds": {"label": "Layer start (seconds)", "type": "float", "default": 0.0, "min": 0, "step": 0.001,
+                          "description": "Start the layer this many seconds after the main track begins."},
+        "output": {"label": "Mixed audio", "display": "output", "type": "audio",
+                   "description": "Both recordings on the main timeline, ready for playback or export."},
+    }
+
+    def execute(self, **kwargs):
+        from math import gcd
+        from scipy.signal import resample_poly
+
+        if kwargs.get("main") is None or kwargs.get("layer") is None:
+            raise ValueError("Mix sound layer needs both a main track and a sound layer.")
+        main = _bounded_audio_object(kwargs["main"], label="Main track")
+        layer = _bounded_audio_object(kwargs["layer"], label="Sound layer")
+        level = float(kwargs.get("level_db", 0))
+        start = float(kwargs.get("start_seconds", 0))
+        if not np.isfinite(level) or not -96 <= level <= 24:
+            raise ValueError("Layer level must be between -96 and 24 dB.")
+        if not np.isfinite(start) or not 0 <= start < main["duration_seconds"]:
+            raise ValueError("Layer start must fall within the main track.")
+        frames, main_channels = main["samples"].shape
+        offset = round(start * main["sample_rate"])
+        available = frames - offset
+        if available <= 0:
+            raise ValueError("Layer start falls after the last sample of the main track.")
+        channels = max(main_channels, layer["channels"])
+        if main_channels != layer["channels"] and min(main_channels, layer["channels"]) != 1:
+            raise ValueError("Use matching channel layouts or a mono recording for one of the tracks.")
+        if frames * channels > MAX_AUDIO_OPERATION_SCALAR_SAMPLES:
+            raise ValueError("Mixed audio exceeds the bounded sample limit.")
+        if not np.isfinite(main["samples"]).all() or not np.isfinite(layer["samples"]).all():
+            raise ValueError("Both recordings must contain finite audio samples.")
+        samples = layer["samples"]
+        if layer["sample_rate"] != main["sample_rate"]:
+            divisor = gcd(main["sample_rate"], layer["sample_rate"])
+            up, down = main["sample_rate"] // divisor, layer["sample_rate"] // divisor
+            # Only resample the audible prefix and the filter's right-hand support.
+            needed = (available * down + 10 * max(up, down) + up - 1) // up + 1
+            samples = resample_poly(samples[:needed], up, down, axis=0)
+        samples = samples[:available]
+        mixed = np.broadcast_to(main["samples"], (frames, channels)).copy()
+        mixed[offset:offset + len(samples)] += samples * (10.0 ** (level / 20.0))
+        peak = float(np.max(np.abs(mixed)))
+        if peak > 1.0:
+            mixed /= peak
+        return {"output": {**main, "samples": mixed, "channels": channels}}
+
+
 class Join(NodeBase):
     """Append a continuation to its source while preserving exact duration."""
 
