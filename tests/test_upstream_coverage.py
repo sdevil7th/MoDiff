@@ -27,6 +27,7 @@ from modiff.upstream_coverage import (
     _node_action_evidence,
     _template_execution_coverage,
     _workflow_and_template_coverage,
+    is_builtin_sound_mix_template,
     _transformers_coverage_scope,
     _transformers_reference_contract,
     build_upstream_coverage,
@@ -195,12 +196,12 @@ class UpstreamCoverageTests(unittest.TestCase):
                     "research-blocked": 116,
                     "unreviewed": 5,
                 },
-                "publicTemplateCount": 218,
+                "publicTemplateCount": 217,
                 "reviewedGalleryTemplateCount": 213,
                 "templateStatusCounts": {
                     "contract-only": 11,
                     "equivalent": 0,
-                    "executable": 207,
+                    "executable": 206,
                     "intentionally-excluded": 0,
                     "research-blocked": 0,
                     "unreviewed": 0,
@@ -491,8 +492,14 @@ class UpstreamCoverageTests(unittest.TestCase):
             self.assertEqual(_canonical_json_sha256(graph_path), item["graphHash"], workflow_id)
 
         templates = self.ledger["publicTemplates"]
-        self.assertEqual(len({item["id"] for item in templates}), 218)
-        self.assertTrue(all(item["canonicalWorkflowId"] in ledger_workflows for item in templates))
+        self.assertEqual(len({item["id"] for item in templates}), 217)
+        standalone = [item for item in templates if item["canonicalWorkflowId"] is None]
+        self.assertEqual([item["id"] for item in standalone], ["wan_22_ti2v_5b_seed_vault"])
+        mix = standalone[0]
+        self.assertTrue(is_builtin_sound_mix_template(mix))
+        self.assertFalse(is_builtin_sound_mix_template({**mix, "builtinTemplateActions": []}))
+        self.assertFalse(is_builtin_sound_mix_template({**mix, "modelType": "WanTI2VPipeline"}))
+        self.assertTrue(all(item["canonicalWorkflowId"] in ledger_workflows for item in templates if item not in standalone))
         self.assertEqual(sum(item["galleryExamplePresent"] for item in templates), 213)
         for template_id in (
             "flux_lora_cinematic_octane_3d", "minimax_music3_chamber_pop", "wan_video_long_showcase",
@@ -582,7 +589,7 @@ class UpstreamCoverageTests(unittest.TestCase):
             and item.get("executionRecipeSource") == "backend_operation_starter"
             and item["status"] != "contract-only"
         ]
-        self.assertEqual(len(historical_templates), 79)
+        self.assertEqual(len(historical_templates), 77)
         self.assertEqual(
             sum(supported[item["canonicalWorkflowId"]]["mediaKind"] == "image"
                 for item in historical_templates),
@@ -590,7 +597,7 @@ class UpstreamCoverageTests(unittest.TestCase):
         )
         self.assertEqual(
             sum({**supported, **experimental}[item["canonicalWorkflowId"]]["mediaKind"] == "image"
-                for item in templates),
+                for item in templates if item["canonicalWorkflowId"] is not None),
             154,
         )
         for template_id, (workflow_id, profile_id) in experimental_public_pairs.items():

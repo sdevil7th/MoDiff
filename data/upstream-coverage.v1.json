@@ -2701,7 +2701,6 @@
       "mode": "text_to_video",
       "modelType": "WanTI2VPipeline",
       "publicTemplateIds": [
-        "wan_22_ti2v_5b_seed_vault",
         "wan_ti2v_subway_musician"
       ],
       "qualificationStatus": "graph-qualified-execution-pending",
@@ -2741,8 +2740,7 @@
       "mode": "video_inpaint",
       "modelType": "WanVACEPipeline",
       "publicTemplateIds": [
-        "wan_vace_amber_glass_stabilized",
-        "wan_vace_masked_object_replace"
+        "wan_vace_amber_glass_stabilized"
       ],
       "qualificationStatus": "execution-qualified-gallery-review-pending",
       "reason": "The supported manifest contains an exact checked-in graph and backend execution pair.",
@@ -2897,7 +2895,7 @@
       "status": "executable"
     }
   ],
-  "contentHash": "sha256:0d6ba052c51098e79b3e96dcb19b6a073675c4839486e9a268f1e4c3a3658b39",
+  "contentHash": "sha256:cab49de237012e0657997f970c0290123d6b3701d811cfe104f9ec7148e26434",
   "diffusersPipelines": [
     {
       "artifactReviews": [],
@@ -12226,32 +12224,23 @@
       "verificationStatus": "unverified"
     },
     {
-      "canonicalWorkflowId": "WanTI2VPipeline:text_to_video",
-      "canonicalWorkflowRole": "historical_creator_recipe_reference",
+      "builtinTemplateActions": [
+        "modules.Video.Load",
+        "modules.Audio.Load",
+        "modules.Audio.TrimPad",
+        "modules.Audio.MixLayer",
+        "modules.Video.MuxAudioAsset"
+      ],
+      "canonicalWorkflowId": null,
       "evidencePolicy": "generated",
-      "executionRecipeSource": "backend_operation_starter",
-      "executionSelection": {
-        "authoringRecipeId": "generic-video-stages:v1",
-        "bindingSpec": {
-          "mode": "text_to_video",
-          "modelType": "WanTI2VPipeline"
-        },
-        "executionProfileId": "wan-22-ti2v-5b:direct",
-        "implementation": "pipeline_stages",
-        "note": "Encode Inputs owns official encoding and source media; Generate retains native sampling and decoding, including required continuity work. Video Output exports the result through ordinary typed connections.",
-        "pipelineClass": "WanTI2VPipeline",
-        "schemaVersion": 1,
-        "task": "text_to_video"
-      },
       "galleryExamplePresent": true,
-      "galleryExecutionCompatibility": "historical_reference_requires_new_execution_evidence",
       "galleryQualityReviewStatus": "approved_reviewed",
       "galleryVerificationStatus": "reviewed",
       "id": "wan_22_ti2v_5b_seed_vault",
-      "mode": "text_to_video",
-      "modelType": "WanTI2VPipeline",
+      "mode": "video_to_video_with_audio",
+      "modelType": "BuiltinVideoOperation",
       "readinessPolicy": "requires_input",
-      "reason": "Fresh authoring resolves an exact backend operation starter; the canonical workflow retains its historical creator recipe.",
+      "reason": "The template edits retained media with the listed built-in actions.",
       "reviewedGalleryExample": true,
       "status": "executable",
       "verificationStatus": "unverified"
@@ -12451,37 +12440,6 @@
       "readinessPolicy": "requires_input",
       "reason": "Fresh authoring resolves an exact backend operation starter; the canonical workflow retains its historical creator recipe.",
       "reviewedGalleryExample": true,
-      "status": "executable",
-      "verificationStatus": "unverified"
-    },
-    {
-      "canonicalWorkflowId": "WanVACEPipeline:video_inpaint",
-      "canonicalWorkflowRole": "historical_creator_recipe_reference",
-      "evidencePolicy": "generated",
-      "executionRecipeSource": "backend_operation_starter",
-      "executionSelection": {
-        "authoringRecipeId": "generic-video-stages:v1",
-        "bindingSpec": {
-          "mode": "video_inpaint",
-          "modelType": "WanVACEPipeline"
-        },
-        "executionProfileId": "wan-vace:direct",
-        "implementation": "pipeline_stages",
-        "note": "Encode Inputs owns official encoding and source media; Generate retains native sampling and decoding, including required continuity work. Video Output exports the result through ordinary typed connections.",
-        "pipelineClass": "WanVACEPipeline",
-        "schemaVersion": 1,
-        "task": "video_inpaint"
-      },
-      "galleryExamplePresent": false,
-      "galleryExecutionCompatibility": "historical_reference_requires_new_execution_evidence",
-      "galleryQualityReviewStatus": null,
-      "galleryVerificationStatus": null,
-      "id": "wan_vace_masked_object_replace",
-      "mode": "video_inpaint",
-      "modelType": "WanVACEPipeline",
-      "readinessPolicy": "requires_input",
-      "reason": "Fresh authoring resolves an exact backend operation starter; the canonical workflow retains its historical creator recipe.",
-      "reviewedGalleryExample": false,
       "status": "executable",
       "verificationStatus": "unverified"
     },
@@ -12864,7 +12822,7 @@
     },
     "qualificationBoundary": "Executable means source/graph admission only; it does not imply live output, Auto, Gallery, hardware, license, or release qualification.",
     "templateBundle": "web/assets/studio-templates.js",
-    "templateBundleSha256": "27a7fad6d0ac18622e54c5696a6e9fb68cf38b44f61962b7da1a147ea145f927",
+    "templateBundleSha256": "818464c7888e2dbf8c60e589303ebe9eb379c2ea9cb3ed13685a09a8a6f9e4e7",
     "transformers": {
       "currentBaseCoverageVerified": false,
       "currentBaseRuntime": {
@@ -12923,12 +12881,12 @@
       "research-blocked": 116,
       "unreviewed": 5
     },
-    "publicTemplateCount": 218,
+    "publicTemplateCount": 217,
     "reviewedGalleryTemplateCount": 213,
     "templateStatusCounts": {
       "contract-only": 11,
       "equivalent": 0,
-      "executable": 207,
+      "executable": 206,
       "intentionally-excluded": 0,
       "research-blocked": 0,
       "unreviewed": 0

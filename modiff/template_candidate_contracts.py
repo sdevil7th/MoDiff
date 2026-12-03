@@ -21,6 +21,7 @@ from modiff.comfy_template_research import (
     ComfyTemplateResearchError,
     validate_comfy_template_research_ledger,
 )
+from modiff.upstream_coverage import is_builtin_sound_mix_template
 
 
 TEMPLATE_CANDIDATE_CONTRACT_SCHEMA_VERSION = 1
@@ -279,6 +280,12 @@ def _coverage_partition(
         if template_id in template_ids:
             raise TemplateCandidateContractError(f"Duplicate public template id: {template_id}")
         template_ids.add(template_id)
+        if (
+            template.get("canonicalWorkflowId") is None
+            and template.get("status") == "executable"
+            and is_builtin_sound_mix_template(template)
+        ):
+            continue
         workflow_id = _string(template.get("canonicalWorkflowId"), label=f"public template {template_id} workflow")
         manifest_row = workflow_records.get(workflow_id)
         if manifest_row is None:
@@ -313,7 +320,8 @@ def _coverage_partition(
     # A published example for an experimental creator cannot close the pending
     # canonical candidate or remove its hidden authoring specification.
     executable_public_workflows = {
-        item["canonicalWorkflowId"] for item in templates if item["status"] == "executable"
+        item["canonicalWorkflowId"] for item in templates
+        if item["status"] == "executable" and item["canonicalWorkflowId"] is not None
     }
     return executable_public_workflows, set(workflow_records) - executable_public_workflows, len(templates), len(public_workflows)
 

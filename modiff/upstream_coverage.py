@@ -538,6 +538,7 @@ const templates = candidates[0].map((item) => ({
   evidencePolicy: item.evidencePolicy ?? 'generated',
   executionSelection: item.executionSelection ?? null,
   modelArtifact: item.modelArtifact ?? null,
+  ...(item.workflowBlockSettings?.retainedSoundMix ? { builtinTemplateActions: item.requiredBackendCapabilities } : {}),
 }));
 process.stdout.write(JSON.stringify(templates));
 """
@@ -1284,6 +1285,23 @@ def _template_execution_coverage(selection: Any, *, artifact: Any = None) -> dic
     }
 
 
+def is_builtin_sound_mix_template(template: dict[str, Any]) -> bool:
+    """A deterministic edit has its own recipe, independent of the model that produced its picture."""
+    actions = template.get("builtinTemplateActions")
+    return (
+        template.get("modelType") == "BuiltinVideoOperation"
+        and template.get("mode") == "video_to_video_with_audio"
+        and not template.get("executionSelection")
+        and not template.get("modelArtifact")
+        and isinstance(actions, list)
+        and all(isinstance(action, str) for action in actions)
+        and sorted(actions) == [
+            "modules.Audio.Load", "modules.Audio.MixLayer", "modules.Audio.TrimPad",
+            "modules.Video.Load", "modules.Video.MuxAudioAsset",
+        ]
+    )
+
+
 def _workflow_and_template_coverage(
     root: Path,
     *,
@@ -1332,11 +1350,16 @@ def _workflow_and_template_coverage(
         base_id = f"{template['modelType']}:{template['mode']}"
         variant_id = f"{base_id}:{template['id']}"
         workflow_id = variant_id if variant_id in workflow_records else base_id
-        if workflow_id not in workflow_records:
+        builtin_mix = is_builtin_sound_mix_template(template)
+        if builtin_mix:
+            workflow_id = None
+            workflow_status = "executable"
+        elif workflow_id not in workflow_records:
             raise UpstreamCoverageError(
                 f"Public template {template['id']} has no exact canonical workflow for {base_id}."
             )
-        _, workflow_status = workflow_records[workflow_id]
+        else:
+            _, workflow_status = workflow_records[workflow_id]
         selection = template.get("executionSelection")
         artifact = template.get("modelArtifact")
         selected_execution = _template_execution_coverage(
@@ -1360,7 +1383,8 @@ def _workflow_and_template_coverage(
             )
             if not declared_experimental:
                 raise UpstreamCoverageError(f"Public template {template['id']} resolves only to an experimental workflow.")
-        template_ids_by_workflow[workflow_id].append(template["id"])
+        if workflow_id is not None:
+            template_ids_by_workflow[workflow_id].append(template["id"])
         gallery_record = gallery_records.get(template["id"])
         quality_review_status = gallery_record.get("qualityReviewStatus") if gallery_record else None
         template_items.append(
@@ -1368,6 +1392,8 @@ def _workflow_and_template_coverage(
                 "id": template["id"],
                 "status": workflow_status,
                 "reason": (
+                    "The template edits retained media with the listed built-in actions."
+                    if builtin_mix else
                     "An explicit pinned experimental creator retains its contract-only canonical reference; published media does not qualify the graph or hardware."
                     if workflow_status != "executable" else
                     "Fresh authoring resolves an exact backend operation starter; the canonical workflow retains its historical creator recipe."
@@ -1377,6 +1403,7 @@ def _workflow_and_template_coverage(
                 "modelType": template["modelType"],
                 "mode": template["mode"],
                 "canonicalWorkflowId": workflow_id,
+                **({"builtinTemplateActions": template["builtinTemplateActions"]} if builtin_mix else {}),
                 "verificationStatus": template["verificationStatus"],
                 "readinessPolicy": template["readinessPolicy"],
                 "evidencePolicy": template["evidencePolicy"],

@@ -13,7 +13,7 @@
     "publishesTemplates": false,
     "researchOnly": true
   },
-  "contentHash": "sha256:9797552ba71bf768d211dda6b2352408a6f51a04445570cf8eb4f34a93a9d153",
+  "contentHash": "sha256:08f439fe60ca38a1df8a955505570aaa0a08789a8f620444acfc16d2203a3439",
   "contractKind": "non_executable_comfy_contract_resolution_ledger",
   "resolutions": [
     {
@@ -16207,8 +16207,7 @@
         "modelFamily": "Wan Video",
         "modelType": "WanVACEPipeline",
         "publicTemplateIds": [
-          "wan_vace_amber_glass_stabilized",
-          "wan_vace_masked_object_replace"
+          "wan_vace_amber_glass_stabilized"
         ],
         "qualificationStatus": "execution-qualified-gallery-review-pending"
       },
@@ -16768,14 +16767,14 @@
       "sha256": "sha256:d743007946b424026f86f0890bf7926953ad4808512b91018d100b4ea2940c75"
     },
     "templateAuthoringSpecs": {
-      "contentHash": "sha256:a98de499ba2539b8fbc46abb064815bc483cbdb94799b2a0345408515a9bd4f0",
+      "contentHash": "sha256:0c9d73e527e4315fa989e0fac42c1d2d2afd55433d508717be9389891e72c188",
       "path": "data/template-authoring-specs.v1.json",
-      "sha256": "sha256:7243dbd1e39aacdbf747653d5a09a830fb07f27398c1ec51653cdaf3165b1cb8"
+      "sha256": "sha256:78b5e3db792968f89f5c9aee1f3b0daa07fa24895229f2fe6ba4e1dc7e2e39c5"
     },
     "upstreamCoverage": {
-      "contentHash": "sha256:0d6ba052c51098e79b3e96dcb19b6a073675c4839486e9a268f1e4c3a3658b39",
+      "contentHash": "sha256:cab49de237012e0657997f970c0290123d6b3701d811cfe104f9ec7148e26434",
       "path": "data/upstream-coverage.v1.json",
-      "sha256": "sha256:21c596ef1b54f9b5ec55299ae839bc68c01a60baf9e0ec667b6cd36d856f0b09"
+      "sha256": "sha256:412d1722ee479a6603885abb472abdcd52382c8ee045f6cb90d6a62df4afa850"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",

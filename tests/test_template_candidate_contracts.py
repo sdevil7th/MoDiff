@@ -73,7 +73,7 @@ class TemplateCandidateContractTests(unittest.TestCase):
             self.ledger["summary"],
             {
                 "canonicalWorkflowCount": 225,
-                "publicTemplateCount": 218,
+                "publicTemplateCount": 217,
                 "canonicalWorkflowsWithPublicTemplates": 195,
                 "canonicalWorkflowsWithExecutablePublicTemplates": 184,
                 "candidateContractCount": 41,
@@ -135,19 +135,29 @@ class TemplateCandidateContractTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(TemplateCandidateContractError):
                 _coverage_partition(changed, records, supported)
 
+    def test_standalone_sound_edit_cannot_drop_its_action_contract_or_claim_a_model_workflow(self):
+        records, supported = _workflow_records(ROOT, self.manifest)
+        for change in ({"builtinTemplateActions": []}, {"canonicalWorkflowId": "WanTI2VPipeline:text_to_video"}):
+            changed = copy.deepcopy(self.coverage)
+            mix = next(row for row in changed["publicTemplates"] if row["canonicalWorkflowId"] is None)
+            mix.update(change)
+            _reseal(changed)
+            with self.subTest(change=change), self.assertRaises(TemplateCandidateContractError):
+                _coverage_partition(changed, records, supported)
+
     def test_candidates_are_the_exact_complement_of_executable_public_template_workflows(self):
         manifest_by_id = {
             row["id"]: row
             for row in [*self.manifest["workflows"], *self.manifest["experimentalWorkflows"]]
         }
         public_templates = self.coverage["publicTemplates"]
-        public_workflow_ids = {row["canonicalWorkflowId"] for row in public_templates if row["status"] == "executable"}
+        public_workflow_ids = {row["canonicalWorkflowId"] for row in public_templates if row["status"] == "executable" and row["canonicalWorkflowId"] is not None}
         coverage_public_workflow_ids = {
             row["id"] for row in self.coverage["canonicalWorkflows"] if row["publicTemplateIds"] and row["status"] == "executable"
         }
         contracts_by_id = {row["canonicalWorkflowId"]: row for row in self.ledger["contracts"]}
 
-        self.assertEqual(len(public_templates), 218)
+        self.assertEqual(len(public_templates), 217)
         experimental_public_ids = {row["canonicalWorkflowId"] for row in public_templates if row["status"] == "contract-only"}
         self.assertEqual(len(experimental_public_ids), 11)
         self.assertTrue(experimental_public_ids <= set(contracts_by_id))
