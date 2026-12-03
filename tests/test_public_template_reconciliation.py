@@ -43,6 +43,34 @@ def _template(
 
 
 class PublicTemplateReconciliationTests(unittest.TestCase):
+    def test_reviewed_native_sound_edit_keeps_its_receipt_without_a_model_workflow(self):
+        output = "sha256:bytes:" + "a" * 64
+        graph = "sha256:canonical-graph-v1:" + "b" * 64
+        receipt = {
+            "templateId": "mix", "proofKind": "native_template_replay",
+            "evidenceMatch": "exact_reviewed_template_replay", "graphHash": graph,
+            "outputHash": output, "provenanceHash": "sha256:" + "c" * 64, "modelRevision": None,
+        }
+        template = {**_template("mix", workflow=None, last_run=receipt, eligible=True),
+                    "modelType": "BuiltinVideoOperation", "graphHash": graph,
+                    "qualificationReceiptScope": receipt["evidenceMatch"], "exactModelRevision": None}
+        self.assertEqual(classify_public_template(template)["bucket"], BUCKET_CURRENT)
+        for changes in ({"modelType": "WanVideoPipeline"}, {"graphHash": "different"},
+                        {"lastSuccessfulRealRun": None}, {"qualificationReceiptScope": None},
+                        {"missingReleaseEvidence": ["graph_hash"]}, {"releaseEligible": False}):
+            with self.subTest(changes=changes), self.assertRaises(PublicTemplateReconciliationError):
+                classify_public_template({**template, **changes})
+
+        scope = "reviewed_shots_and_assembly"
+        model = "example/film@" + "e" * 40
+        film = {**template, "modelType": "WanVideoPipeline", "canonicalWorkflowId": "WanVideoPipeline:text_to_video",
+                "qualificationReceiptScope": scope, "exactModelRevision": model,
+                "lastSuccessfulRealRun": {**receipt, "modelRevision": model, "evidenceMatch": scope,
+                                          "proofKind": "native_shots_and_assembly"}}
+        self.assertEqual(classify_public_template(film)["action"], "keep_reviewed_native_template")
+        with self.assertRaises(PublicTemplateReconciliationError):
+            classify_public_template({**film, "exactModelRevision": "different"})
+
     def test_unmapped_historical_template_remains_held_without_a_canary(self):
         template = _template(
             "held_template",
@@ -290,7 +318,14 @@ class PublicTemplateReconciliationLiveLedgerTests(unittest.TestCase):
         expected = {BUCKET_CURRENT: set(), BUCKET_STALE: set(), BUCKET_NEVER: set(), BUCKET_UNMAPPED: set()}
         for template in templates:
             evidence = template.get("historicalEvidence")
-            if template["canonicalWorkflowId"] is None:
+            if template.get("qualificationReceiptScope") in {"exact_reviewed_template_replay", "reviewed_shots_and_assembly"}:
+                receipt = template["lastSuccessfulRealRun"]
+                self.assertTrue(template["releaseEligible"])
+                self.assertEqual(receipt["evidenceMatch"], template["qualificationReceiptScope"])
+                self.assertEqual(receipt["graphHash"], template["graphHash"])
+                self.assertEqual(receipt["templateId"], template["id"])
+                expected[BUCKET_CURRENT].add(template["id"])
+            elif template["canonicalWorkflowId"] is None:
                 self.assertIsNone(template["lastSuccessfulRealRun"])
                 self.assertFalse(template["releaseEligible"])
                 self.assertIn("graph_hash", template["missingReleaseEvidence"])

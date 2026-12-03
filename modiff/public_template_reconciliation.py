@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 
 from modiff.local_review_receipts import canonical_content_hash
 
@@ -29,6 +30,10 @@ RETAINED_PROOF_KIND = "reviewed_retained_template_execution"
 PRIVATE_PROOF_KIND = "real_backend_private_workflow"
 PRIVATE_EVIDENCE_MATCH = "exact_private_template"
 PRIVATE_RECIPE_SCOPES = {"research_academic_only", "personal_noncommercial"}
+NATIVE_TEMPLATE_PROOFS = {
+    "exact_reviewed_template_replay": "native_template_replay",
+    "reviewed_shots_and_assembly": "native_shots_and_assembly",
+}
 STALE_STATUS = "stale"
 BUCKET_CURRENT = "current_keep"
 BUCKET_STALE = "stale_canary_required"
@@ -96,7 +101,35 @@ def classify_public_template(template: dict) -> dict:
     missing_nodes = list((historical or {}).get("missingBackendNodes") or []) if isinstance(historical, dict) else []
 
     unmapped = "canonicalWorkflowId" in template and workflow_id is None
-    if unmapped:
+    scope = template.get("qualificationReceiptScope")
+    if scope in NATIVE_TEMPLATE_PROOFS or (
+        isinstance(last_run, dict) and last_run.get("proofKind") in NATIVE_TEMPLATE_PROOFS.values()
+    ):
+        # The release contract already verified the underlying private media and
+        # native records. Reconcile that exact receipt without granting a preview.
+        builtin_edit = unmapped and template.get("modelType") == "BuiltinVideoOperation"
+        if (
+            not isinstance(last_run, dict)
+            or scope not in NATIVE_TEMPLATE_PROOFS
+            or last_run.get("proofKind") != NATIVE_TEMPLATE_PROOFS[scope]
+            or last_run.get("evidenceMatch") != scope
+            or last_run.get("templateId") != template_id
+            or last_run.get("graphHash") != template.get("graphHash")
+            or not re.fullmatch(r"sha256:canonical-graph-v1:[a-f0-9]{64}", str(last_run.get("graphHash")))
+            or not re.fullmatch(r"sha256:bytes:[a-f0-9]{64}", str(last_run.get("outputHash")))
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", str(last_run.get("provenanceHash")))
+            or (builtin_edit and (scope != "exact_reviewed_template_replay" or last_run.get("modelRevision") is not None))
+            or (not builtin_edit and (not isinstance(workflow_id, str) or not workflow_id or not last_run.get("modelRevision")))
+            or (not builtin_edit and last_run["modelRevision"] != template.get("exactModelRevision"))
+            or template.get("releaseEligible") is not True
+            or missing
+            or (historical is not None and not isinstance(historical, dict))
+        ):
+            raise PublicTemplateReconciliationError(f"Public template {template_id} has inconsistent native template evidence.")
+        bucket = BUCKET_CURRENT
+        action = "keep_reviewed_native_template"
+        note = "The private execution receipt covers the current recipe. Preserve the reviewed media and its publication scope."
+    elif unmapped:
         if (
             template.get("releaseEligible") is not False
             or last_run is not None
