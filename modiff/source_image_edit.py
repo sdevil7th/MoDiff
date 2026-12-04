@@ -12,6 +12,18 @@ def number(value, low, high):
     return value
 
 
+def mask_edge(selection, region):
+    grow = int(number(region.get("grow", 0), -32, 32))
+    if grow:
+        from scipy.ndimage import maximum_filter, minimum_filter
+        import numpy as np
+
+        filt = maximum_filter if grow > 0 else minimum_filter
+        selection = Image.fromarray(filt(np.asarray(selection), size=2 * abs(grow) + 1))
+    feather = number(region.get("feather", 0), 0, 128)
+    return selection.filter(ImageFilter.GaussianBlur(feather)) if feather else selection
+
+
 def _color(value):
     if not isinstance(value, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", value):
         raise ValueError("Choose an RGB colour.")
@@ -181,16 +193,7 @@ def _render_original(source, recipe, *, prepared_guide=None):
             _stroke(selection, stroke, image, selection=True)
         if region.get("invert"):
             selection = ImageOps.invert(selection)
-        grow = int(number(region.get("grow", 0), -32, 32))
-        if grow:
-            from scipy.ndimage import maximum_filter, minimum_filter
-            import numpy as np
-
-            filt = maximum_filter if grow > 0 else minimum_filter
-            selection = Image.fromarray(filt(np.asarray(selection), size=2 * abs(grow) + 1))
-        feather = number(region.get("feather", 0), 0, 128)
-        if feather:
-            selection = selection.filter(ImageFilter.GaussianBlur(feather))
+        selection = mask_edge(selection, region)
         if region["role"] == "protect":
             protect = ImageChops.lighter(protect, selection)
         else:

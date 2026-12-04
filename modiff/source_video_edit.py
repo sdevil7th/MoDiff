@@ -7,7 +7,7 @@ import time
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-from modiff.source_image_edit import number
+from modiff.source_image_edit import mask_edge, number
 
 
 def _keys(region):
@@ -20,7 +20,12 @@ def _keys(region):
             raise ValueError("Invalid region anchor.")
         at = number(entry.get("time"), 0, 7200)
         rect = entry.get("rect")
-        if rect is not None:
+        if "contour" in entry:
+            outline = entry["contour"]
+            if not isinstance(outline, list) or not 6 <= len(outline) <= 512 or len(outline) % 2:
+                raise ValueError("A freehand correction needs 3 to 256 points.")
+            rect = [number(v, 0, 1) for v in outline]
+        elif rect is not None:
             if not isinstance(rect, list) or len(rect) != 4:
                 raise ValueError("A region needs two corners.")
             rect = [number(v, 0, 1) for v in rect]
@@ -39,7 +44,7 @@ def region_at(keys, at, interpolate):
     if rect is None or not interpolate or index + 1 == len(keys):
         return rect
     right, next_rect = keys[index + 1]
-    if next_rect is None:
+    if next_rect is None or len(rect) != len(next_rect):
         return rect
     ratio = max(0, min(1, (at - t) / (right - t)))
     return [a + (b - a) * ratio for a, b in zip(rect, next_rect)]
@@ -58,7 +63,17 @@ def _box(mask, rect):
     )
 
 
-def render_video_guides(clip, recipe):
+def _region_seed(size, rect, framing):
+    seed = Image.new("L", framing.source if framing else size)
+    if len(rect) == 4:
+        _box(seed, rect)
+    else:
+        coords = [(round(x * (seed.width - 1)), round(y * (seed.height - 1))) for x, y in zip(rect[::2], rect[1::2])]
+        ImageDraw.Draw(seed).polygon(coords, fill=255)
+    return framing.mask(seed) if framing else seed
+
+
+def render_video_guides(clip, recipe, framing=None):
     import av
 
     regions = recipe.get("videoRegions", [])
@@ -120,15 +135,15 @@ def render_video_guides(clip, recipe):
                     if not region.get("followMotion"):
                         rect = region_at(keys, at, region.get("interpolate", False))
                         if rect is not None:
-                            _box(target, rect)
+                            seed = mask_edge(_region_seed(picture.size, rect, framing), region)
+                            target.paste(ImageChops.lighter(target, seed))
                         continue
                     key = bisect_right(keys, at + 1e-7, key=lambda entry: entry[0]) - 1
                     if key >= 0 and keys[key][0] > previous_time + 1e-7:
                         rect = keys[key][1]
                         masks.pop(slot, None)
                         if rect is not None:
-                            seed = Image.new("L", picture.size)
-                            _box(seed, rect)
+                            seed = _region_seed(picture.size, rect, framing)
                             masks[slot] = np.asarray(seed)
                     elif slot in masks:
                         propagated, score = advance_mask(masks[slot], field)
@@ -145,7 +160,8 @@ def render_video_guides(clip, recipe):
                         else:
                             masks[slot] = propagated
                     if slot in masks:
-                        target.paste(255, mask=Image.fromarray(masks[slot]))
+                        seed = mask_edge(Image.fromarray(masks[slot]), region)
+                        target.paste(ImageChops.lighter(target, seed))
                 if track:
                     previous_gray = gray
                     previous_time = at

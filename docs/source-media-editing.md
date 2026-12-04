@@ -14,6 +14,8 @@ Click the waveform to seek, or drag across a channel to set both selection bound
 
 Recording uses the microphone on the computer running the browser. Available inputs appear in the microphone selector and the recording meter shows the peak level. Stop releases the device before you listen to the take.
 
+For a precise sound edit, open **Snap a sound boundary**. Select the in or out point and search channel one for a nearby zero crossing or sound onset. The editor reports the chosen time. A quiet passage with no match keeps the original boundary. To use audio from an existing video as a source in a workflow, choose **Use the audio track** on the Detect local media card.
+
 ### Wire the right output
 
 **Image** supplies the painted pixels. **Edit mask** uses white for the editable region and black for protected pixels. Protection takes priority where regions overlap. **Structure guide** is an independently rendered image. Canvas expansion adds transparent margins and a matching white border in the edit mask. Existing alpha-mask wires keep their convention.
@@ -22,7 +24,11 @@ In a named image region, **Find object in a box** uses local colour boundaries t
 
 Use the ordinary source node's typed outputs to connect a guide, mask, anchor or cue list to a compatible operation. A model's accepted inputs determine which connections can run.
 
-For a moving object, place a box inside the selected video range. **Between anchors** offers Hold position, Interpolate positions, and **Follow motion** on installations with OpenCV. Preview the exact mask in motion. Select a reported shot change or lost match to see the first missing frame, then draw a correction in the source view. A correction or an explicit absence takes precedence at its frame. Review similar-looking objects and occlusions by eye. The local motion estimate compares pixel appearance.
+To refine a connected mask, outline or video anchor, click its underlined **input label** on the receiving card. This opens the source at the other end of that wire. Choose the file if the source supplies a batch. Apply updates the source revision for every branch that shares it. Undo restores the previous revision. The editor checks the binding again before saving if the source or its connection has changed.
+
+For a moving object, draw a box or freehand outline inside the selected video range. Each object has independent edge growth and feathering. **Between anchors** offers Hold position, Interpolate positions, and **Follow motion** on installations with OpenCV. Matching shape types interpolate. Switching between a box and an outline holds the earlier shape until the new anchor. Preview the exact mask in motion. Select a reported shot change or lost match to see the first missing frame, then draw a correction in the source view. A correction or an explicit absence takes precedence at its frame. Review similar-looking objects and occlusions by eye. The local motion estimate compares pixel appearance.
+
+Under **Clip framing**, remove margins, rotate by a quarter turn or set an output size. **Fit with padding** keeps the whole cropped picture. **Fill and crop** fills the destination. The dotted rectangle shows the retained area on the original. **Preview edit** shows the delivered framing, including masks, outlines and opening and closing frames.
 
 For a silent guide clip, choose **Create clip from stills** on the video source. Import stills or draw frames, arrange them, and set the number of frames to hold each picture. The first picture sets the output dimensions. Subsequent images fit within that frame with padding. Preview the sequence to inspect its timing before applying it.
 

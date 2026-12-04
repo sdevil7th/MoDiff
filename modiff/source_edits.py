@@ -40,6 +40,11 @@ def _timed_output(source, recipe, destination):
 
     kind = recipe["kind"]
     meta = inspect_source_window(source, track=kind, span=0.01, bins=1)
+    framing = None
+    if kind == "video" and recipe.get("framing") is not None:
+        from modiff.source_framing import clip_framing
+
+        framing = clip_framing(recipe["framing"], (meta["width"], meta["height"]))
     duration = meta["durationSeconds"]
     if duration is None or not math.isfinite(duration) or duration > 7200:
         raise ValueError("The editor needs a source with a known duration of up to two hours.")
@@ -114,8 +119,10 @@ def _timed_output(source, recipe, destination):
                 "-threads",
                 "2",
                 "-pix_fmt",
-                "yuv444p" if meta["width"] % 2 or meta["height"] % 2 else "yuv420p",
+                "yuv444p" if any(n % 2 for n in (framing.size if framing else (meta["width"], meta["height"]))) else "yuv420p",
             ]
+            if framing:
+                command += ["-vf", framing.filters()]
         if meta["hasAudio"] and (kind == "audio" or recipe.get("linkedAudio", True)):
             command += ["-map", "0:a:0"]
             if kind == "audio":
@@ -147,6 +154,7 @@ def _timed_output(source, recipe, destination):
     proc = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, check=False)
     if proc.returncode or not destination.is_file() or destination.stat().st_size >= 2 * 1024**3:
         raise ValueError("Could not finish this edit. Try a shorter selection or a supported source format.")
+    return framing
 
 
 def _preserve_source(source, data_root, temp):
@@ -236,7 +244,7 @@ def save_revision(source, recipe, data_root):
             primary_name = "image.png"
         else:
             primary_name = "clip.mp4" if kind == "video" else "sound.wav"
-            _timed_output(snapshot, recipe, rendered / primary_name)
+            framing = _timed_output(snapshot, recipe, rendered / primary_name)
             if recipe.get("soundLayers"):
                 from modiff.source_audio_layers import mix_layers
 
@@ -247,7 +255,7 @@ def save_revision(source, recipe, data_root):
             if kind == "video":
                 from modiff.source_video_edit import render_video_guides
 
-                motion_review = render_video_guides(rendered / primary_name, recipe)
+                motion_review = render_video_guides(rendered / primary_name, recipe, framing)
         record = {
             "source": data_path_identifier(original, data_root) if original else None,
             "recipe": recipe,

@@ -210,6 +210,90 @@ def test_invalid_revision_never_publishes_a_partial_file(tmp_path):
     assert not list((tmp_path / "source-edits").iterdir())
 
 
+@pytest.mark.parametrize("fit", ["contain", "cover"])
+def test_video_crop_rotation_and_fit_move_all_guides_with_picture(tmp_path, fit):
+    import av
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    src = tmp_path / "marker.mp4"
+    subprocess.run(
+        [
+            get_ffmpeg_exe(),
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:size=80x60:rate=8:duration=1,drawbox=x=28:y=18:w=14:h=18:color=white:t=fill",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=640:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(src),
+        ],
+        check=True,
+    )
+    framing = dict(left=10, right=20, top=10, rotation=90, width=64, height=80, fit=fit)
+    vertices = [28 / 79, 18 / 59, 41 / 79, 18 / 59, 41 / 79, 35 / 59, 28 / 79, 35 / 59]
+    recipe = dict(
+        kind="video",
+        version=1,
+        framing=framing,
+        anchors=True,
+        videoOutline=True,
+        videoRegions=[dict(role="edit", keys=[dict(time=0, contour=vertices)])],
+    )
+    rec = save_revision(src, recipe, tmp_path)
+    file = resolve_data_path_identifier(rec["file"], tmp_path)
+    with av.open(str(file)) as movie:
+        assert movie.streams.audio and len(list(movie.decode(video=0))) == 8
+    with av.open(str(file.parent / "mask.mkv")) as masks:
+        mask = np.array(next(masks.decode(video=0)).to_image().convert("L")) > 127
+    for key in ("first.png", "last.png"):
+        with Image.open(file.parent / key) as im:
+            assert im.size == (64, 80)
+            white = np.array(im.convert("L")) > 127
+            assert np.sum(mask & white) / np.sum(mask | white) > 0.85
+    with av.open(str(file.parent / "guide.mkv")) as guides:
+        guide = np.array(next(guides.decode(video=0)).to_image().convert("L"))
+        assert guide.shape == mask.shape and (guide[mask] > 100).any()
+
+
+def test_video_freehand_masks_ignore_box_corners_and_support_soft_edges():
+    from modiff.source_image_edit import mask_edge
+    from modiff.source_video_edit import _keys, _region_seed, region_at
+
+    initial = [0.1, 0.1, 0.7, 0.1, 0.1, 0.7]
+    later = [0.3, 0.3, 0.9, 0.3, 0.3, 0.9]
+    keys = _keys(dict(keys=[dict(time=0, contour=initial), dict(time=1, contour=later)]))
+    shape = region_at(keys, 0.5, True)
+    seed = _region_seed((101, 101), shape, None)
+    assert seed.getpixel((70, 70)) == 0 and seed.getpixel((25, 25)) == 255
+    soft = mask_edge(seed, dict(grow=2, feather=2))
+    assert 0 < soft.getpixel((19, 38)) < 255
+    with pytest.raises(ValueError, match="3 to 256"):
+        _keys(dict(keys=[dict(time=0, contour=[0, 0])]))
+
+
+def test_clip_framing_rejects_invalid_crop_and_excessive_scale():
+    from modiff.source_framing import clip_framing
+
+    for setting in (
+        dict(left=70, right=40),
+        dict(width=20000),
+        dict(rotation=3),
+        dict(fit="none"),
+        dict(width=8192, height=8192),
+        dict(left=98, width=4000, height=2, fit="cover"),
+    ):
+        with pytest.raises(ValueError):
+            clip_framing(setting, (120, 96))
+
+
 def test_still_sequence_uses_authored_frame_counts_and_retains_each_original(tmp_path):
     import av
 

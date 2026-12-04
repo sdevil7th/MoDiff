@@ -4385,6 +4385,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     start=float(request.query.get("start", 0)), span=float(request.query.get("span", 10)),
                     bins=int(request.query.get("bins", 128)),
                     details=request.query.get("details") == "1",
+                    snap=request.query.get("snap"),
+                    target=float(request.query["target"]) if "target" in request.query else None,
                 )
             return web.json_response(result)
         except FileNotFoundError:

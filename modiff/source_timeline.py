@@ -63,13 +63,54 @@ def _spectrogram(samples, bins):
     return _picture_url(Image.fromarray(pixels), "PNG")
 
 
-def inspect_source_window(path: Path, *, track="video", start=0.0, span=10.0, bins=128, details=False):
+def _audio_snap(samples, rate, start, target, mode):
+    import numpy as np
+
+    if mode == "zero":
+        crossings = np.flatnonzero((samples[:-1] < 0) != (samples[1:] < 0))
+        # Silence on its own is not a useful cut marker. Prefer the quieter sample of each pair.
+        points = crossings + (np.abs(samples[crossings + 1]) < np.abs(samples[crossings]))
+    else:
+        # Short-time energy rises give local attacks even when a sound starts gradually.
+        hop = max(1, round(rate * 0.004))
+        length = len(samples) // hop
+        if length < 3:
+            return None
+        energy = np.sqrt(np.mean(samples[: length * hop].reshape(length, hop) ** 2, axis=1))
+        changes = np.diff(energy, prepend=energy[0])
+        strongest = max(float(changes.max()), 0)
+        points = (
+            np.flatnonzero(
+                (changes >= max(0.003, strongest * 0.35))
+                & (changes >= np.r_[0, changes[:-1]])
+                & (changes >= np.r_[changes[1:], 0])
+            )
+            * hop
+        )
+    if not len(points):
+        return None
+    times = float(start) + points / rate
+    return float(times[np.argmin(np.abs(times - target))])
+
+
+def inspect_source_window(
+    path: Path, *, track="video", start=0.0, span=10.0, bins=128, details=False, snap=None, target=None
+):
     if track not in {"audio", "video"}:
         raise ValueError("Select an audio or video track.")
     if not (math.isfinite(start) and start >= 0 and math.isfinite(span) and 0 < span <= 30):
         raise ValueError("Select a finite time window of at most 30 seconds.")
     if not isinstance(bins, int) or not 1 <= bins <= 1024:
         raise ValueError("Choose between 1 and 1024 waveform columns.")
+    if snap is not None and (
+        track != "audio"
+        or snap not in ("zero", "attack")
+        or span > 0.25
+        or target is None
+        or not math.isfinite(target)
+        or not start <= target <= start + span
+    ):
+        raise ValueError("Select a sound boundary within a quarter-second window.")
 
     import av
     import numpy as np
@@ -117,7 +158,7 @@ def inspect_source_window(path: Path, *, track="video", start=0.0, span=10.0, bi
                 raise ValueError("Unsupported channel count.")
             result.update(sampleRate=codec.sample_rate, channelNames=names)
             peaks = np.zeros((len(names), bins, 2))
-            if details:
+            if details or snap is not None:
                 length = math.ceil((end - start) * codec.sample_rate)
                 if not 1 <= length <= 6_000_000:
                     raise ValueError("Choose a shorter window for the spectrogram.")
@@ -139,12 +180,17 @@ def inspect_source_window(path: Path, *, track="video", start=0.0, span=10.0, bi
                 if track == "audio":
                     _channel_peaks(frame, timestamp, start, end, peaks, samples)
                 else:
+                    rotation = frame.rotation % 360
+                    if rotation in (90, 270):
+                        result.update(width=codec.height, height=codec.width)
                     if timestamp <= start:
                         result["frameAtStart"] = float(timestamp)
                     if timestamp >= start:
                         result["frameTimes"].append(float(timestamp))
                         if details and timestamp >= next_thumbnail and len(result["filmstrip"]) < 6:
                             image = frame.to_image()
+                            if rotation:
+                                image = image.rotate(rotation, expand=True)
                             image.thumbnail((144, 96))
                             result["filmstrip"].append(
                                 {"time": float(timestamp), "image": _picture_url(image, "JPEG")}
@@ -154,6 +200,8 @@ def inspect_source_window(path: Path, *, track="video", start=0.0, span=10.0, bi
                 break
         if track == "audio":
             result["peaks"] = peaks.tolist()
-            if samples is not None:
+            if details and samples is not None:
                 result["spectrogram"] = _spectrogram(samples, bins)
+            if snap is not None:
+                result["snapTime"] = _audio_snap(samples, codec.sample_rate, start, target, snap)
         return result

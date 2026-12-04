@@ -49,6 +49,29 @@ def test_spectrogram_resolves_known_frequency_on_the_labelled_channel(tmp_path):
     assert 256 - np.argmax(img[:, 16]) == 64
 
 
+def test_boundary_snapping_uses_channel_one_samples_and_handles_silence(tmp_path):
+    src = tmp_path / "boundaries.wav"
+    rate = 48000
+    signal = np.zeros((rate, 2), dtype="<i2")
+    signal[:, 1] = (20000 * np.sin(np.arange(rate) * 0.1)).astype("<i2")
+    signal[rate // 2 :, 0] = (16000 * np.sin(np.arange(rate // 2) * 2 * np.pi * 100 / rate)).astype("<i2")
+    with wave.open(str(src), "wb") as out:
+        out.setparams((2, 2, rate, 0, "NONE", ""))
+        out.writeframes(signal.tobytes())
+
+    def snap(mode, start, target):
+        return inspect_source_window(src, track="audio", start=start, span=0.08, bins=1, snap=mode, target=target)[
+            "snapTime"
+        ]
+
+    assert snap("zero", 0.51, 0.531) == pytest.approx(0.53, abs=1 / rate)
+    assert snap("attack", 0.46, 0.508) == pytest.approx(0.5, abs=0.004)
+    assert snap("zero", 0.01, 0.02) is None
+    assert snap("attack", 0.01, 0.02) is None
+    with pytest.raises(ValueError, match="quarter-second"):
+        inspect_source_window(src, track="audio", span=30, snap="zero", target=1)
+
+
 def test_video_uses_actual_presentation_timestamps(tmp_path):
     src = tmp_path / "variable.mkv"
     tb = Fraction(1, 1000)
