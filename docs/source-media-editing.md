@@ -6,7 +6,7 @@ Closing the editor during processing stops its source-media worker, including an
 
 | Source | How to use it |
 | --- | --- |
-| Image | Choose **Draw sketch** for a blank canvas or **Edit image and guides** for a photo. Paint on the image, add and name editable or protected regions, or open **Structure guide** to derive an outline. A prepared guide must have the same oriented dimensions as the original. |
+| Image | Choose **Draw sketch** for a blank canvas or **Edit image and guides** for a photo. Paint on the image, add and name editable or protected regions, or choose **Create outline**. An existing guide reopens under **Structure guide**. A prepared guide must have the same oriented dimensions as the original. |
 | Video | Choose **Edit clip**. Scrub, step between real frame times, or select a filmstrip thumbnail. Set in and out points. Draw object boxes at correction frames or mark the object absent. Choose a hold or interpolation between anchors. Request the first frame, last frame, mask or outlines as needed. |
 | Audio | Open **Edit audio** to inspect the individual channels, select a passage, or audition a named cue. The optional spectrogram shows channel one. Adjust gain, fade, silence, extract or delete a range. Add a recording as a sound layer, then set its level and placement. **Record audio** requests the browser microphone when you start recording. Listen to a take before keeping it. |
 
@@ -28,7 +28,9 @@ In a named image region, **Find object in a box** uses local colour boundaries t
 
 Use the ordinary source node's typed outputs to connect a guide, mask, anchor or cue list to a compatible operation. A model's accepted inputs determine which connections can run.
 
-In **Templates → Control & guidance → Edge-Guided Architecture**, open the workflow and find **Source Image**. This is the template's image source. **Edit image and guides** opens the supplied edge drawing. Its **Image** output already feeds **Encode Inputs → Control Image**, so painting directly on the Image layer changes the drawing that FLUX receives. To make a new outline from a photograph, select the photo, open **Structure guide → Outline from image**, and choose **Apply to source**. Connect the new **Structure guide** output to **Control Image** in place of the Image wire. **Draw sketch** starts a blank drawing.
+In **Templates → Control & guidance → Edge-Guided Architecture**, open the workflow and find **Source Image**. Choose **Edit image and guides** to paint on the supplied edge drawing. Its **Image** output already feeds **Encode Inputs → Control Image**. To draw a new reference from scratch, choose **Draw sketch**. The **Sketch destination** starts on the sole existing image. Choose **Replace image** to use the sketch on the same wire. For a batch, the destination starts on **Add another image**. You can also replace a numbered image and keep the others in their original order.
+
+To make an outline from a photograph, select the photo, open **Edit image and guides → Create outline**, adjust the threshold, and choose **Apply to source**. Connect **Structure guide** to **Control Image** when you want the model to use the outline. The **Image** output continues to supply the photograph. For a batch, each selected image needs its own guide before the source exposes the batch guide output.
 
 Click the underlined **input label** on the receiving card to refine a connected mask, outline or video anchor. An empty mask or control input can also use a picture or clip already wired directly to that card. Pick a source when several qualify. Apply creates the matching connection. If other cards use the same source, choose **All connected cards**, or **Only this card** for an independent source. The latter makes a copy and moves this card’s source connections together. One Undo restores the earlier file and wires. A source inside a Block or with its own connected inputs can be edited in place.
 
