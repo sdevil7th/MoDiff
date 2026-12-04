@@ -2649,6 +2649,26 @@ class DiffusersImageRegistryTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "between 0.0 and 30.0"):
                         preflight_image_action(pipeline, action, {**inputs, "guidance_scale": 30.1})
 
+    def test_rgb_vae_receives_pixels_from_rgba_sources_without_altering_other_roles(self):
+        from modules.DiffusersImage.main import _vae_source_pixels
+
+        source = Image.new("RGBA", (32, 16), (231, 94, 31, 75))
+        processor = SimpleNamespace(vae_latent_channels=4, do_convert_rgb=False)
+        vae = SimpleNamespace(in_channels=3)
+        pipeline = SimpleNamespace(image_processor=SimpleNamespace(config=processor), vae=SimpleNamespace(config=vae))
+        opaque = source.convert("RGB")
+        latent = object()
+        converted, original_rgb, original_latent = _vae_source_pixels(pipeline, [source, opaque, latent])
+        self.assertEqual(converted.mode, "RGB")
+        self.assertEqual(converted.getpixel((0, 0)), (231, 94, 31))
+        self.assertIs(original_rgb, opaque)
+        self.assertIs(original_latent, latent)
+        self.assertEqual(source.getpixel((0, 0)), (231, 94, 31, 75))
+        for channels, native_rgb in [(4, False), (3, True)]:
+            with self.subTest(channels=channels, native_rgb=native_rgb):
+                vae.in_channels, processor.do_convert_rgb = channels, native_rgb
+                self.assertIs(_vae_source_pixels(pipeline, source), source)
+
     def test_control_inpaint_evidence_distinguishes_three_native_roles_and_composited_output(self):
         from modiff.builtin_media_evidence import media_identity
         from modules.DiffusersImage.main import ControlInpaint

@@ -171,6 +171,34 @@ def _preserve_source(source, data_root, temp):
     return temp_file, target
 
 
+def publish_original(staged, target):
+    """Publish a verified hash-named original without replacing a conflicting file."""
+
+    def check_existing():
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("The stored source identity is invalid.")
+        with target.open("rb") as existing:
+            if hashlib.file_digest(existing, "sha256").hexdigest() != target.stem:
+                raise ValueError("The stored original no longer matches its content hash.")
+
+    try:
+        os.link(staged, target)
+    except FileExistsError:
+        check_existing()
+    except OSError as exc:
+        if exc.errno not in {errno.ENOTSUP, errno.EPERM, errno.EXDEV} and getattr(exc, "winerror", None) not in {
+            1,
+            50,
+        }:
+            raise
+        if target.exists() or target.is_symlink():
+            check_existing()
+        else:
+            # A removable volume may have no hard links. Concurrent restores
+            # still publish complete files with the same verified digest.
+            os.replace(staged, target)
+
+
 def save_revision(source, recipe, data_root):
     if recipe.get("version") != 1 or recipe.get("kind") not in {"image", "audio", "video"}:
         raise ValueError("Unsupported source edit version or media kind.")
@@ -196,7 +224,7 @@ def save_revision(source, recipe, data_root):
         motion_review = []
         if kind == "image":
             guide = None
-            if recipe.get("guide") == "imported" and recipe.get("guideSource"):
+            if recipe.get("guideSource"):
                 guide, target = _preserve_source(
                     resolve_data_path_identifier(recipe["guideSource"], data_root), data_root, temp
                 )
@@ -234,24 +262,7 @@ def save_revision(source, recipe, data_root):
         }
         (rendered / "edit.json").write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
         for item, target in snapshots:
-            # Never replace a file another reader or revision is using. Both
-            # paths belong to the managed data volume, including on Windows.
-            try:
-                os.link(item, target)
-            except FileExistsError:
-                if target.is_symlink() or not target.is_file():
-                    raise ValueError("The stored source identity is invalid.")
-                with target.open("rb") as existing:
-                    if hashlib.file_digest(existing, "sha256").hexdigest() != target.stem:
-                        raise ValueError("The stored original no longer matches its content hash.")
-            except OSError as exc:
-                if exc.errno not in {errno.ENOTSUP, errno.EPERM, errno.EXDEV} and getattr(
-                    exc, "winerror", None
-                ) not in {1, 50}:
-                    raise
-                # Removable volumes may have no hard-link support. Renaming
-                # the complete, hash-named snapshot still publishes atomically.
-                os.replace(item, target)
+            publish_original(item, target)
         rendered.rename(root / revision)
     return record
 

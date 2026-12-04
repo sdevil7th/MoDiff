@@ -18,6 +18,8 @@ Recording uses the microphone on the computer running the browser. Available inp
 
 **Image** supplies the painted pixels. **Edit mask** uses white for the editable region and black for protected pixels. Protection takes priority where regions overlap. **Structure guide** is an independently rendered image. Canvas expansion adds transparent margins and a matching white border in the edit mask. Existing alpha-mask wires keep their convention.
 
+In a named image region, **Find object in a box** uses local colour boundaries to propose an outline. Drag a box including a little background. Mark foreground and background points to refine it, or paint corrections directly. Inspect the exact mask before connecting it. This tool uses ordinary image processing and requires no checkpoint.
+
 Use the ordinary source node's typed outputs to connect a guide, mask, anchor or cue list to a compatible operation. A model's accepted inputs determine which connections can run.
 
 For a moving object, place a box inside the selected video range. **Between anchors** offers Hold position, Interpolate positions, and **Follow motion** on installations with OpenCV. Preview the exact mask in motion. Select a reported shot change or lost match to see the first missing frame, then draw a correction in the source view. A correction or an explicit absence takes precedence at its frame. Review similar-looking objects and occlusions by eye. The local motion estimate compares pixel appearance.
@@ -26,7 +28,9 @@ For a silent guide clip, choose **Create clip from stills** on the video source.
 
 ### Persistence and limits
 
-Each Apply creates a new managed file and a versioned edit record under `@data/source-edits`. MoDiff retains snapshots of the original and imported layers by content hash under `@data/source-originals`. Back up both directories together with the workflow. A workflow JSON by itself refers to these files. A timed preview also creates a revision and can be reused on Apply. Cancel after preview leaves that local file available.
+Each Apply creates a managed file and versioned edit record under `@data/source-edits`. MoDiff keeps the original and imported layers by content hash under `@data/source-originals`. A timed preview also creates a revision that Apply can reuse.
+
+To move an edited source between machines, open **Transfer source → Download editable backup** on the card. The archive includes private originals, layers, the editable recipe and the rendered outputs. Use **Restore from backup** on a compatible source card on the other machine. Existing saved workflow JSON can then resolve the same file and port identifiers. The limit per archive is 512 MiB. For larger transfers, back up both managed directories together with the workflow. To share just the rendered media, use the regular Export stage.
 
 The editor accepts managed local files. Images are limited to 16 megapixels, waveform and frame inspection to 30 seconds per window, and microphone takes to five minutes. Video guide rendering and sound mixing also enforce decoded-media limits. Shortening a selection can bring it within those limits.
 
@@ -38,3 +42,5 @@ The editor accepts managed local files. Images are limited to 16 megapixels, wav
 | `POST /media/source-preview` | Send an image `recipe` with `version: 1` and a managed `source` identifier or null for a sketch. Returns bounded PNG previews. |
 | `POST /media/source-edit` | Send `source` and an image, audio or video recipe. Returns the new managed primary file and the editable record. |
 | `GET /media/source-edit?file=…` | Read the edit record for a managed primary output before reopening it. |
+| `GET /media/source-backup?file=…` | Download a single editable revision, including its original media. |
+| `POST /media/source-restore?kinds=image,video,audio` | Accept a raw MoDiff source ZIP, verify its contents and restore the revision for one of the specified media types. |

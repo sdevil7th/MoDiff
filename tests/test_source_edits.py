@@ -13,6 +13,31 @@ def box(layer, start, end, **kw):
     return dict(layer=layer, tool="rectangle", points=[start, end], **kw)
 
 
+def test_box_and_correction_points_select_rounded_object_without_box_corners(tmp_path):
+    from PIL import ImageDraw
+
+    original = tmp_path / "object.png"
+    scene = Image.new("RGB", (120, 80), "navy")
+    draw = ImageDraw.Draw(scene)
+    draw.ellipse((25, 15, 75, 65), fill="orange")
+    draw.ellipse((76, 34, 91, 50), fill="orange")
+    scene.save(original)
+    region = dict(
+        id="fruit",
+        role="edit",
+        objectBox=[[0.12, 0.08], [0.85, 0.92]],
+        objectMarks=[dict(point=[0.42, 0.5], role="include"), dict(point=[0.70, 0.52], role="exclude")],
+    )
+    recipe = dict(version=1, kind="image", regions=[region])
+    result = render_image(original, recipe)
+    assert result["mask"].getpixel((48, 38)) == 255
+    assert result["mask"].getpixel((83, 42)) == 0
+    assert result["mask"].getpixel((22, 12)) == 0
+    assert result["image"].convert("RGB").tobytes() == scene.tobytes()
+    recipe["strokes"] = [box("fruit", [0.36, 0.4], [0.44, 0.55], subtract=True)]
+    assert render_image(original, recipe)["mask"].getpixel((48, 38)) == 0
+
+
 def test_portrait_mask_protection_and_saved_graph_reader(tmp_path, monkeypatch):
     from modiff.config import CONFIG
     from modules.Image.main import Load

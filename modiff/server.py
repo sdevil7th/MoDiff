@@ -1493,6 +1493,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/media/source-edit", self.media_source_record),
                 web.post("/media/source-edit", self.media_source_edit),
                 web.post("/media/source-preview", self.media_source_edit),
+                web.get("/media/source-backup", self.media_source_backup),
+                web.post("/media/source-restore", self.media_source_restore),
                 web.get("/media/export", self.media_export),
                 web.get("/media/preview", self.media_preview),
                 web.get("/preview", self.preview),
@@ -4402,6 +4404,60 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             return web.json_response({"revision": await asyncio.to_thread(revision_record, source, self.data_dir)})
         except (OSError, ValueError):
             return web.json_response({"error": "The source revision could not be reopened."}, status=422)
+
+    async def media_source_backup(self, request):
+        from tempfile import TemporaryDirectory
+        from modiff.source_backup import write_backup
+
+        source = self._resolve_managed_path_identifier(request.query.get("file"))
+        if source is None:
+            return web.json_response({"error": "Choose a saved local source edit."}, status=422)
+        async with self.source_edit_semaphore:
+            with TemporaryDirectory(dir=self.data_dir) as work:
+                archive = Path(work) / "source.zip"
+                try:
+                    await asyncio.to_thread(write_backup, source, self.data_dir, archive)
+                except (OSError, ValueError, TypeError, KeyError):
+                    return web.json_response({"error": "Could not package the complete source. Check its original files and the 512 MiB limit."}, status=422)
+                response = web.StreamResponse(headers={
+                    "Content-Type": "application/zip",
+                    "Content-Disposition": 'attachment; filename="modiff-source-' + source.parent.name + '.zip"',
+                    "Cache-Control": "no-store",
+                })
+                response.content_length = archive.stat().st_size
+                await response.prepare(request)
+                with archive.open("rb") as file:
+                    while part := await asyncio.to_thread(file.read, 1024 * 1024):
+                        await response.write(part)
+                await response.write_eof()
+                return response
+
+    async def media_source_restore(self, request):
+        from tempfile import TemporaryDirectory
+        from modiff.source_backup import BACKUP_LIMIT, restore_backup
+
+        kinds = set(request.query.get("kinds", "").split(","))
+        if not kinds or not kinds <= {"image", "audio", "video"}:
+            return web.json_response({"error": "Choose the source's media types."}, status=422)
+        if request.content_length is not None and request.content_length > BACKUP_LIMIT:
+            return web.json_response({"error": "Source backup exceeds 512 MiB."}, status=413)
+        try:
+            async with self.source_edit_semaphore:
+                with TemporaryDirectory(dir=self.data_dir) as work:
+                    archive = Path(work) / "source.zip"
+                    size = 0
+                    with archive.open("xb") as file:
+                        async for part in request.content.iter_chunked(1024 * 1024):
+                            size += len(part)
+                            if size > BACKUP_LIMIT:
+                                return web.json_response({"error": "Source backup exceeds 512 MiB."}, status=413)
+                            await asyncio.to_thread(file.write, part)
+                    path = await asyncio.to_thread(restore_backup, archive, self.data_dir, accepted_kinds=kinds)
+            return web.json_response({"file": path})
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=422)
+        except OSError:
+            return web.json_response({"error": "Could not restore the source. Check file permissions and storage."}, status=422)
 
     async def media_source_edit(self, request):
         from modiff.source_edits import preview_image, save_revision

@@ -74,6 +74,62 @@ def _stroke(layer, action, source, *, selection):
         layer.alpha_composite(ink)
 
 
+def _object_region(image, box, marks):
+    """Local marker-based watershed in a user-defined crop. No model is loaded."""
+    import numpy as np
+    from scipy import ndimage
+
+    def point(value):
+        if not isinstance(value, list) or len(value) != 2:
+            raise ValueError("An object marker needs two coordinates.")
+        return (round(number(value[0], 0, 1) * (image.width - 1)), round(number(value[1], 0, 1) * (image.height - 1)))
+
+    if not isinstance(box, list) or len(box) != 2 or not isinstance(marks, list) or len(marks) > 128:
+        raise ValueError("Choose an object box and at most 128 correction points.")
+    (x, y), (u, v) = map(point, box)
+    left, right = sorted((x, u))
+    top, bottom = sorted((y, v))
+    size = (right - left + 1, bottom - top + 1)
+    if min(size) < 5:
+        raise ValueError("Draw a box at least five pixels wide and high, leaving a margin around the object.")
+    box_image = image.crop((left, top, right + 1, bottom + 1)).convert("RGB")
+    box_image.thumbnail((768, 768), Image.Resampling.LANCZOS)
+    if min(box_image.size) < 3:
+        raise ValueError("Use a smaller box around the object or choose the brush for a narrow detail.")
+    pixels = np.asarray(box_image).astype(np.float32)
+    gradient = np.maximum.reduce(
+        [
+            np.hypot(ndimage.sobel(channel, axis=0), ndimage.sobel(channel, axis=1))
+            for channel in pixels.transpose(2, 0, 1)
+        ]
+    )
+    gradient *= 255 / max(float(gradient.max()), 1)
+    seeds = np.zeros(gradient.shape, dtype=np.int32)
+    seeds[[0, -1], :] = 2
+    seeds[:, [0, -1]] = 2
+    for mark in marks:
+        if not isinstance(mark, dict) or mark.get("role") not in {"include", "exclude"}:
+            raise ValueError("An object point needs a foreground or background role.")
+        px, py = point(mark.get("point"))
+        if not left < px < right or not top < py < bottom:
+            raise ValueError("Place correction points inside the object box.")
+        col = round((px - left) * (box_image.width - 1) / (size[0] - 1))
+        row = round((py - top) * (box_image.height - 1) / (size[1] - 1))
+        seeds[row, col] = 1 if mark["role"] == "include" else 2
+    if not (seeds == 1).any():
+        seeds[box_image.height // 2, box_image.width // 2] = 1
+    # In areas of perfectly uniform colour every route would otherwise have
+    # identical cost, allowing a distant marker to flood up to another seed.
+    relief = gradient + 2 * ndimage.distance_transform_edt(seeds == 0)
+    relief = np.rint(relief * (65535 / max(float(relief.max()), 1))).astype(np.uint16)
+    labels = ndimage.watershed_ift(relief, seeds)
+    mask = Image.new("L", image.size)
+    mask.paste(
+        Image.fromarray((labels == 1).astype(np.uint8) * 255).resize(size, Image.Resampling.NEAREST), (left, top)
+    )
+    return mask
+
+
 def _render_original(source, recipe, *, prepared_guide=None):
     if source is None:
         size = tuple(int(number(recipe.get(key, 768), 1, 8192)) for key in ("width", "height"))
@@ -116,7 +172,11 @@ def _render_original(source, recipe, *, prepared_guide=None):
     mask = Image.new("L", image.size)
     protect = Image.new("L", image.size)
     for region in regions:
-        selection = Image.new("L", image.size)
+        selection = (
+            _object_region(image, region["objectBox"], region.get("objectMarks", []))
+            if region.get("objectBox") is not None
+            else Image.new("L", image.size)
+        )
         for stroke in groups.get(region["id"], []):
             _stroke(selection, stroke, image, selection=True)
         if region.get("invert"):

@@ -5566,6 +5566,18 @@ class Generate(NodeBase):
         return _image_or_latent_result(result, {**values, 'width': call_kwargs['width'], 'height': call_kwargs['height']})
 
 
+def _vae_source_pixels(pipeline, image):
+    """Keep pixel sources distinct from four-channel latent inputs to an RGB VAE."""
+    processor = getattr(getattr(pipeline, "image_processor", None), "config", None)
+    vae = getattr(getattr(pipeline, "vae", None), "config", None)
+    if (getattr(vae, "in_channels", None) == 3
+            and getattr(processor, "vae_latent_channels", None) == 4
+            and getattr(processor, "do_convert_rgb", None) is False
+            and not getattr(processor, "do_convert_grayscale", False)):
+        return _convert_pil_to_rgb(image)
+    return image
+
+
 class Edit(Generate):
     """Edit an image with a Diffusers image pipeline."""
 
@@ -5597,7 +5609,7 @@ class Edit(Generate):
         adapter, values = preflight_image_action(pipeline, "Edit", kwargs)
         image = prepare_reference_images(values.get("image"), adapter)
         values["prompt"] = prepare_reference_prompt(values.get("prompt") or "", image, adapter)
-        return self._execute_conditioned(values, {adapter.image_parameter: image}, adapter=adapter)
+        return self._execute_conditioned(values, {adapter.image_parameter: _vae_source_pixels(pipeline, image)}, adapter=adapter)
 
     def _execute_conditioned(self, values, extra_kwargs, *, adapter):
         pipeline = values["pipeline"]
@@ -5718,7 +5730,7 @@ class Inpaint(Edit):
         adapter, values = preflight_image_action(pipeline, "Inpaint", kwargs)
         result = self._execute_conditioned(
             values,
-            {"image": values["image"], "mask_image": values["mask_image"]},
+            {"image": _vae_source_pixels(pipeline, values["image"]), "mask_image": values["mask_image"]},
             adapter=adapter,
         )
         if values['output_type'] != 'pil':
@@ -5758,7 +5770,7 @@ class ControlGenerate(Edit):
         if adapter.requires_rgb_control_image:
             # These preprocessors preserve the input channel count, including
             # for legacy grayscale Canny guides.
-            control_image = _convert_pil_control_to_rgb(control_image)
+            control_image = _convert_pil_to_rgb(control_image)
         return self._execute_conditioned(
             values,
             {adapter.control_image_parameter: control_image},
@@ -5766,9 +5778,9 @@ class ControlGenerate(Edit):
         )
 
 
-def _convert_pil_control_to_rgb(image):
+def _convert_pil_to_rgb(image):
     if isinstance(image, (list, tuple)):
-        return [_convert_pil_control_to_rgb(item) for item in image]
+        return [_convert_pil_to_rgb(item) for item in image]
     if isinstance(image, Image.Image) and image.mode != "RGB":
         return image.convert("RGB")
     return image
@@ -5801,7 +5813,7 @@ class ControlEdit(Edit):
         return self._execute_conditioned(
             values,
             {
-                adapter.image_parameter: image,
+                adapter.image_parameter: _vae_source_pixels(pipeline, image),
                 adapter.control_image_parameter: values["control_image"],
             },
             adapter=adapter,
@@ -5840,7 +5852,7 @@ class ControlInpaint(Inpaint):
         result = self._execute_conditioned(
             values,
             {
-                adapter.image_parameter: values["image"],
+                adapter.image_parameter: _vae_source_pixels(pipeline, values["image"]),
                 "mask_image": values["mask_image"],
                 adapter.control_image_parameter: values["control_image"],
             },

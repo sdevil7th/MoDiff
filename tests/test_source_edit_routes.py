@@ -37,6 +37,12 @@ class SourceEditRoutes(unittest.IsolatedAsyncioTestCase):
         rev = await apply.json()
         reopen = await self.http.get("/media/source-edit", params={"file": rev["file"]})
         self.assertEqual((await reopen.json())["revision"], rev)
+        backup = await self.http.get("/media/source-backup", params={"file": rev["file"]})
+        self.assertEqual(backup.status, 200)
+        self.assertIn("attachment", backup.headers["Content-Disposition"])
+        restored = await self.http.post("/media/source-restore?kinds=image", data=await backup.read())
+        self.assertEqual(restored.status, 200)
+        self.assertEqual(await restored.json(), {"file": rev["file"]})
         media = await self.http.get("/file", params={"file": rev["file"]})
         with Image.open(io.BytesIO(await media.read())) as pixels:
             self.assertEqual(pixels.getpixel((72, 28)), (182, 138, 78, 255))
