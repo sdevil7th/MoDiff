@@ -1,8 +1,7 @@
 """Place source-editor sound cues through MoDiff's existing bounded mixer."""
 
-import subprocess
-
 from modiff.path_identifiers import data_path_identifier, resolve_data_path_identifier
+from modiff.source_edit_worker import check_source_edit, run_source_codec
 from modiff.source_image_edit import number
 
 
@@ -42,6 +41,7 @@ def mix_layers(primary, recipe, data_root, work, preserve):
     if solo:
         audio["samples"] = audio["samples"] * 0
     for i, layer in enumerate(layers):
+        check_source_edit()
         if not isinstance(layer, dict) or not isinstance(layer.get("file"), str):
             raise ValueError("Select a managed recording for each layer.")
         offset = number(layer.get("offset", 0), 0, audio["duration_seconds"])
@@ -81,7 +81,7 @@ def mix_layers(primary, recipe, data_root, work, preserve):
     wavfile.write(audio_path, audio["sample_rate"], audio["samples"].astype("float32"))
     if video:
         muxed = work / "mixed.mp4"
-        subprocess.run(
+        result = run_source_codec(
             [
                 get_ffmpeg_exe(),
                 "-nostdin",
@@ -104,10 +104,9 @@ def mix_layers(primary, recipe, data_root, work, preserve):
                 "+faststart",
                 str(muxed),
             ],
-            check=True,
             timeout=180,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
         )
+        if result:
+            raise ValueError("Could not attach the edited soundtrack to this clip.")
         muxed.replace(primary)
     return {**recipe, "soundLayers": saved}, snapshots, levels

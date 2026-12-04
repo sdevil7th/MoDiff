@@ -9,11 +9,11 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from modiff.path_identifiers import data_path_identifier, resolve_data_path_identifier
+from modiff.source_edit_worker import check_source_edit, run_source_codec
 from modiff.source_image_edit import number, render_image
 
 
@@ -119,7 +119,9 @@ def _timed_output(source, recipe, destination):
                 "-threads",
                 "2",
                 "-pix_fmt",
-                "yuv444p" if any(n % 2 for n in (framing.size if framing else (meta["width"], meta["height"]))) else "yuv420p",
+                "yuv444p"
+                if any(n % 2 for n in (framing.size if framing else (meta["width"], meta["height"])))
+                else "yuv420p",
             ]
             if framing:
                 command += ["-vf", framing.filters()]
@@ -151,8 +153,11 @@ def _timed_output(source, recipe, destination):
         ]
     command += ["-c:a", "pcm_f32le"] if kind == "audio" else ["-c:a", "aac", "-movflags", "+faststart"]
     command += ["-map_metadata", "-1", "-map_chapters", "-1", "-fs", str(2 * 1024**3), str(destination)]
-    proc = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, check=False)
-    if proc.returncode or not destination.is_file() or destination.stat().st_size >= 2 * 1024**3:
+    if (
+        run_source_codec(command, timeout=300)
+        or not destination.is_file()
+        or destination.stat().st_size >= 2 * 1024**3
+    ):
         raise ValueError("Could not finish this edit. Try a shorter selection or a supported source format.")
     return framing
 
@@ -165,6 +170,7 @@ def _preserve_source(source, data_root, temp):
     size = 0
     with source.open("rb") as src, temp_file.open("xb") as out:
         while chunk := src.read(1024 * 1024):
+            check_source_edit()
             size += len(chunk)
             if size > 2 * 1024**3:
                 raise ValueError("This source exceeds the 2 GiB editing limit.")
@@ -270,7 +276,9 @@ def save_revision(source, recipe, data_root):
         }
         (rendered / "edit.json").write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
         for item, target in snapshots:
+            check_source_edit()
             publish_original(item, target)
+        check_source_edit()
         rendered.rename(root / revision)
     return record
 

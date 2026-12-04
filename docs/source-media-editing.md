@@ -2,6 +2,8 @@
 
 Open a Media Input card and choose a local file. Its editor follows the media type. Press **Apply to source** to use the result in the workflow. **Cancel** keeps the current connection and file selection. An applied revision can be opened again and edited against its original.
 
+Closing the editor during processing stops its source-media worker, including an active video or audio encoder. Files stay in temporary storage until the revision finishes. Cancelling a long edit releases its processing slot after cleanup.
+
 | Source | How to use it |
 | --- | --- |
 | Image | Choose **Draw sketch** for a blank canvas or **Edit image and guides** for a photo. Paint on the image, add and name editable or protected regions, or open **Structure guide** to derive an outline. A prepared guide must have the same oriented dimensions as the original. |

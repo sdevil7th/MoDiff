@@ -8,6 +8,7 @@ import time
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from modiff.source_image_edit import mask_edge, number
+from modiff.source_edit_worker import check_source_edit
 
 
 def _keys(region):
@@ -109,6 +110,7 @@ def render_video_guides(clip, recipe, framing=None):
         first_time = None
         deadline = time.monotonic() + 180
         for index, frame in enumerate(container.decode(source)):
+            check_source_edit()
             if index >= 3600 or (index + 1) * frame.width * frame.height > 950_000_000 or time.monotonic() > deadline:
                 raise ValueError("Select a shorter clip to render masks, outlines or anchors.")
             if frame.pts is None:

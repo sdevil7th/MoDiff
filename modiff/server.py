@@ -4463,6 +4463,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
 
     async def media_source_edit(self, request):
         from modiff.source_edits import preview_image, save_revision
+        from modiff.source_edit_worker import SourceEditCancelled, run_source_edit
 
         try:
             body = bytearray()
@@ -4482,10 +4483,12 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 if request.path == "/media/source-preview":
                     if recipe.get("kind") != "image" or recipe.get("version") != 1:
                         raise ValueError("Choose a supported image edit.")
-                    result = await asyncio.to_thread(preview_image, source, recipe, self.data_dir)
+                    result = await run_source_edit(request, preview_image, source, recipe, self.data_dir)
                 else:
-                    result = await asyncio.to_thread(save_revision, source, recipe, self.data_dir)
+                    result = await run_source_edit(request, save_revision, source, recipe, self.data_dir)
             return web.json_response(result)
+        except SourceEditCancelled:
+            return web.json_response({"error": "Source edit cancelled."}, status=499)
         except OSError:
             return web.json_response({"error": "Could not read or save the media. Check the files and available storage."}, status=422)
         except subprocess.SubprocessError:

@@ -1,10 +1,16 @@
 """Exercise the editor over HTTP with work and data on separate managed roots."""
 
+import asyncio
 import base64
 import io
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
@@ -55,3 +61,49 @@ class SourceEditRoutes(unittest.IsolatedAsyncioTestCase):
         large = await self.http.post("/media/source-edit", data=b" " * 2_000_001)
         self.assertEqual(large.status, 413)
         self.assertFalse((self.data / "source-edits").exists())
+
+    async def test_disconnect_stops_the_codec_and_discards_the_incomplete_revision(self):
+        from modiff.source_edit_worker import run_source_codec
+
+        (self.data / "test.wav").write_bytes(b"test source")
+        started = threading.Event()
+        finished = threading.Event()
+        children = []
+        popen = subprocess.Popen
+
+        def capture(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            children.append(child)
+            started.set()
+            return child
+
+        def slow_edit(*args):
+            try:
+                run_source_codec([sys.executable, "-c", "import time; time.sleep(30)"], timeout=35)
+            finally:
+                finished.set()
+
+        # Go through the real HTTP transport; aborting it is how closing the
+        # dialog signals a cancellation, even while its response is pending.
+        with (
+            patch("modiff.source_edits._timed_output", slow_edit),
+            patch("modiff.source_edit_worker.subprocess.Popen", side_effect=capture),
+        ):
+            _, writer = await asyncio.open_connection(self.http.server.host, self.http.server.port)
+            try:
+                body = json.dumps({"source": "@data/test.wav", "recipe": {"version": 1, "kind": "audio"}}).encode()
+                writer.write(
+                    f"POST /media/source-edit HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                await writer.drain()
+                self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            self.assertTrue(await asyncio.to_thread(finished.wait, 5))
+        self.assertIsNotNone(children[0].poll())
+        async with asyncio.timeout(5):
+            while list((self.data / "source-edits").iterdir()):
+                await asyncio.sleep(0.01)
+        self.assertFalse(any((self.data / "source-originals").iterdir()))

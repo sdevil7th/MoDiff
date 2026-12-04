@@ -6,6 +6,7 @@ import av
 from PIL import Image, ImageOps
 
 from modiff.path_identifiers import data_path_identifier, resolve_data_path_identifier
+from modiff.source_edit_worker import check_source_edit
 
 
 def build_still_source(recipe, root, work, preserve):
@@ -40,6 +41,7 @@ def build_still_source(recipe, root, work, preserve):
             canvas.paste(picture, mask=picture.getchannel("A"))
             canvas = ImageOps.pad(canvas, (stream.width, stream.height), color="black")
             for index in range(item["frames"]):
+                check_source_edit()
                 if time.monotonic() > deadline:
                     raise ValueError("This sequence exceeded the source editor's time budget.")
                 frame = av.VideoFrame.from_image(canvas)

@@ -5,6 +5,8 @@ import re
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
+from modiff.source_edit_worker import check_source_edit
+
 
 def number(value, low, high):
     if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
@@ -31,6 +33,7 @@ def _color(value):
 
 
 def _stroke(layer, action, source, *, selection):
+    check_source_edit()
     points = action.get("points")
     if not isinstance(points, list) or not 1 <= len(points) <= 8192:
         raise ValueError("A stroke needs between 1 and 8192 points.")
