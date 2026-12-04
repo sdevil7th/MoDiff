@@ -87,6 +87,7 @@ class Load(NodeBase):
             "label": False,
             "display": "filebrowser",
             "type": "str",
+            "onChange": "show_authored_outputs",
             "fieldOptions": {
                 "fileTypes": ["video"],
                 "multiple": False,
@@ -97,7 +98,21 @@ class Load(NodeBase):
         "height": {"display": "output", "type": "int"},
         "frames": {"display": "output", "type": "int"},
         "fps": {"label": "FPS", "display": "output", "type": "float"},
+        "timing_cues": {"label": "Timing cues", "display": "output", "type": "collection", "hidden": True},
+        "mask_video": {"label": "Edit mask video", "display": "output", "type": "video", "hidden": True},
+        "guide_video": {"label": "Structure guide video", "display": "output", "type": "video", "hidden": True},
+        "first_frame": {"label": "Opening frame", "display": "output", "type": "image", "hidden": True},
+        "last_frame": {"label": "Closing frame", "display": "output", "type": "image", "hidden": True},
     }
+
+    def show_authored_outputs(self, values, ref):
+        from modiff.source_edits import timed_edit_outputs
+
+        value = values.get("file")
+        outputs = timed_edit_outputs(value[0] if isinstance(value, list) and value else value)
+        self.set_field_visibility(
+            {key: key in outputs for key in ("timing_cues", "mask_video", "guide_video", "first_frame", "last_frame")}
+        )
 
     def execute(self, **kwargs):
         from modiff.builtin_media_evidence import begin_media_capture, snapshot_video_inputs
@@ -110,6 +125,10 @@ class Load(NodeBase):
             )
             capture = begin_media_capture(self, {}, inputs={}, files={"file": files} if files else None)
             capture.finish({"video": output["video"]})
+            from modiff.source_edits import timed_edit_outputs
+            authored = timed_edit_outputs(selected, load=True, interrupted=lambda: self._interrupt)
+            for key in ("timing_cues", "mask_video", "guide_video", "first_frame", "last_frame"):
+                output[key] = authored.get(key)
             return output
 
 

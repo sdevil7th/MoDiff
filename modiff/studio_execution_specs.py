@@ -19689,6 +19689,29 @@ def _execution_spec_role_params(
     role: str | None = None,
 ) -> dict[str, Any]:
     params = deepcopy(node["params"])
+    if node_key in {
+        "modules.Image.Load",
+        "modules.Video.Load",
+        "modules.Audio.Load",
+        "modules.MediaSource.ReadLocalMedia",
+    }:
+        # A sealed recipe exposes its declared connections. Authoring a region
+        # on a standalone card must never change a published Block's identity.
+        owners = {name for name, key, *_ in public["roles"] if key == node_key and (role is None or name == role)}
+        bound = {port for owner, port, _, _ in public["edges"] if owner in owners}
+        for port in (
+            "edit_mask",
+            "structure_guide",
+            "mask_video",
+            "guide_video",
+            "first_frame",
+            "last_frame",
+            "timing_cues",
+        ):
+            if port not in bound:
+                params.pop(port, None)
+        if params.get("file", {}).get("onChange") == "show_authored_outputs":
+            params["file"].pop("onChange")
     if node_key == "modules.HuggingFaceSpeech.TranscribeAudio" and public["pipelineClass"] == "AutoModelForSpeechSeq2Seq":
         # Historical Whisper recipes bind the generative timestamp setting only.
         # The standalone node also exposes a setting for a connected CTC model.

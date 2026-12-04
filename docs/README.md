@@ -4,6 +4,8 @@ This directory contains the durable technical guides for the MoDiff backend. Sta
 
 ## Read By Goal
 
+[Edit media on a source node](source-media-editing.md) covers drawing, regions, structural guides, clip and sound editing, and the files needed to reopen an edit.
+
 [Workflow and template suite roadmap](workflow-template-roadmap.md) defines the
 complete local task suite, the original 89-case milestone, FLUX 3/H3 feature gaps,
 delivery phases and the evidence required before claiming support.

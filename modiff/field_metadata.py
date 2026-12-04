@@ -21,9 +21,11 @@ MODULAR_METADATA_ACTIONS = {
 }
 
 METADATA_ACTIONS = {
+    "modules.Image": {"Load": frozenset({"show_authored_outputs"})},
+    "modules.Audio": {"Load": frozenset({"show_authored_outputs"})},
     "modules.MediaSource": {"ReadLocalMedia": frozenset({"show_reader"})},
     "modules.Spandrel": {"Upscaler": frozenset({"update_model_selection"})},
-    "modules.Video": {"UpscaleVideo": frozenset({"update_model_selection"})},
+    "modules.Video": {"UpscaleVideo": frozenset({"update_model_selection"}), "Load": frozenset({"show_authored_outputs"})},
     "modules.ModularDiffusers": MODULAR_METADATA_ACTIONS,
     "modules.DiffusersImage": {
         "LoadPipeline": frozenset({"update_pipeline_contract"}),

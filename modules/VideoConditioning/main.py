@@ -561,22 +561,18 @@ class ObjectMaskPropagate(NodeBase):
         masks = [Image.fromarray(mask).convert("RGB")]
         confidence = [1.0]
         previous_gray = cv2.cvtColor(frames[0], cv2.COLOR_RGB2GRAY)
-        grid_x, grid_y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
+        from modiff.mask_motion import advance_mask, motion_field
+
         smooth = max(0, int(kwargs.get("smooth_pixels") or 0))
         if smooth and smooth % 2 == 0:
             smooth += 1
         for frame in frames[1:]:
             current_gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-            flow = cv2.calcOpticalFlowFarneback(previous_gray, current_gray, None, 0.5, 3, 15, 3, 5, 1.2, 0)
-            warped = cv2.remap(mask, grid_x - flow[..., 0], grid_y - flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-            if smooth:
-                warped = cv2.GaussianBlur(warped, (smooth, smooth), 0)
-            mask = np.where(warped > threshold, 255, 0).astype(np.uint8)
-            remapped_previous = cv2.remap(previous_gray, grid_x - flow[..., 0], grid_y - flow[..., 1], cv2.INTER_LINEAR)
-            error = np.abs(remapped_previous.astype(np.float32) - current_gray.astype(np.float32))
-            region = mask > 0
-            score = 1.0 - float(error[region].mean() / 255.0) if region.any() else 0.0
-            confidence.append(max(0.0, min(1.0, score)))
+            if self._interrupt:
+                raise InterruptedError("Object mask propagation interrupted.")
+            field = motion_field(previous_gray, current_gray) if mask.any() else None
+            mask, score = advance_mask(mask, field, threshold, smooth)
+            confidence.append(score)
             masks.append(Image.fromarray(mask).convert("RGB"))
             previous_gray = current_gray
         return {"masks": masks, "confidence": confidence}

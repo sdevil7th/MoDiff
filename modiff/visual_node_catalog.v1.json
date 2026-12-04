@@ -47,12 +47,12 @@
       "summary": "Open an image, clip or recording as a source.",
       "modes": [
         {"node":"modules.MediaSource.ReadLocalMedia","label":"Detect local media","terms":["open file","detect image video audio","audio track"]},
-        {"node":"modules.Image.Load","label":"Load Image","terms":["LoadImage","load photo"]},
+        {"node":"modules.Image.Load","label":"Load Image","terms":["LoadImage","load photo","draw sketch","paint mask","select region","protect region","outline from image","structure guide"]},
         {"node":"modules.MediaSource.LocalMedia","label":"Local Media","terms":["managed file","local path"]},
         {"node":"modules.MediaSource.WebMedia","label":"Web Media"},
         {"node":"modules.MediaSource.YouTubeMedia","label":"YouTube Media"},
-        {"node":"modules.Audio.Load","label":"Load Audio","terms":["open WAV","LoadAudio"]},
-        {"node":"modules.Video.Load","label":"Load Video","terms":["open clip","LoadVideo"]}
+        {"node":"modules.Audio.Load","label":"Load Audio","terms":["open WAV","LoadAudio","record microphone","waveform","silence range","place sound layer","timing cues"]},
+        {"node":"modules.Video.Load","label":"Load Video","terms":["open clip","LoadVideo","clip range","opening frame","closing frame","object region","mask keyframe","outline video"]}
       ],
       "members": ["modules.VideoConditioning.Normalize"]
     },

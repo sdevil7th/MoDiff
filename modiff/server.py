@@ -1365,6 +1365,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         self.studio_history_file_lock = threading.RLock()
         self._studio_history_read_cache = None
         self.hf_download_semaphore = asyncio.Semaphore(2)
+        self.source_edit_semaphore = asyncio.Semaphore(2)
         self.download_reservation_lock = asyncio.Lock()
         self.hf_cache_mutation_lock = asyncio.Lock()
         # Model Manager opens three discovery endpoints together. A refresh of
@@ -1488,6 +1489,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.post("/file", self.filePost),
                 web.get("/media/capabilities", self.media_capabilities),
                 web.get("/media/probe", self.media_probe),
+                web.get("/media/timeline", self.media_timeline),
+                web.get("/media/source-edit", self.media_source_record),
+                web.post("/media/source-edit", self.media_source_edit),
+                web.post("/media/source-preview", self.media_source_edit),
                 web.get("/media/export", self.media_export),
                 web.get("/media/preview", self.media_preview),
                 web.get("/preview", self.preview),
@@ -4364,6 +4369,71 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return web.json_response({"error": str(exc)}, status=422)
         return web.json_response(metadata)
+
+    async def media_timeline(self, request):
+        from modiff.source_timeline import inspect_source_window
+
+        source = self._resolve_managed_path_identifier(request.query.get("file"))
+        if source is None:
+            return web.json_response({"error": "Select a file inside a configured media root."}, status=403)
+        try:
+            async with self.source_edit_semaphore:
+                result = await asyncio.to_thread(
+                    inspect_source_window, source, track=request.query.get("track", "video"),
+                    start=float(request.query.get("start", 0)), span=float(request.query.get("span", 10)),
+                    bins=int(request.query.get("bins", 128)),
+                    details=request.query.get("details") == "1",
+                )
+            return web.json_response(result)
+        except FileNotFoundError:
+            return web.json_response({"error": "Source file is missing. Relink the source."}, status=404)
+        except OSError:
+            return web.json_response({"error": "Could not read this source. Check its media format and file permissions."}, status=422)
+        except (ValueError, OverflowError) as exc:
+            return web.json_response({"error": str(exc)}, status=422)
+
+    async def media_source_record(self, request):
+        from modiff.source_edits import revision_record
+
+        source = self._resolve_managed_path_identifier(request.query.get("file"))
+        if source is None:
+            return web.json_response({"error": "Choose a managed local source."}, status=403)
+        try:
+            return web.json_response({"revision": await asyncio.to_thread(revision_record, source, self.data_dir)})
+        except (OSError, ValueError):
+            return web.json_response({"error": "The source revision could not be reopened."}, status=422)
+
+    async def media_source_edit(self, request):
+        from modiff.source_edits import preview_image, save_revision
+
+        try:
+            body = bytearray()
+            async for chunk in request.content.iter_chunked(64 * 1024):
+                body.extend(chunk)
+                if len(body) > 2_000_000:
+                    return web.json_response({"error": "The edit exceeds 2 MB."}, status=413)
+            payload = json.loads(body)
+            if not isinstance(payload, dict) or not isinstance(payload.get("recipe"), dict):
+                raise ValueError("Select a valid source edit.")
+            recipe = payload["recipe"]
+            identifier = payload.get("source")
+            source = self._resolve_managed_path_identifier(identifier) if identifier is not None else None
+            if identifier is not None and (source is None or not source.is_file()):
+                return web.json_response({"error": "Relink the source inside a configured media root."}, status=422)
+            async with self.source_edit_semaphore:
+                if request.path == "/media/source-preview":
+                    if recipe.get("kind") != "image" or recipe.get("version") != 1:
+                        raise ValueError("Choose a supported image edit.")
+                    result = await asyncio.to_thread(preview_image, source, recipe, self.data_dir)
+                else:
+                    result = await asyncio.to_thread(save_revision, source, recipe, self.data_dir)
+            return web.json_response(result)
+        except OSError:
+            return web.json_response({"error": "Could not read or save the media. Check the files and available storage."}, status=422)
+        except subprocess.SubprocessError:
+            return web.json_response({"error": "Media processing did not finish. Try a shorter selection."}, status=422)
+        except (ValueError, TypeError, OverflowError) as exc:
+            return web.json_response({"error": str(exc)}, status=422)
 
     async def media_export(self, request):
         from modiff.media_io import export_media_file

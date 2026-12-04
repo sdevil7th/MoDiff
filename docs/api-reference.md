@@ -2131,6 +2131,8 @@ diagnostics. Core profiles delivered in the base installation publish
 
 ### Saved workflows and media
 
+For the local source editor's timeline inspection, editing and revision routes, see [Edit media on a source node](source-media-editing.md#http-interface).
+
 The `/workflows/{workflow_id}` store is separate from the legacy file browser.
 `PUT` validates the identifier and JSON payload, writes below the configured
 data directory, and emits `workflow_updated`; `DELETE` emits

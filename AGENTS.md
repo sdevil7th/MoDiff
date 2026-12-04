@@ -20,6 +20,8 @@ These rules apply to AI-assisted work in this repository. `CONTRIBUTING.md` is t
 
 ## Generic Workflow Stages
 
+- Keep deterministic source authoring on the existing media reader. Test original and edited media, typed auxiliary outputs, real timeline positions, Apply, Cancel, and reopen. See [Edit media on a source node](docs/source-media-editing.md).
+
 - For a stage whose job is already known, resolve a new connection from its actual typed output and the catalogued input contract. Ask about ambiguous types and changes to a saved operation. Keep models, algorithms, and media roles explicit. Test dragging a real wire, cancel, undo, and save/reopen.
 
 - Review the rendered card at its minimum and normal widths with long real values. Check text inside controls, icon focus and names, label contrast, socket roles and help text. Record what was inspected visually and which interactions were tested.

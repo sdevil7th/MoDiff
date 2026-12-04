@@ -358,6 +358,7 @@ class Load(NodeBase):
             "label": False,
             "display": "filebrowser",
             "type": "str",
+            "onChange": "show_authored_outputs",
             "fieldOptions": {
                 "fileTypes": ["audio"],
                 "multiple": False,
@@ -368,7 +369,15 @@ class Load(NodeBase):
         "sample_rate": {"label": "Sample Rate", "display": "output", "type": "int"},
         "channels": {"label": "Channels", "display": "output", "type": "int"},
         "duration_seconds": {"label": "Duration", "display": "output", "type": "float"},
+        "timing_cues": {"label":"Timing cues", "display":"output", "type":"collection","hidden":True},
     }
+
+    def show_authored_outputs(self, values, ref):
+        from modiff.source_edits import timed_edit_outputs
+
+        value = values.get("file")
+        outputs = timed_edit_outputs(value[0] if isinstance(value, list) and value else value)
+        self.set_field_visibility({"timing_cues": "timing_cues" in outputs})
 
     def execute(self, **kwargs):
         selection = kwargs.get("file")
@@ -411,7 +420,9 @@ class Load(NodeBase):
             loaded = _bounded_audio_object(_read_wav(path), label="Loaded audio")
         loaded["path"] = str(path)
         begin_media_capture(self, {}, inputs={}, files=files).finish({'audio': loaded})
+        from modiff.source_edits import timed_edit_outputs
         return {
+            "timing_cues": timed_edit_outputs(source_value).get("timing_cues"),
             "audio": loaded,
             "filename": loaded["path"],
             "sample_rate": loaded["sample_rate"],
@@ -766,11 +777,28 @@ class MixLayer(NodeBase):
             samples = resample_poly(samples[:needed], up, down, axis=0)
         samples = samples[:available]
         mixed = np.broadcast_to(main["samples"], (frames, channels)).copy()
-        mixed[offset:offset + len(samples)] += samples * (10.0 ** (level / 20.0))
-        peak = float(np.max(np.abs(mixed)))
-        if peak > 1.0:
-            mixed /= peak
-        return {"output": {**main, "samples": mixed, "channels": channels}}
+        window = mixed[offset : offset + len(samples)]
+        contribution = np.broadcast_to(samples * (10.0 ** (level / 20.0)), window.shape)
+        policy = kwargs.get("peak_policy", "whole_mix")
+        if policy not in {"whole_mix", "layer_only"}:
+            raise ValueError("Unknown peak protection policy.")
+        if policy == "layer_only":
+            # A single linked-channel gain preserves the layer's stereo image.
+            # Only the added sound may get quieter. Never turn down the bed.
+            limit = np.ones(window.shape, dtype=np.float32)
+            np.divide(1 - window, contribution, out=limit, where=contribution > 0)
+            np.divide(-1 - window, contribution, out=limit, where=contribution < 0)
+            gain = max(0.0, min(1.0, float(np.min(limit))))
+            window += gain * contribution
+        else:
+            window += contribution
+            peak = float(np.max(np.abs(mixed)))
+            if peak > 1.0:
+                mixed /= peak
+        output = {**main, "samples": mixed, "channels": channels}
+        if policy == "layer_only":
+            output["applied_layer_gain"] = gain
+        return {"output": output}
 
 
 class Join(NodeBase):

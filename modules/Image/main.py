@@ -101,6 +101,7 @@ class Load(NodeBase):
             "label": False,
             "display": "filebrowser",
             "type": "str",
+            "onChange": "show_authored_outputs",
             "fieldOptions": {
                 "fileTypes": ["image"],
                 "multiple": True,
@@ -116,7 +117,16 @@ class Load(NodeBase):
         "height": { "display": "output", "type": "int" },
         "mask": { "display": "output", "type": "image", "label": "Alpha mask" },
         "source_hash": { "display": "output", "type": "str", "label": "Source hash" },
+        "edit_mask": {"display": "output", "type": "image", "label": "Edit mask", "hidden": True},
+        "structure_guide": {"display": "output", "type": "image", "label": "Structure guide", "hidden": True},
     }
+
+    def show_authored_outputs(self, values, ref):
+        from modiff.source_edits import image_edit_files
+
+        files = values.get("file") or []
+        outputs = image_edit_files(files if isinstance(files, list) else [files])
+        self.set_field_visibility({key: key in outputs for key in ("edit_mask", "structure_guide")})
 
     def execute(self, **kwargs):
         file = kwargs["file"]
@@ -128,6 +138,14 @@ class Load(NodeBase):
         evidence_files = []
 
         file = file if isinstance(file, list) else [file]
+        from modiff.source_edits import image_edit_files
+        authored = {}
+        for key, files in image_edit_files(file).items():
+            batch = []
+            for path in files:
+                with Image.open(path) as derived:
+                    batch.append(derived.copy())
+            authored[key] = collapse_single(batch)
         for f in file:
             if f is None or f == "":
                 continue
@@ -190,6 +208,8 @@ class Load(NodeBase):
             "height": collapse_single(heights),
             "mask": collapse_single(masks),
             "source_hash": collapse_single(source_hashes),
+            "edit_mask": authored.get("edit_mask"),
+            "structure_guide": authored.get("structure_guide"),
         }
 
 class Save(NodeBase):

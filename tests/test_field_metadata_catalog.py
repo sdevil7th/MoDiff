@@ -101,6 +101,8 @@ def test_local_media_selection_updates_ports_while_a_model_is_running(tmp_path):
     fn({"file": [str(source)]}, {})
     assert context.set_field_visibility.call_args.args[0] == {
         "audio_track": False, "image": True, "audio": False, "video": False, "clip": False,
+        "edit_mask": False, "structure_guide": False, "first_frame": False, "last_frame": False,
+        "guide_video": False, "mask_video": False, "timing_cues": False,
     }
     with pytest.raises(ValueError, match="existing local media file"):
         fn({"file": [str(tmp_path)]}, {})

@@ -21,6 +21,15 @@ class VideoConditioningPreprocessorTests(unittest.TestCase):
         self.assertEqual(output[0].size, source.size)
         self.assertGreater(np.asarray(output[0]).max(), 0)
 
+    def test_cut_never_propagates_an_old_mask_into_the_next_shot(self):
+        frame = Image.new("RGB", (48, 32), "black")
+        later = Image.new("RGB", frame.size, "white")
+        mask = Image.new("L", frame.size, 0)
+        ImageDraw.Draw(mask).rectangle((11, 8, 32, 24), fill=255)
+        result = ObjectMaskPropagate().execute(video=[frame, later, later], first_mask=mask, threshold=127, smooth_pixels=0)
+        self.assertEqual(result["confidence"], [1., 0., 0.])
+        self.assertFalse(np.asarray(result["masks"][1:]).any())
+
     def test_static_video_keeps_mask_and_reports_high_confidence(self):
         frame = Image.new("RGB", (16, 12), "gray")
         mask = Image.new("L", frame.size, 0)
