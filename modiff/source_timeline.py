@@ -121,13 +121,13 @@ def inspect_source_window(
             raise ValueError(f"This file has no {track} track.")
         stream = streams[0]
         origin = Fraction(container.start_time or 0, av.time_base)
-        duration = (
-            Fraction(container.duration, av.time_base)
-            if container.duration is not None
-            else stream.duration * stream.time_base
-            if stream.duration is not None
-            else None
-        )
+        duration = Fraction(container.duration, av.time_base) if container.duration is not None else None
+        # On a recording the stream clock can identify the last sample exactly.
+        # Container durations are rounded to microseconds. Keep the shared
+        # container timeline for footage with multiple tracks or a start offset.
+        single_recording = track == "audio" and len(container.streams) == 1 and not origin and not stream.start_time
+        if stream.duration is not None and (single_recording or duration is None):
+            duration = stream.duration * stream.time_base
         start, span = Fraction(str(start)), Fraction(str(span))
         if duration is not None and start >= duration:
             raise ValueError("The selected window starts after the end of the source.")

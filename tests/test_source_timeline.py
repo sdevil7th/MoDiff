@@ -20,6 +20,22 @@ def stereo_impulses(path):
         output.writeframes(signal.tobytes())
 
 
+def test_audio_duration_accepts_the_last_sample_boundary_for_trimming(tmp_path):
+    from modiff.source_edits import save_revision
+    from modiff.path_identifiers import resolve_data_path_identifier
+    from scipy.io import wavfile
+
+    rate, frames = 22050, 148245
+    src = tmp_path / "spoken.wav"
+    wavfile.write(src, rate, np.ones(frames, dtype=np.int16))
+    duration = frames / rate
+    assert inspect_source_window(src, track="audio", span=0.01, bins=1)["durationSeconds"] == duration
+    cut = 82666
+    revision = save_revision(src, {"version": 1, "kind": "audio", "start": cut / rate, "end": duration}, tmp_path)
+    got_rate, samples = wavfile.read(resolve_data_path_identifier(revision["file"], tmp_path))
+    assert (got_rate, len(samples)) == (rate, frames - cut)
+
+
 def test_waveform_keeps_channels_and_an_exclusive_end(tmp_path):
     src = tmp_path / "source.wav"
     stereo_impulses(src)
