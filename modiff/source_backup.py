@@ -74,6 +74,10 @@ def _inventory(record):
             raise ValueError("Invalid source output in the backup.")
         files.add(base + name)
     originals = [record.get("source"), r.get("guideSource")]
+    for region in r.get("videoRegions" if kind == "video" else "regions", []):
+        if not isinstance(region, dict):
+            raise ValueError("Invalid source region in the backup.")
+        originals.append(region.get("maskSource"))
     for group in ("stills", "soundLayers"):
         for item in r.get(group, []):
             originals.append(item["file"])

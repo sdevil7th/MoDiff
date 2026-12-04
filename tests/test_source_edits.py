@@ -13,6 +13,26 @@ def box(layer, start, end, **kw):
     return dict(layer=layer, tool="rectangle", points=[start, end], **kw)
 
 
+def test_delete_crossfades_only_the_join_in_stereo(tmp_path):
+    from scipy.io import wavfile
+
+    rate = 8000
+    left = np.r_[np.full(2000, 0.5), np.zeros(2000), np.full(4000, -0.5)].astype("float32")
+    src = tmp_path / "seams.wav"
+    wavfile.write(src, rate, np.column_stack((left, -left)))
+    recipe = dict(version=1, kind="audio", operation="delete", start=0.25, end=0.5, crossfadeMs=50)
+    record = save_revision(src, recipe, tmp_path)
+    hz, audio = wavfile.read(resolve_data_path_identifier(record["file"], tmp_path))
+    assert (hz, audio.shape) == (rate, (5600, 2))
+    np.testing.assert_array_equal(audio[:1600, 0], 0.5)
+    np.testing.assert_array_equal(audio[2000:, 0], -0.5)
+    np.testing.assert_array_equal(audio[:, 0], -audio[:, 1])
+    assert np.all(np.diff(audio[1600:2000, 0]) < 0)
+    assert abs(audio[1800, 0]) < 0.01
+    with pytest.raises(ValueError, match="both sides"):
+        save_revision(src, {**recipe, "crossfadeMs": 300}, tmp_path)
+
+
 def test_box_and_correction_points_select_rounded_object_without_box_corners(tmp_path):
     from PIL import ImageDraw
 

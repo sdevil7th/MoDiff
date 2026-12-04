@@ -15,6 +15,7 @@ from uuid import uuid4
 from modiff.path_identifiers import data_path_identifier, resolve_data_path_identifier
 from modiff.source_edit_worker import check_source_edit, run_source_codec
 from modiff.source_image_edit import number, render_image
+from modiff.source_region_media import region_media
 
 
 def preview_image(source, recipe, data_root):
@@ -23,7 +24,8 @@ def preview_image(source, recipe, data_root):
         if recipe.get("guide") == "imported" and recipe.get("guideSource")
         else None
     )
-    outputs = render_image(source, recipe, prepared_guide=prepared, include_edit_canvas=True)
+    recipe, files = region_media(recipe, lambda ref: (ref, resolve_data_path_identifier(ref, data_root)))
+    outputs = render_image(source, recipe, prepared_guide=prepared, include_edit_canvas=True, region_files=files)
     canvas = outputs.get("canvas_image", outputs["image"])
     result = {"width": canvas.width, "height": canvas.height, "views": {}}
     for name, image in outputs.items():
@@ -144,10 +146,20 @@ def _timed_output(source, recipe, destination):
     else:
         if start == 0 and end >= duration:
             raise ValueError("Deleting the whole recording would leave no audio.")
+        join = "concat=n=2:v=0:a=1"
+        if start > 0 and end < duration:
+            overlap = number(recipe.get("crossfadeMs", 0), 0, 2000) / 1000
+            if overlap > min(start, duration - end):
+                raise ValueError("The crossfade must fit on both sides of the cut.")
+            samples = round(overlap * meta["sampleRate"])
+            if samples:
+                join = f"acrossfade=ns={samples}:c1=tri:c2=tri"
         command += [
             "-filter_complex",
-            f"[0:a:0]asplit[a][b];[a]atrim=end={start},asetpts=PTS-STARTPTS[x];"
-            f"[b]atrim=start={end},asetpts=PTS-STARTPTS[y];[x][y]concat=n=2:v=0:a=1[z]",
+            (
+                f"[0:a:0]asplit[a][b];[a]atrim=end={start},asetpts=PTS-STARTPTS[x];"
+                f"[b]atrim=start={end},asetpts=PTS-STARTPTS[y];[x][y]{join}[z]"
+            ),
             "-map",
             "[z]",
         ]
@@ -236,6 +248,16 @@ def save_revision(source, recipe, data_root):
         rendered.mkdir()
         levels = []
         motion_review = []
+
+        def store_mask(ref):
+            path = resolve_data_path_identifier(ref, data_root)
+            if path.stat().st_size > 512 * 1024**2:
+                raise ValueError("An imported mask must fit within 512 MiB.")
+            staged, target = _preserve_source(path, data_root, temp)
+            snapshots.append((staged, target))
+            return data_path_identifier(target, data_root), staged
+
+        recipe, masks = region_media(recipe, store_mask) if kind != "audio" else (recipe, {})
         if kind == "image":
             guide = None
             if recipe.get("guideSource"):
@@ -244,7 +266,7 @@ def save_revision(source, recipe, data_root):
                 )
                 snapshots.append((guide, target))
                 recipe = {**recipe, "guideSource": data_path_identifier(target, data_root)}
-            images = render_image(snapshot, recipe, prepared_guide=guide)
+            images = render_image(snapshot, recipe, prepared_guide=guide, region_files=masks)
             for name, image in images.items():
                 image.save(rendered / f"{name}.png")
             primary_name = "image.png"
@@ -261,7 +283,7 @@ def save_revision(source, recipe, data_root):
             if kind == "video":
                 from modiff.source_video_edit import render_video_guides
 
-                motion_review = render_video_guides(rendered / primary_name, recipe, framing)
+                motion_review = render_video_guides(rendered / primary_name, recipe, framing, region_files=masks)
         record = {
             "source": data_path_identifier(original, data_root) if original else None,
             "recipe": recipe,

@@ -145,7 +145,7 @@ def _object_region(image, box, marks):
     return mask
 
 
-def _render_original(source, recipe, *, prepared_guide=None):
+def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
     if source is None:
         size = tuple(int(number(recipe.get(key, 768), 1, 8192)) for key in ("width", "height"))
         if math.prod(size) > 16_000_000:
@@ -192,6 +192,14 @@ def _render_original(source, recipe, *, prepared_guide=None):
             if region.get("objectBox") is not None
             else Image.new("L", image.size)
         )
+        if region.get("maskSource"):
+            from modiff.source_region_media import image_region_mask
+
+            path = (region_files or {}).get(region["maskSource"])
+            if path is None:
+                raise ValueError("Relink the imported region mask.")
+            imported = image_region_mask(path, region.get("maskChannel", "brightness"), image.size)
+            selection = ImageChops.lighter(selection, imported)
         for stroke in groups.get(region["id"], []):
             _stroke(selection, stroke, image, selection=True)
         if region.get("invert"):
@@ -246,8 +254,8 @@ def _render_original(source, recipe, *, prepared_guide=None):
     return outputs
 
 
-def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=False):
-    outputs = _render_original(source, recipe, prepared_guide=prepared_guide)
+def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=False, region_files=None):
+    outputs = _render_original(source, recipe, prepared_guide=prepared_guide, region_files=region_files)
     margins = recipe.get("expand", {})
     if not isinstance(margins, dict):
         raise ValueError("Canvas expansion needs four pixel margins.")

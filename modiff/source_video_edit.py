@@ -12,7 +12,7 @@ from modiff.source_edit_worker import check_source_edit
 
 
 def _keys(region):
-    entries = region.get("keys")
+    entries = region.get("keys", [] if region.get("maskSource") else None)
     if not isinstance(entries, list) or len(entries) > 1024:
         raise ValueError("A tracked region accepts at most 1024 anchors.")
     result = []
@@ -74,7 +74,7 @@ def _region_seed(size, rect, framing):
     return framing.mask(seed) if framing else seed
 
 
-def render_video_guides(clip, recipe, framing=None):
+def render_video_guides(clip, recipe, framing=None, *, region_files=None):
     import av
 
     regions = recipe.get("videoRegions", [])
@@ -108,10 +108,16 @@ def render_video_guides(clip, recipe, framing=None):
         writers = {}
         images = {}
         first_time = None
+        imported = {}
+        imported_count = sum(bool(region.get("maskSource")) for region in regions)
         deadline = time.monotonic() + 180
         for index, frame in enumerate(container.decode(source)):
             check_source_edit()
-            if index >= 3600 or (index + 1) * frame.width * frame.height > 950_000_000 or time.monotonic() > deadline:
+            if (
+                index >= 3600
+                or (index + 1) * frame.width * frame.height * (1 + imported_count) > 950_000_000
+                or time.monotonic() > deadline
+            ):
                 raise ValueError("Select a shorter clip to render masks, outlines or anchors.")
             if frame.pts is None:
                 raise ValueError("This frame lacks a presentation timestamp.")
@@ -134,6 +140,28 @@ def render_video_guides(clip, recipe, framing=None):
                     field = motion_field(previous_gray, gray) if masks and previous_gray is not None else None
                 for slot, (region, keys) in enumerate(regions_with_keys):
                     target = protect if region["role"] == "protect" else edit
+                    if region.get("maskSource"):
+                        from modiff.source_region_media import clip_region_masks
+
+                        if slot not in imported:
+                            path = (region_files or {}).get(region["maskSource"])
+                            if path is None:
+                                raise ValueError("Relink the imported mask clip.")
+                            reader = clip_region_masks(
+                                path,
+                                region.get("maskChannel", "brightness"),
+                                framing.source if framing else picture.size,
+                                recipe.get("start", 0),
+                            )
+                            stack.callback(reader.close)
+                            imported[slot] = reader
+                        sample = next(imported[slot], None)
+                        if sample is None or abs(sample[0] - at) > 0.00101:
+                            raise ValueError(
+                                "The mask clip must match the source frame times across the selected range."
+                            )
+                        seed = framing.mask(sample[1]) if framing else sample[1]
+                        target.paste(ImageChops.lighter(target, mask_edge(seed, region)))
                     if not region.get("followMotion"):
                         rect = region_at(keys, at, region.get("interpolate", False))
                         if rect is not None:
