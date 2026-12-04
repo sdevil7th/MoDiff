@@ -13,14 +13,21 @@ def box(layer, start, end, **kw):
     return dict(layer=layer, tool="rectangle", points=[start, end], **kw)
 
 
-def test_delete_crossfades_only_the_join_in_stereo(tmp_path):
+def test_delete_crossfades_only_the_join_in_stereo(tmp_path, monkeypatch):
     from scipy.io import wavfile
+    from modiff.config import CONFIG
+    from modiff.source_edits import timed_edit_outputs
 
+    monkeypatch.setitem(CONFIG.paths, "data", str(tmp_path))
     rate = 8000
     left = np.r_[np.full(2000, 0.5), np.zeros(2000), np.full(4000, -0.5)].astype("float32")
     src = tmp_path / "seams.wav"
     wavfile.write(src, rate, np.column_stack((left, -left)))
-    recipe = dict(version=1, kind="audio", operation="delete", start=0.25, end=0.5, crossfadeMs=50)
+    recipe = dict(
+        version=1, kind="audio", operation="delete", start=0.25, end=0.5, crossfadeMs=50,
+        cues=[dict(name="Left", time=0.20), dict(name="Removed", time=0.30),
+              dict(name="Right", time=0.50), dict(name="Beat", time=0.75)],
+    )
     record = save_revision(src, recipe, tmp_path)
     hz, audio = wavfile.read(resolve_data_path_identifier(record["file"], tmp_path))
     assert (hz, audio.shape) == (rate, (5600, 2))
@@ -29,6 +36,13 @@ def test_delete_crossfades_only_the_join_in_stereo(tmp_path):
     np.testing.assert_array_equal(audio[:, 0], -audio[:, 1])
     assert np.all(np.diff(audio[1600:2000, 0]) < 0)
     assert abs(audio[1800, 0]) < 0.01
+    cues = timed_edit_outputs(record["file"])["timing_cues"]
+    assert [cue["name"] for cue in cues] == ["Left", "Right", "Beat"]
+    assert [cue["time"] for cue in cues] == pytest.approx([0.20, 0.20, 0.45])
+    rounded = save_revision(src, {**recipe, "crossfadeMs": 50.08}, tmp_path)
+    assert timed_edit_outputs(rounded["file"])["timing_cues"][-1]["time"] == pytest.approx(0.5 - 401 / rate)
+    head = save_revision(src, {**recipe, "start": 0}, tmp_path)
+    assert [p["time"] for p in timed_edit_outputs(head["file"])["timing_cues"]] == pytest.approx([0, 0.25])
     with pytest.raises(ValueError, match="both sides"):
         save_revision(src, {**recipe, "crossfadeMs": 300}, tmp_path)
 

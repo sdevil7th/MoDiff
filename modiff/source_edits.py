@@ -36,6 +36,15 @@ def preview_image(source, recipe, data_root):
     return result
 
 
+def _crossfade_samples(recipe, start, end, meta):
+    if start <= 0 or end >= meta["durationSeconds"]:
+        return 0
+    overlap = number(recipe.get("crossfadeMs", 0), 0, 2000) / 1000
+    if overlap > min(start, meta["durationSeconds"] - end):
+        raise ValueError("The crossfade must fit on both sides of the cut.")
+    return round(overlap * meta["sampleRate"])
+
+
 def _timed_output(source, recipe, destination):
     from imageio_ffmpeg import get_ffmpeg_exe
     from modiff.source_timeline import inspect_source_window
@@ -147,13 +156,9 @@ def _timed_output(source, recipe, destination):
         if start == 0 and end >= duration:
             raise ValueError("Deleting the whole recording would leave no audio.")
         join = "concat=n=2:v=0:a=1"
-        if start > 0 and end < duration:
-            overlap = number(recipe.get("crossfadeMs", 0), 0, 2000) / 1000
-            if overlap > min(start, duration - end):
-                raise ValueError("The crossfade must fit on both sides of the cut.")
-            samples = round(overlap * meta["sampleRate"])
-            if samples:
-                join = f"acrossfade=ns={samples}:c1=tri:c2=tri"
+        samples = _crossfade_samples(recipe, start, end, meta)
+        if samples:
+            join = f"acrossfade=ns={samples}:c1=tri:c2=tri"
         command += [
             "-filter_complex",
             (
@@ -358,6 +363,13 @@ def timed_edit_outputs(value, *, load=False, interrupted=None):
     if recipe.get("cues"):
         cues = []
         start, end = recipe.get("start", 0), recipe.get("end")
+        overlap = 0
+        if recipe.get("operation") == "delete" and recipe.get("crossfadeMs") and end is not None and start > 0:
+            from modiff.source_timeline import inspect_source_window
+
+            original = resolve_data_path_identifier(record["source"], CONFIG.paths["data"])
+            meta = inspect_source_window(original, track="audio", span=0.01, bins=1)
+            overlap = _crossfade_samples(recipe, start, end, meta) / meta["sampleRate"]
         for cue in recipe["cues"]:
             t = cue["time"]
             if recipe.get("operation", "trim") == "trim":
@@ -367,7 +379,7 @@ def timed_edit_outputs(value, *, load=False, interrupted=None):
             elif recipe.get("operation") == "delete" and t >= start:
                 if end is None or t < end:
                     continue
-                t -= end - start
+                t -= end - start + overlap
             cues.append({"name": cue["name"], "time": t, "sourceTime": cue["time"]})
         result["timing_cues"] = cues
     for key, name in (
