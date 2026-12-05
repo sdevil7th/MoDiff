@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import types
 import unittest
@@ -12,6 +13,7 @@ from modules.DiffusersRuntime.main import (
     LoadPrequantizedDiffusersComponent,
     PipelineQuantizationConfigV2,
     apply_attention_backend,
+    apply_execution_recipe_to_pipeline,
     build_quantization_config_v2,
     build_execution_recipe,
     build_runtime_capabilities,
@@ -22,6 +24,7 @@ from modules.DiffusersRuntime.main import (
     configure_vae_memory,
     estimate_pipeline_memory,
     execution_recipe_summary,
+    enable_parallel_weight_loading,
     loader_runtime_options,
     plan_execution_recipes,
     release_pipeline_memory,
@@ -36,9 +39,14 @@ class FakeAttentionComponent:
         self.is_cache_enabled = False
         self.cache_configs = []
         self.compile_calls = []
+        self.processor = types.SimpleNamespace(_attention_backend=None)
+
+    def modules(self):
+        return [self]
 
     def set_attention_backend(self, backend):
         self.backends.append(backend)
+        self.processor._attention_backend = backend
 
     def reset_attention_backend(self):
         self.backend_resets += 1
@@ -245,6 +253,31 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(pipeline.transformer.backends, ["sage"])
         self.assertEqual(result["applied"], ["transformer"])
 
+    def test_legacy_sdpa_processors_do_not_claim_a_forced_attention_backend(self):
+        from diffusers import UNet2DConditionModel
+
+        # The official ModelMixin setter also exists on this older UNet. Its
+        # processors call Torch SDPA directly and ignore the dispatcher setting.
+        unet = UNet2DConditionModel(
+            sample_size=8,
+            in_channels=4,
+            out_channels=4,
+            block_out_channels=(32,),
+            down_block_types=("CrossAttnDownBlock2D",),
+            up_block_types=("CrossAttnUpBlock2D",),
+            cross_attention_dim=32,
+            attention_head_dim=8,
+            norm_num_groups=8,
+        )
+        self.assertTrue(unet.attn_processors)
+        self.assertTrue(all(not hasattr(p, "_attention_backend") for p in unet.attn_processors.values()))
+        for backend in ("native", "_native_math", "_native_efficient"):
+            with self.subTest(backend=backend):
+                with self.assertRaisesRegex(RuntimeError, "processors.*dispatcher.*Select auto"):
+                    apply_attention_backend(types.SimpleNamespace(unet=unet), backend)
+        result = apply_attention_backend(types.SimpleNamespace(unet=unet), "auto")
+        self.assertEqual(result["reset"], ["unet"])
+
     def test_obsolete_and_mutable_hub_aiter_backends_fail_closed(self):
         self.assertNotIn("aiter", ATTENTION_BACKENDS)
         self.assertNotIn("aiter_fa2_hub", ATTENTION_BACKENDS)
@@ -256,6 +289,67 @@ class DiffusersRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported attention backend"):
                     build_execution_recipe(attention_backend=backend)
                 self.assertEqual(pipeline.transformer.backends, [])
+
+    def test_official_dispatcher_processor_retains_the_explicit_backend(self):
+        from diffusers import QwenImageTransformer2DModel
+
+        transformer = QwenImageTransformer2DModel(
+            in_channels=16, out_channels=16, num_layers=1,
+            attention_head_dim=8, num_attention_heads=2,
+            joint_attention_dim=16, axes_dims_rope=(2, 2, 4),
+        )
+        result = apply_attention_backend(types.SimpleNamespace(transformer=transformer), "_native_math")
+        self.assertEqual(result["applied"], ["transformer"])
+        processors = [m.processor for m in transformer.modules() if getattr(m, "processor", None) is not None]
+        self.assertTrue(processors)
+        self.assertTrue(all(p._attention_backend.value == "_native_math" for p in processors))
+
+    def test_setter_only_and_partially_compatible_components_cannot_claim_success(self):
+        pipeline = FakePipeline()
+        pipeline.transformer.modules = lambda: []
+        with self.assertRaisesRegex(RuntimeError, "processors.*dispatcher.*Select auto"):
+            apply_attention_backend(pipeline, "_native_math")
+        pipeline.transformer.modules = lambda: [pipeline.transformer, types.SimpleNamespace(processor=object())]
+        with self.assertRaisesRegex(RuntimeError, "processors.*dispatcher.*Select auto"):
+            apply_attention_backend(pipeline, "_native_math")
+        self.assertEqual(pipeline.transformer.backends, [])
+
+    def test_a_dispatcher_setter_that_does_not_update_processors_fails_closed(self):
+        pipeline = FakePipeline()
+        pipeline.transformer.set_attention_backend = lambda _backend: None
+        with self.assertRaisesRegex(RuntimeError, "processors did not retain"):
+            apply_attention_backend(pipeline, "_native_math")
+
+    def test_direct_torch_math_is_scoped_to_the_reviewed_component(self):
+        from torch.backends.cuda import flash_sdp_enabled, math_sdp_enabled
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
+        def forward(value):
+            if value == "error":
+                raise ValueError("forward failed")
+            return value, flash_sdp_enabled(), math_sdp_enabled()
+
+        transformer = types.SimpleNamespace(
+            forward=forward, _modiff_direct_torch_math=True,
+        )
+        pipeline = types.SimpleNamespace(transformer=transformer)
+        sibling = types.SimpleNamespace(forward=forward)
+
+        with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.MATH]):
+            self.assertEqual(apply_attention_backend(pipeline, "_native_math")["applied"], ["transformer"])
+            self.assertEqual(transformer.forward("sample"), ("sample", False, True))
+            self.assertEqual(sibling.forward("sample"), ("sample", True, True))
+            with self.assertRaisesRegex(ValueError, "forward failed"):
+                transformer.forward("error")
+            self.assertTrue(flash_sdp_enabled())
+            placement = unittest.mock.Mock(wraps=transformer.forward)
+            transformer.forward = placement
+            self.assertEqual(apply_attention_backend(pipeline, "auto")["reset"], ["transformer"])
+            self.assertIs(transformer.forward, placement)
+            self.assertEqual(transformer.forward("sample"), ("sample", True, True))
+            apply_attention_backend(pipeline, "_native_math")
+            self.assertIs(transformer.forward, placement)
+            self.assertEqual(transformer.forward("sample"), ("sample", False, True))
 
     def test_attention_auto_restores_model_and_process_defaults(self):
         from diffusers.models.attention_dispatch import AttentionBackendName, _AttentionBackendRegistry
@@ -285,6 +379,7 @@ class DiffusersRuntimeTests(unittest.TestCase):
 
         def set_backend_and_mutate_registry(backend):
             pipeline.transformer.backends.append(backend)
+            pipeline.transformer.processor._attention_backend = backend
             _AttentionBackendRegistry.set_active_backend(AttentionBackendName(backend))
 
         # Match pinned Diffusers ModelMixin semantics: configuring this model
@@ -292,7 +387,8 @@ class DiffusersRuntimeTests(unittest.TestCase):
         pipeline.transformer.set_attention_backend = set_backend_and_mutate_registry
         original_backend, _original_fn = _AttentionBackendRegistry.get_active_backend()
         try:
-            result = apply_attention_backend(pipeline, "_native_flash")
+            with patch("modules.DiffusersRuntime.main.native_flash_attention_available", return_value=True):
+                result = apply_attention_backend(pipeline, "_native_flash")
             active_backend, _active_fn = _AttentionBackendRegistry.get_active_backend()
         finally:
             _AttentionBackendRegistry.set_active_backend(original_backend)
@@ -343,6 +439,48 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertNotIn("quantization_config", summary)
         self.assertEqual(summary["quantized_components"], [])
 
+    def test_fp8_disk_group_reports_provider_before_weight_loading(self):
+        from diffusers import QuantoConfig
+        from modules.DiffusersRuntime.main import assert_runtime_quantization_full_residency
+
+        for provider, config in (
+            ("Quanto FP8", QuantoConfig(weights_dtype="float8")),
+            ("TorchAO", types.SimpleNamespace(quant_method="torchao")),
+        ):
+            quant = FakePipelineQuantizationConfig(quant_mapping={"transformer": config})
+            with self.subTest(provider=provider):
+                if provider == "Quanto FP8":
+                    self.assertEqual(build_execution_recipe(quantization_config=quant, offload_mode="group_disk")["offload_mode"], "group_disk")
+                    with self.assertRaises(ValueError):
+                        build_execution_recipe(quantization_config=quant, offload_mode="group_disk", device_map="balanced")
+                else:
+                    with self.assertRaisesRegex(ValueError, provider + ".*SSD"):
+                        build_execution_recipe(quantization_config=quant, offload_mode="group_disk")
+            with (
+                self.subTest(loader=provider),
+                patch("modules.DiffusersRuntime.main.inspect_diffusers_components") as inspect,
+                self.assertRaisesRegex(ValueError, provider + ".*SSD"),
+            ):
+                assert_runtime_quantization_full_residency(
+                    model_id="test/model", revision=None, quantization_config=quant,
+                    device="cuda:0", offload_mode="group_disk", device_map="none",
+                )
+            inspect.assert_not_called()
+            self.assertEqual(build_execution_recipe(
+                quantization_config=quant, offload_mode="none",
+            )["offload_mode"], "none")
+
+    def test_modular_disk_guard_limits_check_to_offloaded_owners(self):
+        from diffusers import QuantoConfig
+        from modiff.diffusers_offload_modes import validate_disk_quantizers
+
+        quant = {"text_encoder": QuantoConfig(weights_dtype="float8")}
+        validate_disk_quantizers("group_disk", quant, components={"transformer"})
+        validate_disk_quantizers("group_cpu", quant)
+        validate_disk_quantizers("group_disk", {"text_encoder": QuantoConfig(weights_dtype="int8")}, components=set())
+        with self.assertRaisesRegex(ValueError, "text_encoder.*Quanto FP8"):
+            validate_disk_quantizers("group_disk", quant, components={"text_encoder"})
+
     def test_manual_device_map_requires_component_placements(self):
         with self.assertRaisesRegex(ValueError, "needs at least one component placement entry"):
             build_execution_recipe(device_map="manual", device_map_overrides="{}")
@@ -374,26 +512,28 @@ class DiffusersRuntimeTests(unittest.TestCase):
             )
 
     def test_complete_pipeline_no_offload_streams_directly_to_target_accelerator(self):
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("HF_ENABLE_PARALLEL_LOADING", None)
-            recipe, device, offload, load = loader_runtime_options(
-                {
-                    "execution_recipe": {
-                        "device": "cuda:0",
-                        "offload_mode": "none",
-                        "device_map": "none",
-                    }
-                },
-                default_device="cuda:0",
-                default_offload_mode="model_cpu",
-                direct_device_load=True,
-            )
-            self.assertEqual(os.environ["HF_ENABLE_PARALLEL_LOADING"], "YES")
-
-        self.assertEqual(recipe["device_map"], "none")
-        self.assertEqual(device, "cuda:0")
-        self.assertEqual(offload, "none")
-        self.assertEqual(load["device_map"], "cuda")
+        for platform_name, parallel in (("win32", "0"), ("linux", "YES"), ("darwin", "YES")):
+            with self.subTest(platform_name=platform_name), patch.dict(os.environ, {}, clear=False), patch.object(sys, "platform", platform_name):
+                os.environ.pop("HF_ENABLE_PARALLEL_LOADING", None)
+                os.environ.pop("HF_DEACTIVATE_ASYNC_LOAD", None)
+                recipe, device, offload, load = loader_runtime_options(
+                    {
+                        "execution_recipe": {
+                            "device": "cuda:0",
+                            "offload_mode": "none",
+                            "device_map": "none",
+                        }
+                    },
+                    default_device="cuda:0",
+                    default_offload_mode="model_cpu",
+                    direct_device_load=True,
+                )
+                self.assertEqual(os.environ["HF_ENABLE_PARALLEL_LOADING"], parallel)
+                self.assertEqual(os.environ.get("HF_DEACTIVATE_ASYNC_LOAD"), "1" if platform_name == "win32" else None)
+                self.assertEqual(recipe["device_map"], "none")
+                self.assertEqual(device, "cuda:0")
+                self.assertEqual(offload, "none")
+                self.assertEqual(load["device_map"], "cuda")
 
     def test_direct_device_loading_respects_explicit_parallel_loading_opt_out(self):
         with patch.dict(os.environ, {"HF_ENABLE_PARALLEL_LOADING": "false"}):
@@ -412,6 +552,32 @@ class DiffusersRuntimeTests(unittest.TestCase):
             self.assertEqual(os.environ["HF_ENABLE_PARALLEL_LOADING"], "false")
         self.assertEqual(offload, "none")
         self.assertEqual(load["device_map"], "cuda")
+
+    def test_windows_direct_device_loading_defaults_to_serial_weight_loading(self):
+        with patch.dict(os.environ, {}, clear=False), patch.object(sys, "platform", "win32"):
+            os.environ.pop("HF_ENABLE_PARALLEL_LOADING", None)
+            os.environ.pop("HF_DEACTIVATE_ASYNC_LOAD", None)
+            _, _, offload, load = loader_runtime_options(
+                {"device": "cuda:0", "offload_mode": "none", "auto_offload": False},
+                default_device="cuda:0",
+                default_offload_mode="model_cpu",
+                direct_device_load=True,
+            )
+            self.assertEqual(os.environ.get("HF_ENABLE_PARALLEL_LOADING"), "0")
+            self.assertEqual(os.environ.get("HF_DEACTIVATE_ASYNC_LOAD"), "1")
+        self.assertEqual(offload, "none")
+        self.assertEqual(load["device_map"], "cuda")
+
+    def test_parallel_loading_flag_preserves_operator_value_and_boolean_result(self):
+        for value, enabled in (("", False), ("0", False), ("false", False), ("1", True), ("YES", True), (" on ", True)):
+            with self.subTest(value=value), patch.dict(os.environ, {
+                "HF_ENABLE_PARALLEL_LOADING": value, "HF_DEACTIVATE_ASYNC_LOAD": "",
+                "HF_PARALLEL_LOADING_WORKERS": "2",
+            }), patch.object(sys, "platform", "win32"):
+                self.assertIs(enable_parallel_weight_loading(), enabled)
+                self.assertEqual(os.environ["HF_ENABLE_PARALLEL_LOADING"], value)
+                self.assertEqual(os.environ["HF_DEACTIVATE_ASYNC_LOAD"], "")
+                self.assertEqual(os.environ["HF_PARALLEL_LOADING_WORKERS"], "2")
 
     def test_direct_device_loading_never_overrides_offload_or_explicit_map(self):
         _, _, offload, load = loader_runtime_options(
@@ -486,8 +652,59 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(result["vendor"], "amd")
         self.assertNotIn("aiter", result["attention_backends"])
         self.assertNotIn("aiter_fa2_hub", result["attention_backends"])
+        self.assertEqual(result["attention_backends"]["_native_cudnn"]["reason"], "Requires NVIDIA CUDA")
+        self.assertEqual(result["attention_backends"]["flash_hub"]["reason"], "Requires the kernels package on NVIDIA CUDA")
+        self.assertEqual(result["attention_backends"]["_flash_3_hub"]["reason"], "Requires Hub kernels on NVIDIA Hopper")
+        self.assertEqual(result["attention_backends"]["flash_4_hub"]["reason"],
+                         "Requires Hub kernels and NVIDIA compute capability 9.0 or newer")
         self.assertFalse(result["attention_backends"]["flash"]["available"])
         self.assertFalse(result["quantization_backends"]["torchao_float8"]["available"])
+        hardware["devices"][0]["architecture"] = "gfx1151"
+        with patch("sys.platform", "linux"):
+            for installed in (False, True):
+                checked = build_runtime_capabilities(hardware, torch_module=fake_torch,
+                    package_available=lambda name: installed and name == "torchao")
+                self.assertEqual(checked["quantization_backends"]["torchao_float8"]["available"], installed)
+
+    def test_native_flash_requires_actual_torch_build_support(self):
+        for support in (False, True, None, "raises"):
+            with self.subTest(support=support):
+                def probe():
+                    if support == "raises":
+                        raise RuntimeError("Unavailable capability probe")
+                    return support
+
+                cuda_backend = types.SimpleNamespace()
+                if support is not None:
+                    cuda_backend.is_flash_attention_available = probe
+                fake_torch = types.SimpleNamespace(
+                    __version__="test-cuda-build",
+                    version=types.SimpleNamespace(hip=None, cuda="12.8"),
+                    cuda=types.SimpleNamespace(
+                        get_device_capability=lambda _index: (8, 9),
+                        is_bf16_supported=lambda: True,
+                    ),
+                    backends=types.SimpleNamespace(cuda=cuda_backend),
+                )
+                result = build_runtime_capabilities(
+                    {"devices": [{"type": "cuda", "device": "cuda:0"}]},
+                    torch_module=fake_torch,
+                    package_available=lambda _name: False,
+                )
+                self.assertEqual(result["attention_backends"]["_native_flash"]["available"], support is True)
+                self.assertTrue(result["attention_backends"]["native"]["available"])
+
+    def test_unavailable_native_flash_recipe_is_rejected_before_loader_materialization(self):
+        with patch("torch.backends.cuda.is_flash_attention_available", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "Native flash SDPA.*Select auto"):
+                loader_runtime_options(
+                    {"execution_recipe": {"device": "cuda:0", "attention_backend": "_native_flash"}},
+                    default_device="cuda:0", default_offload_mode="model_cpu",
+                )
+            pipeline = FakePipeline()
+            with self.assertRaisesRegex(RuntimeError, "Native flash SDPA.*Select auto"):
+                apply_attention_backend(pipeline, "_native_flash")
+            self.assertEqual(pipeline.transformer.backends, [])
 
     def test_capability_probe_excludes_obsolete_rocm_attention_backend(self):
         class FakeCuda:
@@ -562,7 +779,9 @@ class DiffusersRuntimeTests(unittest.TestCase):
 
         self.assertEqual(result["vendor"], "nvidia")
         self.assertTrue(result["quantization_backends"]["torchao_float8"]["available"])
-        self.assertTrue(result["compile"]["available"])
+        self.assertFalse(result["compile"]["available"])
+        self.assertTrue(result["compile"]["api_available"])
+        self.assertTrue(result["compile"]["probe_required"])
 
     def test_capability_probe_reports_xpu_without_claiming_cuda_kernels(self):
         fake_torch = types.SimpleNamespace(
@@ -688,6 +907,24 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(disabled["disabled"], ["transformer"])
         self.assertFalse(pipeline.transformer.is_cache_enabled)
 
+    def test_klein_first_block_cache_refused_before_loading_or_mutating_a_pipeline(self):
+        from modules.DiffusersImage.main import LoadPipeline
+
+        for name in ("Flux2KleinPipeline", "Flux2KleinInpaintPipeline", "Flux2KleinKVPipeline"):
+            with self.subTest(pipeline=name):
+                mode = "inpaint" if name == "Flux2KleinInpaintPipeline" else "text_to_image"
+                with patch("modules.DiffusersImage.main.resolve_image_model_selection") as select:
+                    with self.assertRaisesRegex(ValueError, "First Block Cache.*FLUX.2 Klein"):
+                        LoadPipeline().execute(
+                            pipeline_class=name, mode=mode, execution_recipe={"denoiser_cache": "first_block"},
+                        )
+                    select.assert_not_called()
+                pipeline = type(name, (FakePipeline,), {})()
+                with self.assertRaisesRegex(ValueError, "Denoiser cache to None"):
+                    configure_denoiser_cache(pipeline, strategy="first_block")
+                self.assertFalse(pipeline.transformer.is_cache_enabled)
+                self.assertEqual(configure_denoiser_cache(pipeline, strategy="none")["requested"], "none")
+
     def test_magcache_options_build_current_diffusers_config(self):
         pipeline = FakePipeline()
         result = configure_denoiser_cache(
@@ -714,15 +951,17 @@ class DiffusersRuntimeTests(unittest.TestCase):
 
     def test_regional_compile_uses_diffusers_repeated_block_api(self):
         pipeline = FakePipeline()
-        result = configure_regional_compile(
-            pipeline,
-            enabled=True,
-            components="transformer",
-            backend="inductor",
-            mode="reduce-overhead",
-            fullgraph=False,
-            dynamic=True,
-        )
+        with patch("modules.DiffusersRuntime.main.require_compilation") as probe:
+            result = configure_regional_compile(
+                pipeline,
+                enabled=True,
+                components="transformer",
+                backend="inductor",
+                mode="reduce-overhead",
+                fullgraph=False,
+                dynamic=True,
+            )
+        probe.assert_called_once()
 
         self.assertEqual(result["applied"], ["transformer"])
         self.assertEqual(
@@ -736,6 +975,34 @@ class DiffusersRuntimeTests(unittest.TestCase):
                 }
             ],
         )
+
+    def test_loader_recipe_probes_target_before_cpu_pipeline_placement(self):
+        pipeline = FakePipeline()
+        pipeline._execution_device = "cpu"
+        with patch("modules.DiffusersRuntime.main.require_compilation") as probe:
+            result = apply_execution_recipe_to_pipeline(pipeline, {
+                "device": "cuda:1", "regional_compile": True,
+                "compile_components": "transformer", "compile_backend": "inductor",
+            })
+
+        probe.assert_called_once_with(device="cuda:1", backend="inductor")
+        self.assertEqual(result["compile"]["applied"], ["transformer"])
+        self.assertEqual(pipeline.moves, [])
+
+    def test_failed_target_probe_prevents_regional_compilation(self):
+        pipeline = FakePipeline()
+        pipeline._execution_device = "cpu"
+        with (
+            patch("modules.DiffusersRuntime.main.require_compilation", side_effect=RuntimeError("GPU compiler unavailable")) as probe,
+            self.assertRaisesRegex(RuntimeError, "GPU compiler unavailable"),
+        ):
+            apply_execution_recipe_to_pipeline(pipeline, {
+                "device": "cuda:0", "regional_compile": True,
+                "compile_components": "transformer",
+            })
+
+        probe.assert_called_once_with(device="cuda:0", backend="inductor")
+        self.assertEqual(pipeline.transformer.compile_calls, [])
 
     def test_layerwise_casting_is_explicit_and_idempotent(self):
         pipeline = FakePipeline()

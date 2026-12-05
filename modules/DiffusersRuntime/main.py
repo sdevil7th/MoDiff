@@ -5,10 +5,16 @@ import hashlib
 import json
 import importlib.util
 import os
+import sys
+import threading
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from modiff.NodeBase import NodeBase
+from modiff.diffusers_offload_modes import packed_transformer_disk_provider, validate_disk_quantizers
+from modiff.runtime_compilation import cached_compilation_status, require_compilation
+from modiff.modular_runtime_policy import ROCM_BF16_VISION_MATH
 from modiff.model_artifact_catalog import (
     catalog_artifact_file,
     catalog_repository_pin,
@@ -48,6 +54,11 @@ ATTENTION_COMPONENTS = (
     "controlnet",
     "prior",
 )
+HUB_ATTENTION_BACKENDS = frozenset(name for name in ATTENTION_BACKENDS if name.endswith('_hub'))
+HUB_ATTENTION_UNAVAILABLE = (
+    "No immutable Hub attention binary has been qualified for this backend. Select auto attention."
+)
+_TORCH_SDPA_LOCK = threading.RLock()
 
 SAFETENSORS_DTYPE_BYTES = {
     "F64": 8,
@@ -90,18 +101,16 @@ def _normalize_optional_quantization_config(value: Any):
 
 
 def enable_parallel_weight_loading() -> bool:
-    """Enable Hugging Face's supported sharded-loader fast path.
+    """Apply shared loader defaults and report the selected parallel flag.
 
-    Diffusers recommends pairing parallel shard loading with a direct CUDA
-    device map so the allocator can reserve the destination up front. Respect
-    an explicit environment choice; otherwise enable the upstream default
-    worker count for complete pipelines that opt into direct loading.
+    Ordinary launch applies these defaults before Diffusers imports. Direct
+    loader callers use the same Windows serial/non-Windows parallel policy;
+    neither path overwrites an explicit operator choice or worker count.
     """
+    from modiff.runtime_environment import configure_model_loading
 
-    configured = os.environ.get("HF_ENABLE_PARALLEL_LOADING")
-    if configured is None:
-        os.environ["HF_ENABLE_PARALLEL_LOADING"] = "YES"
-        return True
+    configure_model_loading()
+    configured = os.environ["HF_ENABLE_PARALLEL_LOADING"]
     return configured.strip().upper() in {"1", "ON", "TRUE", "YES"}
 
 
@@ -342,24 +351,151 @@ def _restore_diffusers_attention_registry_default() -> str:
     return default_backend.value
 
 
+def native_flash_attention_available(torch_module: Any) -> bool:
+    """Check compiled support without allocating a model or invoking a kernel."""
+    cuda_backend = getattr(getattr(torch_module, "backends", None), "cuda", None)
+    probe = getattr(cuda_backend, "is_flash_attention_available", None)
+    try:
+        return bool(probe()) if callable(probe) else False
+    except Exception:
+        return False
+
+
+def native_cudnn_attention_available(torch_module: Any) -> bool:
+    cudnn = getattr(getattr(torch_module, "backends", None), "cudnn", None)
+    available = getattr(cudnn, "is_available", None)
+    return bool(not getattr(getattr(torch_module, "version", None), "hip", None) and callable(available) and available())
+
+
+def _hub_attention_unavailable_reason(provider, vendor):
+    # Non-NVIDIA registry diagnostics are embedded in released stock
+    # interfaces. Keep those accurate reasons and their serialized identity.
+    if vendor == "nvidia":
+        return HUB_ATTENTION_UNAVAILABLE
+    if provider in {"_flash_3_hub", "_flash_3_varlen_hub"}:
+        return "Requires Hub kernels on NVIDIA Hopper"
+    if provider == "flash_4_hub":
+        return "Requires Hub kernels and NVIDIA compute capability 9.0 or newer"
+    return "Requires the kernels package on NVIDIA CUDA"
+
+
+class AttentionProviderUnavailable(RuntimeError):
+    modiff_error_code = "attention_provider_unavailable"
+    modiff_category = "configuration"
+    modiff_recovery_hint = "Choose Automatic in the active attention setting or select a compatible model and GPU."
+
+
+def require_attention_backend(backend: str, *, device=None, model_type=None) -> None:
+    if backend in HUB_ATTENTION_BACKENDS:
+        # The installed kernels package is a client, not a reviewed executable
+        # artifact. Diffusers otherwise resolves a version range at model load.
+        raise AttentionProviderUnavailable(HUB_ATTENTION_UNAVAILABLE)
+    if backend not in {"_native_flash", "_native_cudnn"}:
+        return
+    import torch
+
+    if device is not None and str(device).split(':')[0] != 'cuda':
+        raise AttentionProviderUnavailable(f"{backend} requires a GPU device. Select auto attention or a compatible device.")
+    if backend == "_native_flash" and not native_flash_attention_available(torch):
+        raise AttentionProviderUnavailable("Native flash SDPA is unavailable in this Torch build. Select auto attention.")
+    if backend == "_native_cudnn" and not native_cudnn_attention_available(torch):
+        raise AttentionProviderUnavailable("NVIDIA cuDNN attention requires a CUDA build with cuDNN. Select auto attention.")
+    if model_type in {"StableDiffusionPipeline", "StableDiffusionImg2ImgPipeline", "StableDiffusionInpaintPipeline",
+                      "StableDiffusionXLPipeline", "StableDiffusionXLImg2ImgPipeline", "StableDiffusionXLInpaintPipeline",
+                      "StableDiffusionXLModularPipeline", "SanaSprintPipeline", "SanaSprintImg2ImgPipeline"}:
+        raise AttentionProviderUnavailable(
+            f"{model_type} uses attention processors without a Diffusers backend selector. Select auto attention."
+        )
+
+
+def _dispatcher_attention_processors(component: Any) -> list[Any]:
+    """Inspect the processor contract used by the official ModelMixin setter.
+
+    Older models inherit that setter but their processors call Torch directly.
+    A successful setter call alone therefore does not establish backend support.
+    Keep upstream processors intact rather than replacing them or overriding
+    Torch's process-wide kernel policy.
+    """
+    modules = getattr(component, "modules", None)
+    if not callable(modules):
+        return []
+    processors = [
+        processor for module in modules()
+        if (processor := getattr(module, "processor", None)) is not None
+    ]
+    if not processors or any(not hasattr(processor, "_attention_backend") for processor in processors):
+        return []
+    return processors
+
+
+def _enable_direct_torch_math(component: Any) -> None:
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    if not hasattr(component, "_modiff_direct_torch_math_enabled"):
+        forward = component.forward
+
+        @wraps(forward)
+        def scoped_forward(*args, **kwargs):
+            if not component._modiff_direct_torch_math_enabled:
+                return forward(*args, **kwargs)
+            with _TORCH_SDPA_LOCK, sdpa_kernel(SDPBackend.MATH):
+                return forward(*args, **kwargs)
+
+        # The wrapper stays inside any later Accelerate hook. Resetting the
+        # policy must not replace the hook that controls component placement.
+        component.forward = scoped_forward
+    component._modiff_direct_torch_math_enabled = True
+
+
 def apply_attention_backend(pipeline: Any, backend: str, components: Any = None) -> dict[str, Any]:
     requested = str(backend or "auto")
     if requested not in ATTENTION_BACKENDS:
         raise ValueError(f"Unsupported attention backend {requested!r}.")
+    require_attention_backend(requested)
 
     requested_components = _string_list(components)
-    candidate_names = requested_components or list(ATTENTION_COMPONENTS)
+    strict_native = requested in {"_native_flash", "_native_cudnn"}
+    candidate_names = requested_components or [
+        name for name in ATTENTION_COMPONENTS if not strict_native or name != "controlnet"
+    ]
     applied = []
     reset = []
     unsupported = []
     seen = set()
     registry_default = None
+    prior_processors = []
     try:
+        if strict_native:
+            # Preflight every requested component before changing even the first
+            # expert. A partially configured dual-denoiser pipeline cannot
+            # satisfy a required provider.
+            for name in candidate_names:
+                component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name, None)
+                if component is None:
+                    if name in requested_components:
+                        raise AttentionProviderUnavailable(f"Required attention component {name!r} is absent. Select auto attention.")
+                    continue
+                processors = _dispatcher_attention_processors(component)
+                if not callable(getattr(component, "set_attention_backend", None)) or not processors:
+                    raise AttentionProviderUnavailable(f"Attention backend {requested!r} cannot be required for {name}; "
+                                                       "its processors have no compatible Diffusers dispatcher. Select auto attention.")
+                prior_processors.extend((processor, processor._attention_backend) for processor in processors)
         for name in candidate_names:
             component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name, None)
             if component is None or id(component) in seen:
                 continue
             seen.add(id(component))
+
+            if getattr(component, "_modiff_direct_torch_math", False):
+                if requested == "_native_math":
+                    _enable_direct_torch_math(component)
+                    applied.append(name)
+                    continue
+                if getattr(component, "_modiff_direct_torch_math_enabled", False):
+                    component._modiff_direct_torch_math_enabled = False
+                    if requested == "auto":
+                        reset.append(name)
+                        continue
 
             if requested == "auto":
                 resetter = getattr(component, "reset_attention_backend", None)
@@ -377,17 +513,33 @@ def apply_attention_backend(pipeline: Any, backend: str, components: Any = None)
             if not callable(setter):
                 unsupported.append(name)
                 continue
+            processors = _dispatcher_attention_processors(component)
+            if not processors:
+                unsupported.append(name)
+                continue
             try:
                 setter(requested)
+                if any(getattr(processor._attention_backend, "value", processor._attention_backend) != requested
+                       for processor in processors):
+                    raise RuntimeError("the selected attention processors did not retain the requested backend")
             except Exception as exc:
                 raise RuntimeError(f"Could not apply attention backend {requested!r} to {name}: {exc}") from exc
             applied.append(name)
 
+        for name in applied + reset:
+            component = pipeline if name in ("pipeline", "self") else getattr(pipeline, name)
+            component._modiff_requested_attention = requested
+
         if requested != "auto" and not applied:
             raise RuntimeError(
                 f"Attention backend {requested!r} could not be applied because the selected pipeline components "
-                "do not expose set_attention_backend()."
+                "have no compatible attention processors that honor the Diffusers dispatcher. "
+                "Select auto attention for this model."
             )
+    except Exception:
+        for processor, previous in prior_processors:
+            processor._attention_backend = previous
+        raise
     finally:
         # ``reset_attention_backend`` in the pinned Diffusers revision clears
         # model processors but does not restore the registry.  Explicit
@@ -430,6 +582,18 @@ def configure_vae_memory(pipeline: Any, *, slicing: bool, tiling: bool) -> dict[
     return {"applied": applied, "unsupported": unsupported}
 
 
+def validate_denoiser_cache(strategy: str | None, pipeline_class: str) -> None:
+    # Diffusers' first-block hook subtracts the two-stream head result from the
+    # single-stream tail tensor on Klein. Its threshold cannot change these types.
+    if strategy == "first_block" and pipeline_class in {
+        "Flux2KleinPipeline", "Flux2KleinInpaintPipeline", "Flux2KleinKVPipeline",
+    }:
+        raise ValueError(
+            "First Block Cache is incompatible with the FLUX.2 Klein transformer in this Diffusers release. "
+            "Set Denoiser cache to None to sample normally."
+        )
+
+
 def configure_denoiser_cache(
     pipeline: Any,
     *,
@@ -438,6 +602,7 @@ def configure_denoiser_cache(
     options: Any = None,
 ) -> dict[str, Any]:
     requested = str(strategy or "none")
+    validate_denoiser_cache(requested, type(pipeline).__name__)
     cache_options = _json_object(options, "Denoiser cache options")
     candidates = [
         (name, getattr(pipeline, name, None))
@@ -548,6 +713,7 @@ def configure_regional_compile(
     pipeline: Any,
     *,
     enabled: bool,
+    device: str | None = None,
     components: Any = None,
     backend: str = "inductor",
     mode: str = "default",
@@ -556,6 +722,14 @@ def configure_regional_compile(
 ) -> dict[str, Any]:
     if not enabled:
         return {"requested": False, "applied": []}
+    # Loader recipes are applied before placement/offload hooks. Their target
+    # must take precedence over a freshly loaded pipeline's CPU device.
+    execution_device = device or getattr(pipeline, "_execution_device", None)
+    if execution_device is None:
+        import torch
+
+        execution_device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    require_compilation(device=str(execution_device), backend=str(backend or "inductor"))
     requested_components = _string_list(components) or ["transformer", "transformer_2", "unet", "prior"]
     applied = []
     unsupported = []
@@ -839,11 +1013,14 @@ def build_execution_recipe(
     if normalized_device_map == "manual" and not manual_map:
         raise ValueError("Manual device mapping needs at least one component placement entry.")
     normalized_offload = str(offload_mode or "none")
+    packed_disk = packed_transformer_disk_provider(normalized_offload, quantization_config)
+    if not packed_disk:
+        validate_disk_quantizers(normalized_offload, quantization_config)
     normalized_attention_backend = str(attention_backend or "auto")
     if normalized_attention_backend not in ATTENTION_BACKENDS:
         raise ValueError(f"Unsupported attention backend {normalized_attention_backend!r}.")
     if quantization_config is not None and (
-        normalized_offload != "none" or normalized_device_map not in {"none", "cuda"}
+        (normalized_offload != "none" and not packed_disk) or normalized_device_map not in {"none", "cuda"}
     ):
         raise ValueError(
             "Runtime quantization cannot use CPU/disk offload or a split device map. "
@@ -917,6 +1094,7 @@ def loader_runtime_options(
     if not isinstance(recipe, dict):
         raise TypeError("Execution Recipe must come from a Diffusers Execution Recipe node.")
     device = str(recipe.get("device") or kwargs.get("device") or default_device)
+    require_attention_backend(str(recipe.get("attention_backend") or "auto"), device=device)
     recipe_offload = recipe.get("offload_mode")
     auto_offload = bool(kwargs.get("auto_offload", True))
     if recipe_offload is not None:
@@ -970,21 +1148,29 @@ def assert_runtime_quantization_full_residency(
     device: str,
     offload_mode: str,
     device_map: Any,
+    packed_disk: bool = False,
 ) -> dict[str, int]:
     """Admit expert on-load quantization only when the source fits entirely on one GPU."""
     if quantization_config is None:
         return {"source_weight_bytes": 0, "required_bytes": 0, "free_bytes": 0}
+    packed_disk = packed_disk and packed_transformer_disk_provider(offload_mode, quantization_config)
+    if not packed_disk:
+        validate_disk_quantizers(offload_mode, quantization_config)
     if not model_id:
         raise ValueError("Runtime quantization needs a source model so full GPU residency can be checked.")
     if not str(device).startswith("cuda"):
         raise ValueError("Runtime quantization requires a CUDA/ROCm GPU. Use a pre-quantized artifact on this backend.")
-    if str(offload_mode or "none") != "none" or device_map not in {None, "none", "cuda"}:
+    if (str(offload_mode or "none") != "none" and not packed_disk) or device_map not in (None, "none", "cuda"):
         raise ValueError(
             "Runtime quantization is blocked while CPU/disk offload or split placement is enabled. "
             "Use Create optimized copy instead."
         )
 
-    inventory = inspect_diffusers_components(model_id, revision)
+    source = model_id
+    if packed_disk:
+        from utils.huggingface import exact_cached_snapshot_path
+        source = str(exact_cached_snapshot_path(model_id, revision))
+    inventory = inspect_diffusers_components(source, revision)
     source_bytes = int(inventory.get("total_weight_bytes") or 0)
     if source_bytes <= 0:
         raise ValueError(
@@ -1025,25 +1211,113 @@ def assert_runtime_quantization_full_residency(
     return {"source_weight_bytes": source_bytes, "required_bytes": required, "free_bytes": free_bytes}
 
 
-def configure_rocm_vision_attention(pipeline: Any, *, torch_module: Any = None) -> list[str]:
-    """Keep ROCm vision SDPA failures out of multimodal prompt embeddings.
+_ROCM_BF16_VISION_MATH = ROCM_BF16_VISION_MATH
 
-    Use Transformers' public subconfig setter, leaving text and Diffusers
-    denoiser attention alone. Only the default SDPA vision implementation is
-    replaced; explicit alternate implementations and non-ROCm hosts are retained.
+
+def _rocm_bf16_vision_math_attention(module, query, key, value, attention_mask=None, *args, **kwargs):
+    """Delegate to HF SDPA with a scoped, finite BF16 math implementation.
+
+    The native ROCm fused kernel can produce non-finite large vision results;
+    eager/FP32 math instead materializes oversized score workspaces. Keep the
+    model's BF16 arithmetic and official mask semantics without changing its
+    reference geometry. The supported graph worker serializes model execution;
+    the lock additionally protects nested/concurrent calls to this adapter.
     """
+    import torch
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+    from transformers.integrations.sdpa_attention import sdpa_attention_forward
+
+    if getattr(query, "dtype", None) != torch.bfloat16:
+        raise RuntimeError("The reviewed ROCm vision math policy requires bfloat16 inputs.")
+    with _TORCH_SDPA_LOCK:
+        previous = torch.backends.cuda.fp16_bf16_reduction_math_sdp_allowed()
+        try:
+            torch.backends.cuda.allow_fp16_bf16_reduction_math_sdp(True)
+            with sdpa_kernel([SDPBackend.MATH]):
+                result = sdpa_attention_forward(module, query, key, value, attention_mask, *args, **kwargs)
+                if not torch.isfinite(result[0]).all().item():
+                    raise RuntimeError("Non-finite ROCm vision attention output; generation was not continued.")
+                return result
+        finally:
+            torch.backends.cuda.allow_fp16_bf16_reduction_math_sdp(previous)
+
+
+def _register_rocm_bf16_vision_math():
+    # Both public registries are required: registering attention alone must not
+    # cause Transformers to omit a model's normal attention-mask construction.
+    from transformers import AttentionInterface
+    from transformers.masking_utils import AttentionMaskInterface, sdpa_mask
+
+    AttentionInterface.register(_ROCM_BF16_VISION_MATH, _rocm_bf16_vision_math_attention)
+    AttentionMaskInterface.register(_ROCM_BF16_VISION_MATH, sdpa_mask)
+
+
+def _rocm_vision_attention_target(component, torch_module):
+    vision = getattr(getattr(component, "config", None), "vision_config", None)
+    cuda = getattr(getattr(torch_module, "backends", None), "cuda", None)
+    bfloat16 = getattr(torch_module, "bfloat16", None)
+    if (
+        getattr(vision, "model_type", None) in {"qwen3_vl", "qwen3_vl_vision"}
+        and bfloat16 is not None
+        and getattr(component, "dtype", None) == bfloat16
+        and callable(getattr(cuda, "allow_fp16_bf16_reduction_math_sdp", None))
+        and callable(getattr(cuda, "fp16_bf16_reduction_math_sdp_allowed", None))
+    ):
+        return _ROCM_BF16_VISION_MATH
+    return "eager"
+
+
+def rocm_vision_attention_requires_configuration(component: Any, *, torch_module: Any = None) -> bool:
+    """Inspect the same default vision boundary without changing source ownership."""
     if torch_module is None:
         import torch as torch_module
     if not getattr(getattr(torch_module, "version", None), "hip", None):
+        return False
+    vision = getattr(getattr(component, "config", None), "vision_config", None)
+    return getattr(vision, "_attn_implementation", None) == "sdpa" and callable(
+        getattr(component, "set_attn_implementation", None)
+    )
+
+
+def configure_rocm_vision_attention(pipeline: Any, *, torch_module: Any = None, component_policies=None) -> list[str]:
+    """Keep ROCm vision SDPA failures out of multimodal prompt embeddings.
+
+    Use Transformers' public subconfig setter, leaving text and Diffusers
+    denoiser attention alone. Only a declared reference-component policy selects
+    BF16 Qwen3-VL math SDPA; default eager fallbacks retain their behavior.
+    """
+    if torch_module is None:
+        import torch as torch_module
+    policies = {} if component_policies is None else component_policies
+    if type(policies) is not dict or any(
+        not isinstance(name, str) or policy != _ROCM_BF16_VISION_MATH for name, policy in policies.items()
+    ):
+        raise ValueError("ROCm vision attention needs a declared component policy.")
+    components = getattr(pipeline, "components", {})
+    if set(policies) - set(components):
+        raise ValueError("A declared ROCm vision policy must name a loaded component.")
+    if not getattr(getattr(torch_module, "version", None), "hip", None):
+        if policies:
+            raise ValueError("The reference vision math policy requires the reviewed ROCm runtime.")
         return []
     applied = []
-    for name, component in getattr(pipeline, "components", {}).items():
-        vision = getattr(getattr(component, "config", None), "vision_config", None)
-        setter = getattr(component, "set_attn_implementation", None)
-        if getattr(vision, "_attn_implementation", None) != "sdpa" or not callable(setter):
+    for name, component in components.items():
+        requested = policies.get(name)
+        needs_configuration = rocm_vision_attention_requires_configuration(component, torch_module=torch_module)
+        if not requested and not needs_configuration:
             continue
-        setter({"vision_config": "eager"})
-        if vision._attn_implementation != "eager":
+        vision = getattr(getattr(component, "config", None), "vision_config", None)
+        target = _rocm_vision_attention_target(component, torch_module) if requested else "eager"
+        if requested and target != requested:
+            raise RuntimeError("The reference vision math policy requires BF16 Qwen3-VL and Torch math controls.")
+        if requested and getattr(vision, "_attn_implementation", None) == requested:
+            continue
+        if requested and not needs_configuration:
+            raise RuntimeError("The declared reference vision policy differs from its model owner's attention choice.")
+        if target == _ROCM_BF16_VISION_MATH:
+            _register_rocm_bf16_vision_math()
+        component.set_attn_implementation({"vision_config": target})
+        if vision._attn_implementation != target:
             raise RuntimeError(f"Could not apply stable ROCm vision attention to {name}.")
         applied.append(name)
     return applied
@@ -1084,6 +1358,7 @@ def apply_execution_recipe_to_pipeline(pipeline: Any, recipe: dict[str, Any]) ->
     compile_result = configure_regional_compile(
         pipeline,
         enabled=bool(recipe.get("regional_compile", False)),
+        device=recipe.get("device"),
         components=recipe.get("compile_components"),
         backend=recipe.get("compile_backend") or "inductor",
         mode=recipe.get("compile_mode") or "default",
@@ -1132,6 +1407,11 @@ def build_runtime_capabilities(
         if backend == "xpu"
         else "cpu"
     )
+    compile_device = str((accelerator or {}).get("device") or "cpu")
+    if compile_device.startswith("cpu:"):
+        compile_device = "cpu"
+    compiler = cached_compilation_status(device=compile_device)
+    flex_compiler = cached_compilation_status(device=compile_device, require_flex=True)
 
     capability = None
     if backend == "cuda":
@@ -1173,30 +1453,39 @@ def build_runtime_capabilities(
 
     flash_attn_available = backend == "cuda" and package_available("flash_attn")
     flash_attn_3_available = vendor == "nvidia" and package_available("flash_attn_interface")
-    hub_kernels_available = vendor == "nvidia" and package_available("kernels")
     sage_available = backend == "cuda" and package_available("sageattention")
     xformers_available = vendor == "nvidia" and package_available("xformers")
+    native_flash_available = backend == "cuda" and native_flash_attention_available(torch_module)
+    native_cudnn_available = vendor == "nvidia" and native_cudnn_attention_available(torch_module)
+    cudnn_reason = "Requires NVIDIA CUDA"
+    if vendor == "nvidia":
+        cudnn_reason = ("NVIDIA cuDNN is present; verify the selected workload."
+                        if native_cudnn_available else "Requires NVIDIA CUDA with cuDNN.")
     attention = {
         "native": {"available": True, "reason": "PyTorch SDPA fallback"},
         "_native_math": {"available": True, "reason": "Portable PyTorch math fallback"},
         "_native_flash": {
-            "available": backend == "cuda",
-            "reason": "PyTorch accelerator flash SDPA" if backend == "cuda" else "Requires a CUDA/ROCm torch backend",
+            "available": native_flash_available,
+            "reason": (
+                "PyTorch build includes accelerator flash SDPA"
+                if native_flash_available
+                else "Native flash SDPA is unavailable in this Torch build. Select auto attention."
+            ),
         },
         "_native_efficient": {
             "available": backend == "cuda",
             "reason": "PyTorch memory-efficient SDPA" if backend == "cuda" else "Requires a CUDA/ROCm torch backend",
         },
         "_native_cudnn": {
-            "available": vendor == "nvidia",
-            "reason": "NVIDIA cuDNN attention" if vendor == "nvidia" else "Requires NVIDIA CUDA",
+            "available": native_cudnn_available,
+            "reason": cudnn_reason,
         },
         "flex": {
-            "available": backend == "cuda" and hasattr(getattr(torch_module, "nn", None), "attention"),
+            "available": backend == "cuda" and bool(flex_compiler.get("available")),
             "reason": (
-                "PyTorch FlexAttention is available"
-                if backend == "cuda" and hasattr(getattr(torch_module, "nn", None), "attention")
-                else "Requires a PyTorch accelerator build with FlexAttention"
+                "Compiled FlexAttention kernel executed successfully"
+                if backend == "cuda" and flex_compiler.get("available")
+                else "Requires a successful compiled FlexAttention probe on this accelerator"
             ),
         },
         "flash": {
@@ -1213,22 +1502,8 @@ def build_runtime_capabilities(
             "available": flash_attn_available,
             "reason": "flash-attn variable-length kernels detected" if flash_attn_available else "Requires flash-attn",
         },
-        "flash_hub": {
-            "available": hub_kernels_available,
-            "reason": "Hugging Face Hub kernels runtime detected" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
-        },
-        "flash_varlen_hub": {
-            "available": hub_kernels_available,
-            "reason": "Hugging Face variable-length kernels are available" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
-        },
-        "flash_4_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": (
-                "FlashAttention 4 Hub kernels are available on Hopper/Blackwell"
-                if hub_kernels_available and capability and capability >= (9, 0)
-                else "Requires Hub kernels and NVIDIA compute capability 9.0 or newer"
-            ),
-        },
+        **{name: {"available": False, "reason": _hub_attention_unavailable_reason(name, vendor)}
+           for name in sorted(HUB_ATTENTION_BACKENDS)},
         "_flash_3": {
             "available": flash_attn_3_available,
             "reason": "FlashAttention 3 interface detected" if flash_attn_3_available else "Requires the FlashAttention 3 interface on NVIDIA Hopper",
@@ -1236,14 +1511,6 @@ def build_runtime_capabilities(
         "_flash_varlen_3": {
             "available": flash_attn_3_available,
             "reason": "FlashAttention 3 variable-length interface detected" if flash_attn_3_available else "Requires the FlashAttention 3 interface on NVIDIA Hopper",
-        },
-        "_flash_3_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": "FlashAttention 3 Hub kernels are available" if hub_kernels_available else "Requires Hub kernels on NVIDIA Hopper",
-        },
-        "_flash_3_varlen_hub": {
-            "available": hub_kernels_available and bool(capability and capability >= (9, 0)),
-            "reason": "FlashAttention 3 variable-length Hub kernels are available" if hub_kernels_available else "Requires Hub kernels on NVIDIA Hopper",
         },
         "sage": {
             "available": sage_available,
@@ -1254,10 +1521,6 @@ def build_runtime_capabilities(
                 if backend == "cuda"
                 else "Requires a CUDA/ROCm torch backend"
             ),
-        },
-        "sage_hub": {
-            "available": hub_kernels_available,
-            "reason": "SageAttention Hub kernels are available" if hub_kernels_available else "Requires the kernels package on NVIDIA CUDA",
         },
         "sage_varlen": {
             "available": sage_available,
@@ -1279,6 +1542,7 @@ def build_runtime_capabilities(
     quanto_installed = package_available("optimum.quanto") or package_available("quanto")
     bitsandbytes_installed = package_available("bitsandbytes")
     torchao_fp8_device = vendor == "nvidia" and capability is not None and capability >= (8, 9)
+    rocm_weight_only = vendor == "amd" and sys.platform == "linux" and accelerator.get("architecture") == "gfx1151"
     blackwell_device = vendor == "nvidia" and capability is not None and capability >= (10, 0)
     quantization = {
         "none": {
@@ -1310,8 +1574,9 @@ def build_runtime_capabilities(
             "reason": "TorchAO package detected" if torchao_installed else "TorchAO package is not installed",
         },
         "torchao_float8": {
-            "available": torchao_installed and torchao_fp8_device,
-            "reason": "TorchAO detected on an FP8-capable NVIDIA device"
+            "available": torchao_installed and (torchao_fp8_device or rocm_weight_only),
+            "reason": "Weight-only FP8 on Radeon 8060S for reviewed profiles" if rocm_weight_only and torchao_installed
+            else "TorchAO detected on an FP8-capable NVIDIA device"
             if torchao_fp8_device
             else "Requires TorchAO and a qualified NVIDIA compute capability of at least 8.9",
         },
@@ -1355,7 +1620,8 @@ def build_runtime_capabilities(
         "attention_backends": attention,
         "quantization_backends": quantization,
         "compile": {
-            "available": callable(getattr(torch_module, "compile", None)),
+            **compiler,
+            "api_available": callable(getattr(torch_module, "compile", None)),
             "regional_requires_model_probe": True,
         },
         "denoiser_cache": {
@@ -1691,11 +1957,17 @@ class PipelineQuantizationConfigV2(NodeBase):
             excluded_modules=kwargs.get("excluded_modules"),
             component_overrides=kwargs.get("component_overrides"),
         )
+        from modiff.execution_input_provenance import disabled_quantization_projection
+        result_config = config if config is not None else dict(NO_QUANTIZATION_CONFIG)
+        inactive = {'dtype': 'feature-disabled', 'excluded_modules': 'feature-disabled'} if config is None else {}
+        self.record_field_accounting(kwargs, consumed={key: value for key, value in kwargs.items() if key not in inactive},
+            inactive=inactive,
+            output_projections={'quantization_config': disabled_quantization_projection(result_config)})
         return {
             # Connected output sockets must carry a concrete value. A disabled
             # marker keeps the quantization flow visible and executable while
             # build_execution_recipe normalizes it back to no quantization.
-            "quantization_config": config if config is not None else dict(NO_QUANTIZATION_CONFIG),
+            "quantization_config": result_config,
             "summary": json.dumps(summary, sort_keys=True),
         }
 
@@ -2027,6 +2299,21 @@ class DiffusersExecutionRecipe(NodeBase):
             cache_threshold=float(kwargs.get("cache_threshold", 0.05)),
             cache_options=kwargs.get("cache_options"),
         )
+        from modiff.execution_input_provenance import disabled_quantization_projection, execution_recipe_projection
+        inactive = {}
+        for enabled, fields in (
+            (recipe['layerwise_casting'], ('layerwise_casting_components', 'layerwise_storage_dtype', 'layerwise_compute_dtype')),
+            (recipe['channels_last'], ('channels_last_components',)),
+            (recipe['regional_compile'], ('compile_components', 'compile_backend', 'compile_mode', 'compile_fullgraph', 'compile_dynamic')),
+            (recipe['denoiser_cache'] != 'none', ('cache_threshold', 'cache_options')),
+            (recipe['device_map_strategy'] == 'manual', ('device_map_overrides',)),
+        ):
+            if not enabled:
+                inactive.update({key: 'feature-disabled' for key in fields})
+        self.record_field_accounting(kwargs, consumed={key: value for key, value in kwargs.items() if key not in inactive},
+            inactive=inactive,
+            input_projections={'quantization_config': disabled_quantization_projection(kwargs.get('quantization_config'))},
+            output_projections={'execution_recipe': execution_recipe_projection(recipe)})
         return {
             "execution_recipe": recipe,
             "summary": json.dumps(execution_recipe_summary(recipe), sort_keys=True),

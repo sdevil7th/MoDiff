@@ -21,20 +21,25 @@ MODULAR_METADATA_ACTIONS = {
 }
 
 METADATA_ACTIONS = {
+    "modules.Image": {"Load": frozenset({"show_authored_outputs"})},
+    "modules.Audio": {"Load": frozenset({"show_authored_outputs"})},
+    "modules.MediaSource": {"ReadLocalMedia": frozenset({"show_reader"})},
     "modules.Spandrel": {"Upscaler": frozenset({"update_model_selection"})},
-    "modules.Video": {"UpscaleVideo": frozenset({"update_model_selection"})},
+    "modules.Video": {"UpscaleVideo": frozenset({"update_model_selection"}), "Load": frozenset({"show_authored_outputs"})},
     "modules.ModularDiffusers": MODULAR_METADATA_ACTIONS,
     "modules.DiffusersImage": {
         "LoadPipeline": frozenset({"update_pipeline_contract"}),
         **{action: frozenset({"update_image_contract"}) for action in (
             "Generate", "Edit", "LayerDecompose", "Inpaint", "ControlGenerate",
             "ControlEdit", "ControlInpaint", "UnconditionalGenerate", "PredictMap",
+            "EncodeInputs", "Denoise",
         )},
     },
     "modules.DiffusersAudio": {action: frozenset({"update_audio_contract"}) for action in ("LoadPipeline", "Generate")},
     "modules.DiffusersThreeD": {action: frozenset({"update_three_d_contract"}) for action in ("LoadPipeline", "GenerateRenderedArtifact")},
     "modules.DiffusersVideo": {
         "LoadPipeline": frozenset({"select_adapter"}),
+        **{action: frozenset({"update_stage_contract"}) for action in ("EncodeInputs", "Denoise")},
         **{action: frozenset({"update_adapter_modes"}) for action in ("Generate", "GenerateVideoAudio", "GenerateLTX2", "GenerateSequence")},
     },
 }

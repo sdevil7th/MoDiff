@@ -10,6 +10,24 @@ from modiff.operation_contracts import _identifier, operation_owns_model
 from modiff.operation_starters import resolve_operation_starter
 
 
+def _image_starter_rank(task, repository):
+    """Editorial order among eligible primary models for a new image workflow."""
+    if task not in {"text_to_image", "image_to_image", "edit_image", "multi_image_reference_edit",
+                    "inpaint", "outpaint", "control_image", "control_edit_image", "control_inpaint"}:
+        return 4
+    publisher, _, model = repository.partition("/")
+    if publisher == "black-forest-labs":
+        if model.startswith("flux-3-image-"):
+            return 0
+        if model.startswith("FLUX.2-"):
+            return 2
+        if model.startswith("FLUX.1-"):
+            return 3
+    if repository == "MiniMaxAI/MiniMax-H3-Image":
+        return 1
+    return 4
+
+
 def starter_api_graph(starter):
     """Project declared inputs for the existing read-only memory planner."""
     nodes = {
@@ -131,12 +149,13 @@ def resolve_task_starter(modules, catalog, selection, *, installed, inspect_reso
             memory = [requirements.get(key) for key in ("systemRamBytes", "vramBytes")]
             if all(isinstance(value, (int, float)) and value >= 0 for value in memory):
                 cost = sum(memory)
-        suitable.append((support["decomposition"] != "stages", cost, profile["id"], starter))
+        rank = _image_starter_rank(task, profile["default_repo"])
+        suitable.append((rank, support["decomposition"] != "stages", cost, profile["id"], starter))
         if profile["id"] == preferred:
             suitable = [suitable[-1]]
             break
     if suitable:
-        _, _, identity, starter = min(suitable, key=lambda row: row[:3])
+        _, _, _, identity, starter = min(suitable, key=lambda row: row[:4])
         return {"schemaVersion": 1, "starter": starter, "profileId": identity, "unbound": False,
                 "message": "Using a compatible installed model. Run rechecks inputs and memory."}
     return {"schemaVersion": 1, "starter": unbind_starter(fallback), "profileId": None, "unbound": True,

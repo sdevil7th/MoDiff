@@ -1,4 +1,4 @@
-"""Classify the 77 public templates without re-running graphs.
+"""Classify public templates without re-running graphs.
 
 The release contract already records which historical Gallery examples still
 match the current generic-node graphs. This module turns that evidence into a
@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 
 from modiff.local_review_receipts import canonical_content_hash
 
@@ -24,10 +25,20 @@ LOCAL_RECEIPT_LEDGERS = (
 )
 CURRENT_STATUS = "current"
 LEGACY_CURRENT_STATUS = "legacy_node_contract_match"
+RETAINED_RECEIPT_SCOPE = "current_reviewed_retained_recipe"
+RETAINED_PROOF_KIND = "reviewed_retained_template_execution"
+PRIVATE_PROOF_KIND = "real_backend_private_workflow"
+PRIVATE_EVIDENCE_MATCH = "exact_private_template"
+PRIVATE_RECIPE_SCOPES = {"research_academic_only", "personal_noncommercial"}
+NATIVE_TEMPLATE_PROOFS = {
+    "exact_reviewed_template_replay": "native_template_replay",
+    "reviewed_shots_and_assembly": "native_shots_and_assembly",
+}
 STALE_STATUS = "stale"
 BUCKET_CURRENT = "current_keep"
 BUCKET_STALE = "stale_canary_required"
 BUCKET_NEVER = "never_had_example"
+BUCKET_UNMAPPED = "canonical_workflow_required"
 _BOUNDARY = {
     "blanketRerunForbidden": True,
     "graphsSubmitted": False,
@@ -81,16 +92,113 @@ def classify_public_template(template: dict) -> dict:
     workflow_id = template.get("canonicalWorkflowId")
     if not isinstance(template_id, str) or not template_id:
         raise PublicTemplateReconciliationError("Public template is missing an id.")
-    if not isinstance(workflow_id, str) or not workflow_id:
-        raise PublicTemplateReconciliationError(f"Public template {template_id} is missing canonicalWorkflowId.")
-
     historical = template.get("historicalEvidence")
     last_run = template.get("lastSuccessfulRealRun")
+    retained_proof = isinstance(last_run, dict) and last_run.get("proofKind") == RETAINED_PROOF_KIND
+    retained_scope = template.get("qualificationReceiptScope") == RETAINED_RECEIPT_SCOPE
     missing = list(template.get("missingReleaseEvidence") or [])
     reasons = list((historical or {}).get("reasons") or []) if isinstance(historical, dict) else []
     missing_nodes = list((historical or {}).get("missingBackendNodes") or []) if isinstance(historical, dict) else []
 
-    if historical is None:
+    unmapped = "canonicalWorkflowId" in template and workflow_id is None
+    scope = template.get("qualificationReceiptScope")
+    if scope in NATIVE_TEMPLATE_PROOFS or (
+        isinstance(last_run, dict) and last_run.get("proofKind") in NATIVE_TEMPLATE_PROOFS.values()
+    ):
+        # The release contract already verified the underlying private media and
+        # native records. Reconcile that exact receipt without granting a preview.
+        builtin_edit = unmapped and template.get("modelType") == "BuiltinVideoOperation"
+        if (
+            not isinstance(last_run, dict)
+            or scope not in NATIVE_TEMPLATE_PROOFS
+            or last_run.get("proofKind") != NATIVE_TEMPLATE_PROOFS[scope]
+            or last_run.get("evidenceMatch") != scope
+            or last_run.get("templateId") != template_id
+            or last_run.get("graphHash") != template.get("graphHash")
+            or not re.fullmatch(r"sha256:canonical-graph-v1:[a-f0-9]{64}", str(last_run.get("graphHash")))
+            or not re.fullmatch(r"sha256:bytes:[a-f0-9]{64}", str(last_run.get("outputHash")))
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", str(last_run.get("provenanceHash")))
+            or (builtin_edit and (scope != "exact_reviewed_template_replay" or last_run.get("modelRevision") is not None))
+            or (not builtin_edit and (not isinstance(workflow_id, str) or not workflow_id or not last_run.get("modelRevision")))
+            or (not builtin_edit and last_run["modelRevision"] != template.get("exactModelRevision"))
+            or template.get("releaseEligible") is not True
+            or missing
+            or (historical is not None and not isinstance(historical, dict))
+        ):
+            raise PublicTemplateReconciliationError(f"Public template {template_id} has inconsistent native template evidence.")
+        bucket = BUCKET_CURRENT
+        action = "keep_reviewed_native_template"
+        note = "The private execution receipt covers the current recipe. Preserve the reviewed media and its publication scope."
+    elif unmapped:
+        if (
+            template.get("releaseEligible") is not False
+            or last_run is not None
+            or "graph_hash" not in missing
+            or (
+                historical is not None
+                and (
+                    not isinstance(historical, dict)
+                    or historical.get("status") != "no_canonical_workflow"
+                    or "canonical_workflow" not in reasons
+                )
+            )
+        ):
+            raise PublicTemplateReconciliationError(
+                f"Public template {template_id} has inconsistent missing canonical workflow authority."
+            )
+        bucket = BUCKET_UNMAPPED
+        action = "establish_canonical_workflow_before_canary"
+        note = (
+            "No supported canonical workflow is bound. Retain historical media, keep release held, "
+            "and establish reviewed workflow authority before planning a canary."
+        )
+    elif not isinstance(workflow_id, str) or not workflow_id:
+        raise PublicTemplateReconciliationError(f"Public template {template_id} is missing canonicalWorkflowId.")
+    elif isinstance(last_run, dict) and (
+        last_run.get("proofKind") == PRIVATE_PROOF_KIND or last_run.get("evidenceMatch") == PRIVATE_EVIDENCE_MATCH
+    ):
+        if (
+            last_run.get("proofKind") != PRIVATE_PROOF_KIND
+            or last_run.get("evidenceMatch") != PRIVATE_EVIDENCE_MATCH
+            or last_run.get("templateId") != template_id
+            or not template.get("graphHash")
+            or last_run.get("canonicalWorkflowHash") != template["graphHash"]
+            or not template.get("exactModelRevision")
+            or last_run.get("modelRevision") != template["exactModelRevision"]
+            or template.get("qualificationReceiptScope") not in PRIVATE_RECIPE_SCOPES
+            or template.get("preview") != "withheld"
+            or template.get("reviewedExampleReleaseApproved") is not False
+            or template.get("releaseEligible") is not True
+            or (historical is not None and not isinstance(historical, dict))
+            or missing
+        ):
+            raise PublicTemplateReconciliationError(f"Public template {template_id} has inconsistent private execution evidence.")
+        bucket = BUCKET_CURRENT
+        action = "keep_private_execution_withhold_preview"
+        note = "The saved private run matches this recipe. Keep the output private and the public preview withheld."
+    elif retained_proof or retained_scope:
+        graph_hash = template.get("graphHash")
+        if (
+            not retained_proof
+            or not retained_scope
+            or last_run.get("templateId") != template_id
+            or last_run.get("evidenceMatch") != RETAINED_RECEIPT_SCOPE
+            or not isinstance(graph_hash, str)
+            or not graph_hash
+            or last_run.get("canonicalWorkflowHash") != graph_hash
+            or last_run.get("qualityReviewStatus") != "approved_reviewed"
+            or template.get("reviewedExampleReleaseApproved") is not True
+            or template.get("releaseEligible") is not True
+            or (historical is not None and not isinstance(historical, dict))
+            or missing
+        ):
+            raise PublicTemplateReconciliationError(
+                f"Public template {template_id} has inconsistent reviewed retained Gallery evidence."
+            )
+        bucket = BUCKET_CURRENT
+        action = "keep_reviewed_retained_example"
+        note = "The approved Gallery example matches the current recipe through its verified saved run. Keep the bytes."
+    elif historical is None:
         bucket = BUCKET_NEVER
         action = "plan_first_example_canary_on_qualification_host"
         note = (
@@ -161,7 +269,7 @@ def build_public_template_reconciliation(root: Path, *, release_contract: dict |
         raise PublicTemplateReconciliationError("Release contract contains duplicate public template ids.")
 
     local_workflows = _local_receipt_workflow_ids(root)
-    public_workflows = {item["canonicalWorkflowId"] for item in items}
+    public_workflows = {item["canonicalWorkflowId"] for item in items if item["canonicalWorkflowId"] is not None}
     overlap = sorted(local_workflows & public_workflows)
     if overlap:
         raise PublicTemplateReconciliationError(
@@ -197,6 +305,7 @@ def build_public_template_reconciliation(root: Path, *, release_contract: dict |
             "currentKeepCount": counts[BUCKET_CURRENT],
             "staleCanaryCount": counts[BUCKET_STALE],
             "neverHadExampleCount": counts[BUCKET_NEVER],
+            "canonicalWorkflowRequiredCount": counts[BUCKET_UNMAPPED],
             "staleReasonCounts": dict(sorted(reason_counts.items())),
             "localTechnicalReceiptOverlapCount": len(overlap),
         },
@@ -207,9 +316,10 @@ def build_public_template_reconciliation(root: Path, *, release_contract: dict |
         raise PublicTemplateReconciliationError(
             "current_keep count drifted from release-contract coverage.currentHistoricalEvidenceCount."
         )
-    if isinstance(expected_historical, int) and expected_historical != counts[BUCKET_CURRENT] + counts[BUCKET_STALE]:
+    historical_count = sum(item["historicalEvidenceStatus"] is not None for item in items)
+    if isinstance(expected_historical, int) and expected_historical != historical_count:
         raise PublicTemplateReconciliationError(
-            "current+stale count drifted from release-contract coverage.historicalEvidenceCount."
+            "Historical evidence count drifted from release-contract coverage.historicalEvidenceCount."
         )
     ledger["contentHash"] = canonical_content_hash(ledger)
     return ledger
@@ -221,6 +331,7 @@ def render_public_template_reconciliation_html(ledger: dict) -> str:
         (BUCKET_CURRENT, "Keep (do not rerun)"),
         (BUCKET_STALE, "Stale canary (qualification host only)"),
         (BUCKET_NEVER, "Never had an example (first-example canary)"),
+        (BUCKET_UNMAPPED, "Canonical workflow required (release held)"),
     )
     for bucket, title in titles:
         rows = [item for item in ledger["items"] if item["bucket"] == bucket]
@@ -235,7 +346,7 @@ def render_public_template_reconciliation_html(ledger: dict) -> str:
                 "<article>"
                 f"<h3>{item['templateId']}</h3>"
                 f"<p>{item['label']}</p>"
-                f"<p><code>{item['canonicalWorkflowId']}</code></p>"
+                f"<p><code>{item['canonicalWorkflowId'] or 'No supported canonical workflow'}</code></p>"
                 f"<p>{item['note']}</p>"
                 f"{extra}"
                 "</article>"
@@ -249,9 +360,10 @@ def render_public_template_reconciliation_html(ledger: dict) -> str:
         "article{margin:0 0 20px;padding:0 0 16px;border-bottom:1px solid #ccc}"
         "code{font-size:12px}</style></head><body>"
         "<h1>Public template reconciliation</h1>"
-        "<p>No graph was submitted. Keep the 26 current historical examples. "
+        f"<p>No graph was submitted. Keep the {summary['currentKeepCount']} current historical examples. "
         f"Plan canaries only for {summary['staleCanaryCount']} stale templates and "
-        f"{summary['neverHadExampleCount']} templates that never had an example.</p>"
+        f"{summary['neverHadExampleCount']} templates that never had an example. "
+        f"Keep {summary['canonicalWorkflowRequiredCount']} templates without canonical workflows held.</p>"
         + "".join(sections)
         + "</body></html>\n"
     )

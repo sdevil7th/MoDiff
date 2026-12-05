@@ -7,11 +7,13 @@ from modiff.diffusers_profiles import (
     ExpertCudaPolicy,
     ExpertMpsPolicy,
     ExpertQuantizationPolicy,
+    PackedDiskQuantizationPolicy,
     MPS_EXPERIMENTAL_POLICY,
     MPS_UNQUALIFIED_POLICY,
     MPS_UNQUALIFIED_WITH_Z_IMAGE_FALLBACK_POLICY,
     QWEN_EXPERT_CUDA_POLICY,
     QWEN_EXPERT_QUANTIZATION_POLICY,
+    QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY,
     execution_profiles_for_execution,
 )
 from modiff.model_artifact_catalog import catalog_revision
@@ -111,6 +113,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "QwenImageControlNetPipeline",
             "QwenImageLayeredPipeline",
             "QwenImage21Pipeline",
+            "QwenImage21TurboPipeline",
             "QwenImageEditPipeline",
             "QwenImageEditPlusPipeline",
             "ZImageInpaintPipeline",
@@ -120,7 +123,11 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "WanVideoPipeline",
             "WanImageToVideoPipeline",
             "WanTI2VPipeline",
+            "PikaH3FlexModularPipeline",
+            "MiniMaxH3ImageModularPipeline",
             "Wan22Pipeline",
+            "Kandinsky6TI2VAPipeline",
+            "Kandinsky6DistilledTI2VAPipeline",
             "WanAnimatePipeline",
             "WanImage2VideoModularPipeline",
             "WanModularPipeline",
@@ -157,6 +164,8 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "FluxKontextModularPipeline",
             "Flux2KleinModularPipeline",
             "Flux2KleinBaseModularPipeline",
+            "Flux3ModularPipeline",
+            "Flux3DistilledModularPipeline",
             "Flux2ModularPipeline",
             "Flux2Pipeline",
             "FluxKreaPipeline",
@@ -236,6 +245,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "Cosmos3DistilledModularPipeline",
             "Cosmos3OmniModularPipeline",
             "HunyuanVideo15ModularPipeline",
+            "LTX25FullPipeline",
         }
         actual = {profile.model_type for profile in DIFFUSERS_EXECUTION_PROFILES.values()}
         self.assertEqual(expected, actual)
@@ -276,7 +286,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
         self.assertEqual(profile.execution_path, "direct-diffusers-image")
         self.assertEqual(profile.pipeline_class, "ZImagePipeline")
 
-    def test_qwen_profiles_publish_reviewed_expert_resource_policies(self):
+    def test_profiles_publish_only_their_reviewed_expert_resource_policies(self):
         qwen_profile_ids = {
             "qwen-image:t2i-direct",
             "qwen-image:img2img-direct",
@@ -292,23 +302,29 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "qwen-image-edit-plus:direct",
         }
 
+        packed_policies = {
+            "flux-dev:modular": PackedDiskQuantizationPolicy("quanto_float8"),
+            "flux-kontext:modular": PackedDiskQuantizationPolicy("torchao_float8"),
+        }
         for profile_id, profile in DIFFUSERS_EXECUTION_PROFILES.items():
             with self.subTest(profile=profile_id):
                 self.assertIs(
                     profile.expert_cuda_policy,
                     QWEN_EXPERT_CUDA_POLICY if profile_id in qwen_profile_ids else None,
                 )
-                self.assertIs(
-                    profile.expert_quantization_policy,
-                    QWEN_EXPERT_QUANTIZATION_POLICY if profile_id in qwen_profile_ids else None,
-                )
+                expected_quantization = QWEN_EXPERT_QUANTIZATION_POLICY if profile_id in qwen_profile_ids else None
+                if profile_id == "qwen-layered:modular":
+                    expected_quantization = QWEN_LAYERED_EXPERT_QUANTIZATION_POLICY
+                if profile_id in packed_policies:
+                    expected_quantization = packed_policies[profile_id]
+                self.assertEqual(profile.expert_quantization_policy, expected_quantization)
                 self.assertEqual(
                     "expert_cuda_policy" in profile.to_public_dict(),
                     profile_id in qwen_profile_ids,
                 )
                 self.assertEqual(
                     "expert_quantization_policy" in profile.to_public_dict(),
-                    profile_id in qwen_profile_ids,
+                    expected_quantization is not None,
                 )
 
         public = DIFFUSERS_EXECUTION_PROFILES["qwen-image:t2i-direct"].to_public_dict()
@@ -364,6 +380,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "wan-vace:direct",
             "wan-22-image-to-video:direct",
             "wan-22-ti2v-5b:direct",
+            "wan-22-ti2v-5b:image-direct:v1",
             "wan-text-to-video:direct",
             "wan-video-to-video:direct",
             "ltx-video:direct",
@@ -400,7 +417,12 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
         }
         for profile_id, profile in DIFFUSERS_EXECUTION_PROFILES.items():
             expected = (
-                ("bnb_4bit",)
+                ()
+                if profile_id in {
+                    "flux3-klein-base:modular", "flux3-klein:modular",
+                    "flux3-klein-base:official-provider:v1", "flux3-klein:official-provider:v1",
+                }
+                else ("bnb_4bit",)
                 if profile_id in qwen_ids
                 else flux_modes
                 if profile.model_type.startswith("Flux") and profile.model_type not in {
@@ -446,6 +468,17 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Invalid reviewed Expert CUDA policy"):
                     ExpertCudaPolicy(**{**values, **update})
 
+    def test_layered_modular_profile_keeps_the_conditioning_projections_in_compute_dtype(self):
+        profile = DIFFUSERS_EXECUTION_PROFILES["qwen-layered:modular"]
+        policy = profile.to_public_dict()["expert_quantization_policy"]
+        self.assertIs(policy["double_quant"], False)
+        self.assertEqual(policy["preserve_modules"], [
+            "time_text_embed", "img_in", "txt_in", "norm_out", "proj_out", "transformer_blocks.0.img_mod",
+        ])
+        other = DIFFUSERS_EXECUTION_PROFILES["qwen-edit:modular"].to_public_dict()["expert_quantization_policy"]
+        self.assertNotIn("preserve_modules", other)
+        self.assertIs(other["double_quant"], True)
+
     def test_expert_quantization_policy_rejects_unreviewed_values(self):
         cases = (
             {"schema_version": 2},
@@ -457,6 +490,10 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             {"four_bit_quant_type": "int4"},
             {"compute_dtype": "float64"},
             {"double_quant": 1},
+            {"preserve_modules": ("../img_mod",)},
+            {"preserve_modules": ("a.0", "a.0")},
+            {"preserve_modules": ("a" * 129,)},
+            {"preserve_modules": ["a.0"]},
         )
         values = {
             "schema_version": 1,
@@ -489,7 +526,17 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
     def test_ace_lora_template_base_is_an_exact_reviewed_compatible_artifact(self):
         profile = DIFFUSERS_EXECUTION_PROFILES["ace-step-audio:direct"]
 
-        self.assertEqual(profile.compatible_repos, (ACE_STEP_LORA_BASE_REPO,))
+        self.assertEqual(profile.compatible_repos, (
+            ACE_STEP_LORA_BASE_REPO, "ACE-Step/acestep-v15-xl-base-diffusers",
+        ))
+        self.assertEqual(
+            catalog_revision("ACE-Step/acestep-v15-xl-base-diffusers"),
+            "8f40447d21ee59ad4dcee6c99ce248027410bfec",
+        )
+        self.assertNotIn(
+            "ACE-Step/acestep-v15-xl-base-diffusers",
+            {repo for repo, _ in profile.adapter_authoring.repository_revisions},
+        )
         self.assertEqual(
             catalog_revision(ACE_STEP_LORA_BASE_REPO),
             "be23effe449c5957947f3020fd63bee23c64abe4",

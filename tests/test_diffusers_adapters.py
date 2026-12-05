@@ -127,6 +127,32 @@ class DiffusersAdapterTests(unittest.TestCase):
         self.assertEqual(pipeline.loaded[0][1]["adapter_name"], "existing")
         self.assertEqual(pipeline.active, (["existing"], [0.6]))
 
+    def test_hotswap_preserves_active_weights_when_native_replacement_targets_another_layer(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "replacement.safetensors"
+            save_file({"unet.attn.to_k.lora_A.weight": np.ones((4, 8), dtype=np.float32)}, str(path))
+            pipeline = FakePipeline()
+            pipeline._lora_loadable_modules = ["unet"]
+            pipeline.unet = SimpleNamespace(get_submodule=lambda target: SimpleNamespace())
+            with self.assertRaisesRegex(ValueError, "has no unet.attn.to_k"):
+                LoRAHotswap().execute(pipeline=pipeline, replacement=adapter(directory, "replacement"),
+                                     slot_name="existing")
+            self.assertEqual(pipeline.loaded, [])
+            self.assertIn("existing", pipeline.adapters["transformer"])
+
+    def test_mixed_text_adapter_refuses_before_mutating_an_earlier_denoiser(self):
+        weights = np.ones((2, 8), dtype=np.float32)
+        with tempfile.TemporaryDirectory() as directory:
+            save_file({"unet.attn.to_q.lora_A.weight": weights,
+                       "text_encoder.text_model.proj.lora_A.weight": weights},
+                      str(Path(directory) / "mixed.safetensors"))
+            pipeline = FakePipeline()
+            with self.assertRaisesRegex(ValueError, "encode the prompt again"):
+                LoRAHotswap().execute(pipeline=pipeline, replacement=adapter(directory, "mixed"),
+                                     slot_name="existing")
+            self.assertEqual(pipeline.loaded, [])
+
     def test_stack_and_hotswap_reject_partial_or_tampered_descriptors_before_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             valid = adapter(directory, "style")
