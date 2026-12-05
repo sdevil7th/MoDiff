@@ -13,6 +13,7 @@ import tempfile
 import threading
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -2945,6 +2946,54 @@ class RuntimeStatusTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(phases)
                 for name, thread_id in phases:
                     self.assertNotEqual(thread_id, loop_thread, f"{name} ran on the HTTP event loop")
+
+    async def test_overlapping_auto_plans_share_inventory_and_leave_a_worker_for_http(self):
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+        scanning = asyncio.Event()
+        release = threading.Event()
+        revision = "first"
+
+        def scan():
+            loop.call_soon_threadsafe(scanning.set)
+            if not release.wait(timeout=10):
+                raise TimeoutError("test inventory scan was never released")
+            return [{"revision": revision}]
+
+        def build(payload, *, local_models, **kwargs):
+            return {"request": payload["key"], "inventory": local_models[0]["revision"]}
+
+        with (
+            patch.object(self.server, "_auto_resource_runtime_block", return_value=None),
+            patch.object(self.server, "_auto_planning_runtime_fingerprint", return_value={}),
+            patch("modiff.server.get_local_models", side_effect=scan) as inventory,
+            patch("modiff.server.read_auto_resource_history", return_value={}),
+            patch("modiff.server.build_auto_resource_plan", side_effect=build),
+            patch("modiff.server.build_auto_resource_plans", side_effect=build),
+        ):
+            handlers = [self.server.auto_resource_plan, self.server.auto_resource_plans] * 2
+            requests = [
+                asyncio.create_task(handler(JsonRequest({"key": key})))
+                for key, handler in enumerate(handlers)
+            ]
+            try:
+                await asyncio.wait_for(scanning.wait(), timeout=3)
+                # File serving also uses the loop's default executor. It must work
+                # before the inventory scan finishes, even if a caller goes away.
+                requests[0].cancel()
+                self.assertEqual(await asyncio.wait_for(asyncio.to_thread(lambda: "served"), timeout=2), "served")
+            finally:
+                release.set()
+                responses = await asyncio.gather(*requests, return_exceptions=True)
+            self.assertIsInstance(responses[0], asyncio.CancelledError)
+            self.assertEqual([json.loads(r.text) for r in responses[1:]], [
+                {"request": key, "inventory": "first"} for key in (1, 2, 3)
+            ])
+            inventory.assert_called_once()
+            revision = "second"
+            response = await self.server.auto_resource_plan(JsonRequest({"key": 4}))
+            self.assertEqual(json.loads(response.text), {"request": 4, "inventory": "second"})
+            self.assertEqual(inventory.call_count, 2)
 
     def test_auto_planning_counts_only_idle_modiff_reserved_vram_as_reclaimable(self):
         snapshot = hardware_snapshot()

@@ -6,6 +6,12 @@ independent model owners, even when they select the same repository. Planning
 never loads models, installs packages, changes prompts or reduces creative
 settings to make a workflow fit.
 
+Overlapping Studio and Model Manager Auto planning requests share the scan of
+installed Hub models. Each request still evaluates its own form, available
+memory and applicable history. Once the scan finishes, a later request reads
+the inventory again. Closing a tab leaves a shared scan available to other
+open tabs.
+
 The built-in Normalize Video stage is a deterministic data supplier, not an
 independent model owner. Inspection does not decode its input or execute it.
 When its connected frame count is needed, ordinary Run preparation executes the

@@ -15642,15 +15642,22 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 )
         return adjusted
 
-    def _build_auto_resource_response(self, payload, *, batch=False):
-        """Build planning snapshots outside the HTTP loop, including probes/I/O.
+    async def _auto_resource_response(self, payload, *, batch=False):
+        # Wait for the same in-flight disk scan on the event loop. Waiting
+        # inside a worker would still exhaust the executor used to serve files.
+        def inspect_inventory():
+            runtime_block = self._auto_resource_runtime_block()
+            return runtime_block, None if runtime_block else get_local_models()
 
-        Model Manager requests all supported plans at once. Snapshot gathering
-        and candidate evaluation can be expensive even when no model is running;
-        neither may prevent health, cancellation, or library requests being served.
-        Plans remain advisory: graph admission revalidates execution authority.
-        """
-        runtime_block = self._auto_resource_runtime_block()
+        runtime_block, local_models = await self._coalesced_control_response(
+            "auto_plan_inventory", inspect_inventory
+        )
+        return await asyncio.to_thread(
+            self._build_auto_resource_response, payload, runtime_block, local_models, batch=batch
+        )
+
+    def _build_auto_resource_response(self, payload, runtime_block, local_models, *, batch=False):
+        """Evaluate each advisory plan with its own resource forecast and request."""
         if runtime_block:
             if not batch:
                 return self._json_response_bytes(runtime_block)
@@ -15672,7 +15679,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             })
         kwargs = {
             "runtime_fingerprint": self._auto_planning_runtime_fingerprint(),
-            "local_models": get_local_models(),
+            "local_models": local_models,
             "data_dir": self.data_dir,
         }
         if batch:
@@ -16430,7 +16437,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             payload = {}
 
         try:
-            body = await asyncio.to_thread(self._build_auto_resource_response, payload)
+            body = await self._auto_resource_response(payload)
             return web.Response(body=body, content_type="application/json")
         except Exception as exc:
             return web.json_response(
@@ -16486,7 +16493,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             payload = {}
 
         try:
-            body = await asyncio.to_thread(self._build_auto_resource_response, payload, batch=True)
+            body = await self._auto_resource_response(payload, batch=True)
             return web.Response(body=body, content_type="application/json")
         except Exception as exc:
             return web.json_response(
