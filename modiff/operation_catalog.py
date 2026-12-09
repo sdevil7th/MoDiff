@@ -16,14 +16,14 @@ _STANDARD_DEFAULT_MODULES = {
 }
 
 def fresh_device_offload_defaults(module, params, binding=None):
-    """Resolve hook-based offload only for a new card with a known non-CUDA device."""
+    """Choose resident placement for newly authored Metal cards that allow it."""
     if (module not in _STANDARD_DEFAULT_MODULES | {"modules.ModularDiffusers", "modules.DiffusersRuntime"}
             or {"auto_offload", "offload_mode"} & (binding or {}).keys()):
         return {}
     device = params.get("device", {})
     mode = params.get("offload_mode", {})
     selected = device.get("value") or device.get("default")
-    if (not isinstance(selected, str) or selected.partition(":")[0] not in {"mps", "xpu", "cpu"}
+    if (selected not in ("mps", "mps:0")
             or "none" not in mode.get("options", ())):
         return {}
     defaults = {"offload_mode": "none"}

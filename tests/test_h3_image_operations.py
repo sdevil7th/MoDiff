@@ -6,13 +6,17 @@ from modiff.operation_starters import resolve_operation_starter
 from modiff.h3_image_studio_specs import PIPELINE, PROFILE
 
 @pytest.mark.parametrize('task', ['text_to_image', 'edit_image', 'multi_image_reference_edit'])
-def test_h3_starter_uses_generic_nodes_and_fixed_sampler(task):
+@pytest.mark.parametrize(('device', 'expected_placement'), [
+    ('cpu:0', 'group_disk'), ('cuda:0', 'group_disk'), ('mps:0', 'none'),
+])
+def test_h3_starter_uses_generic_nodes_and_fixed_sampler(task, device, expected_placement, monkeypatch):
+    monkeypatch.setitem(MODULE_MAP['modules.ModularDiffusers']['ModelsLoader']['params']['device'], 'value', device)
     contracts, _ = build_operation_catalog(MODULE_MAP, [], catalog_resolver=lambda: {})
     starter = resolve_operation_starter(MODULE_MAP, contracts, {
         'pipelineClass': PIPELINE, 'task': task, 'executionProfileId': PROFILE})
     nodes = {n['operation']['operationId']: n for n in starter['nodes']}
     assert nodes['diffusion.load_models']['values']['repo_id']['value'] == 'MiniMaxAI/MiniMax-H3-Image'
-    assert nodes['diffusion.load_models']['values']['offload_mode'] == 'group_disk'
+    assert nodes['diffusion.load_models']['values']['offload_mode'] == expected_placement
     assert nodes['diffusion.encode_prompt']['action'] == 'WorkflowTextEncode'
     denoise = nodes['diffusion.denoise']
     assert denoise['action'] == 'WorkflowImageDenoise'

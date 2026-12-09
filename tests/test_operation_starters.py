@@ -25,8 +25,9 @@ class OperationStarterTests(unittest.TestCase):
         action = "ModelsLoader"
         definition = MODULE_MAP[module][action]
         server = object.__new__(WebServer)
-        for device, mode, enabled in (("mps:0", "none", False), ("xpu:0", "none", False),
-                                      ("cpu:0", "none", False), ("cuda:0", "model_cpu", True)):
+        for device, mode, enabled in (("mps:0", "none", False), ("mps", "none", False),
+                                      ("cpu:0", "model_cpu", True), ("xpu:0", "model_cpu", True),
+                                      ("cuda:0", "model_cpu", True)):
             with self.subTest(device=device), patch.dict(definition["params"]["device"], value=device):
                 starter = resolve_operation_starter(MODULE_MAP, self.contracts, {
                     "pipelineClass": "StableDiffusionXLModularPipeline", "task": "text_to_image",
@@ -463,8 +464,9 @@ class OperationStarterTests(unittest.TestCase):
     def test_loader_defaults_keep_conditioned_models_and_other_task_recipes(self):
         from modules.DiffusersImage.main import IMAGE_PIPELINE_ADAPTERS
 
+        device_field = MODULE_MAP["modules.DiffusersImage"]["LoadPipeline"]["params"]["device"]
         for pipeline, task in (("FluxPipeline", "text_to_image"), ("FluxControlNetPipeline", "control_image")):
-            with self.subTest(pipeline=pipeline):
+            with self.subTest(pipeline=pipeline), patch.dict(device_field, value="cpu:0"):
                 loader = next(n for n in self.resolve(pipeline, task)["nodes"] if n["action"] == "LoadPipeline")
                 self.assertEqual(loader["values"]["dtype"], "bfloat16")
                 self.assertEqual(loader["params"]["dtype"]["value"], "bfloat16")

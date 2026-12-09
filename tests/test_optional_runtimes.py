@@ -421,38 +421,41 @@ class OptionalRuntimeContractTests(unittest.TestCase):
             "wrong_version": _version_resolver({"transformers": transformers_version, "peft": "0.19.0"}),
             "missing": _version_resolver({}),
         }
-        outcomes = {}
+        cpu = _cpu_hardware()
+        cuda = _cpu_hardware()
+        cuda["accelerator"].update(kind="cuda", name="Test CUDA GPU", totalBytes=80 * GIB,
+                                   freeBytes=78 * GIB, capability=[9, 0], band="high")
+        cuda["systemMemory"].update(totalBytes=64 * GIB, availableBytes=60 * GIB)
         with tempfile.TemporaryDirectory() as temp_dir:
-            for expected_status, resolver in observations.items():
-                with patch("modiff.optional_runtimes.metadata.version", side_effect=resolver):
-                    plan = build_auto_resource_plan(
-                        {
-                            "form": {
-                                "modelType": "ZImageModularPipeline",
-                                "mode": "text_to_image",
+            for hardware in (cpu, cuda):
+                outcomes = set()
+                for expected_status, resolver in observations.items():
+                    with (self.subTest(device=hardware["accelerator"]["kind"], metadata=expected_status),
+                          patch("modiff.optional_runtimes.metadata.version", side_effect=resolver)):
+                        plan = build_auto_resource_plan(
+                            {
+                                "form": {"modelType": "ZImageModularPipeline", "mode": "text_to_image"},
+                                "hardwareOverride": hardware,
                             },
-                            "hardwareOverride": _cpu_hardware(),
-                        },
-                        runtime_fingerprint=None,
-                        local_models=["Tongyi-MAI/Z-Image-Turbo"],
-                        data_dir=temp_dir,
-                    )
-                self.assertEqual(plan["optionalRuntimeProfiles"], [])
-                self.assertEqual(plan["optionalRuntimeProfileIds"], [])
-                self.assertEqual(plan["optionalRuntimeRequirement"]["delivery"], "base")
-                self.assertEqual(plan["optionalRuntimeRequirement"]["state"], "base_satisfied")
-                outcomes[expected_status] = (
-                    plan["status"],
-                    plan["readiness"],
-                    plan["canAutoRun"],
-                    plan["selectedCandidate"]["id"],
-                )
-
-        self.assertEqual(len(set(outcomes.values())), 1)
-        self.assertEqual(
-            outcomes["missing"][:3],
-            ("ready", "ready", True),
-        )
+                            runtime_fingerprint=None,
+                            local_models=["Tongyi-MAI/Z-Image-Turbo"],
+                            data_dir=temp_dir,
+                        )
+                        self.assertEqual(plan["optionalRuntimeProfiles"], [])
+                        self.assertEqual(plan["optionalRuntimeProfileIds"], [])
+                        self.assertEqual(plan["optionalRuntimeRequirement"]["delivery"], "base")
+                        self.assertEqual(plan["optionalRuntimeRequirement"]["state"], "base_satisfied")
+                        selected = plan["selectedCandidate"]
+                        if hardware["accelerator"]["kind"] == "cuda":
+                            self.assertEqual((plan["status"], plan["readiness"], plan["canAutoRun"]),
+                                             ("ready", "ready", True))
+                            self.assertEqual(selected["offloadMode"], "none")
+                        else:
+                            self.assertFalse(plan["canAutoRun"])
+                            self.assertIsNone(selected)
+                            self.assertIn("CUDA accelerator required", plan["candidates"][0]["requirementsMissing"])
+                        outcomes.add((plan["status"], plan["readiness"], selected and selected["id"]))
+                self.assertEqual(len(outcomes), 1)
 
     def test_cold_clean_base_registry_discovery_does_not_load_optional_packages(self):
         script = r"""
