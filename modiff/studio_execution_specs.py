@@ -19689,6 +19689,11 @@ def _execution_spec_role_params(
     role: str | None = None,
 ) -> dict[str, Any]:
     params = deepcopy(node["params"])
+    if node_key in {"modules.DiffusersVideo.Generate", "modules.DiffusersVideo.GenerateVideo",
+                    "modules.DiffusersVideo.GenerateVideoAudio"}:
+        # Existing sealed recipes own their manual frame schedule. Only a recipe
+        # that explicitly binds the new timed-source input exposes that form.
+        _omit_unbound_recipe_fields(public, node_key, params, ("reference_times",))
     if node_key in {
         "modules.Image.Load",
         "modules.Video.Load",
@@ -19699,6 +19704,9 @@ def _execution_spec_role_params(
         # on a standalone card must never change a published Block's identity.
         owners = {name for name, key, *_ in public["roles"] if key == node_key and (role is None or name == role)}
         bound = {port for owner, port, _, _ in public["edges"] if owner in owners}
+        from modiff.source_audio_guidance import AUDIO_PORTS
+        from modiff.source_image_guidance import GUIDANCE_PORTS
+
         for port in (
             "edit_mask",
             "structure_guide",
@@ -19707,6 +19715,9 @@ def _execution_spec_role_params(
             "first_frame",
             "last_frame",
             "timing_cues",
+            *AUDIO_PORTS,
+            *GUIDANCE_PORTS,
+            "reference_frames", "reference_times", "pose_video", "face_video", "shot_plan",
         ):
             if port not in bound:
                 params.pop(port, None)

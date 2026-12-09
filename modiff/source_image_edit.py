@@ -146,6 +146,8 @@ def _object_region(image, box, marks):
 
 
 def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
+    from modiff.source_image_guidance import draw_pose, prompt_regions
+
     if source is None:
         size = tuple(int(number(recipe.get(key, 768), 1, 8192)) for key in ("width", "height"))
         if math.prod(size) > 16_000_000:
@@ -186,6 +188,8 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
         image.putalpha(alpha)
     mask = Image.new("L", image.size)
     protect = Image.new("L", image.size)
+    prompted = prompt_regions(recipe)
+    regional_masks = {}
     for region in regions:
         selection = (
             _object_region(image, region["objectBox"], region.get("objectMarks", []))
@@ -209,8 +213,19 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
             protect = ImageChops.lighter(protect, selection)
         else:
             mask = ImageChops.lighter(mask, selection)
+            if region in prompted:
+                regional_masks[f"region{prompted.index(region)}"] = selection
     mask = ImageChops.subtract(mask, protect)
     outputs = {"image": image}
+    outputs.update({key: ImageChops.subtract(selection, protect) for key, selection in regional_masks.items()})
+    if recipe.get("pose"):
+        outputs["pose"] = draw_pose(image.size, recipe["pose"])
+    elif recipe.get("poseSource"):
+        with Image.open((region_files or {})[recipe["poseSource"]]) as decoded:
+            prepared_pose = ImageOps.exif_transpose(decoded)
+            if prepared_pose.size != image.size:
+                raise ValueError("The prepared pose must match the original image dimensions.")
+            outputs["pose"] = prepared_pose.convert("RGB")
     if regions:
         outputs["mask"] = mask
     if recipe.get("guide") == "outline":
@@ -260,11 +275,23 @@ def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=Fal
     if not isinstance(margins, dict):
         raise ValueError("Canvas expansion needs four pixel margins.")
     border = tuple(int(number(margins.get(key, 0), 0, 4096)) for key in ("left", "top", "right", "bottom"))
+    width, height = outputs["image"].size
+    expanded_size = (width + border[0] + border[2], height + border[1] + border[3])
+    if math.prod(expanded_size) > 16_000_000:
+        raise ValueError("The expanded canvas must fit within 16 megapixels.")
+    expanded_depth = None
+    if recipe.get("depth"):
+        from modiff.source_image_guidance import prepare_depth
+        settings = recipe["depth"]
+        depth = prepare_depth((region_files or {})[settings["file"]], {(width, height), expanded_size}, settings)
+        if depth.size == (width, height):
+            outputs["depth"] = depth
+        else:
+            expanded_depth = depth
+            left, top = border[:2]
+            outputs["depth"] = depth.crop((left, top, left + width, top + height))
     if not any(border):
         return outputs
-    width, height = outputs["image"].size
-    if (width + border[0] + border[2]) * (height + border[1] + border[3]) > 16_000_000:
-        raise ValueError("The expanded canvas must fit within 16 megapixels.")
     # The drawing surface stays in original coordinates even after changing the margins.
     original = outputs.copy()
     outputs["mask"] = ImageOps.expand(original.get("mask", Image.new("L", (width, height))), border, fill=255)
@@ -273,6 +300,11 @@ def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=Fal
         outputs["guide"] = ImageOps.expand(
             original["guide"], border, fill="white" if recipe.get("invertGuide") else "black"
         )
+    for key, value in original.items():
+        if key == "depth" and expanded_depth is not None:
+            outputs["depth"] = expanded_depth
+        elif key in ("pose", "depth") or key.startswith("region"):
+            outputs[key] = ImageOps.expand(value, border, fill=0)
     if include_edit_canvas:
         outputs.update({"canvas_" + key: value for key, value in original.items()})
     return outputs

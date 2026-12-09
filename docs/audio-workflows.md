@@ -160,3 +160,20 @@ inference, listening, memory qualification and public media approval are separat
 proof levels. Follow [workbench acceptance](workbench-acceptance.md) and the
 [engineering procedure](cluster-engineering-lessons.md). Video and mixed
 audio/video workflows have their own contracts and are outside this audio work.
+
+## Author sound on the source card
+
+Open **Edit audio** on Media Input. The waveform and all passage times refer to the chosen source recording. **Preview edit** renders a temporary revision. **Apply to source** makes that revision available to downstream nodes and preserves the original for reopening. **Cancel** discards the draft.
+
+| Tool | Result and available controls |
+| --- | --- |
+| Layer sounds | Add a recording at the playhead. Adjust level, position and fades, solo or mute layers, and listen to the mix. The normal Audio output carries the result. |
+| Isolate a sound | Select a passage in the original or an imported part. A stereo recording also offers the center common to both channels and the side signal. Preview the selected signal and the residual separately. Center/side splitting distinguishes channel position. A named instrumental or vocal stem requires a supplied recording of that part. |
+| Melody | Use recorded audio, record a hum, or enter timed MIDI pitches. Single-voice pitch detection accepts up to 30 seconds. Audition the estimated notes and reopen the saved recipe to correct them. The source provides a playable melody and, for authored notes, editable timing and pitch data. |
+| Beats and cues | Place or tap markers, search the current waveform window for onset candidates, adjust their timing, and audition cue clicks. Timing cues follow trim and delete edits on the primary audio. |
+| Repaint a passage | Select named ranges in render order and give each its own instruction. The source emits the range collection. A model that takes one interval per pass still needs each interval and its instruction bound to a generation operation. |
+| Music reference | Trim a recording and choose cover, sound character, or continuation as its intended role. Connect the audio to a receiver that supports that role for its selected model. |
+| Repair speech | Mark a region or import timed word/chunk JSON. Audition and correct its boundaries. Fill with silence, repeated room tone, or a recorded or imported take. Choose a short crossfade. Edited speech keeps the original duration and timing outside the repair. |
+| Sound to picture | Link a picture clip, mark its in and out on the video, then record or import sound. Preview the layer synchronized to the picture. The timed sound output starts at the picture origin and can be routed to a mixer. |
+
+The editor uses local deterministic processing. Pitch detection estimates sustained monophonic notes and needs a clean recording. Repaint generation, voice synthesis, instrument separation with a model, and picture-conditioned Foley each require an independently supported model and input contract. Requesting a source preview does not start inference.

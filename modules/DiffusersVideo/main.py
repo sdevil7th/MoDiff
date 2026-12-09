@@ -181,6 +181,7 @@ _VIDEO_DYNAMIC_FIELDS = (
     "temporal_guidance_blocks_json",
     "use_cross_timestep",
     "condition_indices_json",
+    "reference_times",
 )
 _VIDEO_INPUT_FIELDS = frozenset(
     {
@@ -193,6 +194,7 @@ _VIDEO_INPUT_FIELDS = frozenset(
         "pose_video",
         "face_video",
         "background_video",
+        "reference_times",
     }
 )
 
@@ -666,7 +668,7 @@ VIDEO_MODE_FIELD_CONTRACTS = {
         "image_to_video_with_audio": _video_field_contract(
             *_FULL_AV_GUIDANCE_FIELDS, "reference_images", "strength", required_fields=("reference_images",)),
         "reference_to_video_with_audio": _video_field_contract(
-            *_FULL_AV_GUIDANCE_FIELDS, "reference_images", "strength", "condition_indices_json",
+            *_FULL_AV_GUIDANCE_FIELDS, "reference_images", "strength", "condition_indices_json", "reference_times",
             required_fields=("reference_images",)),
         "video_to_video_with_audio": _video_field_contract(
             *_FULL_AV_GUIDANCE_FIELDS, "video", "strength", required_fields=("video",)),
@@ -1151,7 +1153,12 @@ def video_operation_field_params(adapter: VideoPipelineAdapter, mode: str, opera
         fields[field] = {'hidden': native_encoding_only and not (
             adapter.pipeline_class == 'LTX25FullPipeline' and field == 'attention_kwargs_json')}
     if adapter.pipeline_class == 'LTX25FullPipeline':
-        fields['condition_indices_json']['required'] = mode == 'reference_to_video_with_audio'
+        # Either a manual position list or connected reference times supplies the schedule.
+        fields['condition_indices_json']['required'] = False
+        if mode == 'reference_to_video_with_audio':
+            fields['reference_times']['fieldOptions'] = {
+                'temporalGrid': {'stride': 8, 'frameRateField': 'frame_rate', 'frameCountField': 'num_frames'}
+            }
         for name, default, step in [('width', 768, 32), ('height', 512, 32), ('num_frames', 121, 8),
                                     ('num_inference_steps', 30, 1)]:
             fields[name] = {'default': default, 'min': 1, 'max': 2**53 - 1, 'step': step}
@@ -2965,6 +2972,8 @@ class Generate(WanVACEGenerate):
         "temporal_guidance_blocks_json": {"label": "Temporal guidance layers", "type": "text", "default": "[28]", "hidden": True, "fieldOptions": {"controlTier": "advanced"}},
         "use_cross_timestep": {"label": "Cross-timestep guidance", "type": "bool", "default": True, "hidden": True, "fieldOptions": {"controlTier": "advanced"}},
         "condition_indices_json": {"label": "Keyframe positions", "type": "text", "default": "", "hidden": True},
+        "reference_times": {"label": "Reference times (seconds)", "type": "collection", "display": "input",
+                            "required": False, "hidden": True},
     }
 
     def __call__(self, **kwargs):
@@ -3069,6 +3078,8 @@ class Generate(WanVACEGenerate):
             raise ValueError('Select the matching video-only or video-with-audio generation task.')
         values = dict(kwargs)
         values["mode"] = mode
+        if values.get("reference_times") is not None and "reference_times" not in get_video_mode_field_contract(adapter, mode).visible_fields:
+            raise ValueError("The selected model and task do not consume ordered reference times.")
         if adapter.pipeline_class == "WanVACEPipeline":
             values.update(_validate_wan_vace_media_contract(mode, values))
         return adapter, self._execute_adapter(pipeline, adapter, mode, values)

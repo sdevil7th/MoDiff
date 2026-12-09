@@ -4483,7 +4483,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 if request.path == "/media/source-preview":
                     if recipe.get("kind") != "image" or recipe.get("version") != 1:
                         raise ValueError("Choose a supported image edit.")
-                    result = await run_source_edit(request, preview_image, source, recipe, self.data_dir)
+                    result = await run_source_edit(request, preview_image, source, recipe, self.data_dir, payload.get("pixelWindow"))
                 else:
                     result = await run_source_edit(request, save_revision, source, recipe, self.data_dir)
             return web.json_response(result)

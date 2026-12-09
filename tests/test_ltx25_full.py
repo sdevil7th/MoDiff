@@ -118,6 +118,20 @@ def test_generic_facade_preserves_each_real_conditioning_route(mode):
     assert result['frames_out'] == 1 and result['audio']['channels'] == 1
 
 
+def test_source_times_override_manual_fallback_only_when_connected():
+    images = [Image.new('RGB', (32, 32), colour) for colour in ('red', 'blue')]
+    pipeline = bound()
+    settings = dict(mode='reference_to_video_with_audio', reference_images=images, condition_indices_json='[0,-1]')
+    invoke(pipeline, **settings, reference_times=[0., .61])
+    conditions = pipeline.received[-1]['conditions']
+    assert [(c.frames[0], c.index) for c in conditions] == [(images[0], 0), (images[1], 2)]
+    invoke(pipeline, **settings)
+    assert [c.index for c in pipeline.received[-1]['conditions']] == [0, -1]
+    with pytest.raises(ValueError, match='distinct'):
+        invoke(pipeline, **settings, reference_times=[0., .05])
+    assert len(pipeline.received) == 2
+
+
 @pytest.mark.parametrize('mode,expected_positions', [
     ('text_to_video_with_audio', []),
     ('image_to_video_with_audio', [0]),
@@ -280,7 +294,8 @@ def test_full_uses_existing_generic_nodes_without_promoting_qualification(mode):
     fields = draft['nodes'][1]['params']
     assert fields['audio_guidance_scale']['hidden'] is False
     assert fields['condition_indices_json']['hidden'] is (mode != 'reference_to_video_with_audio')
-    assert fields['condition_indices_json'].get('required', False) is (mode == 'reference_to_video_with_audio')
+    assert not fields['condition_indices_json'].get('required', False)
+    assert fields['reference_times']['hidden'] is (mode != 'reference_to_video_with_audio')
     assert fields['stg_scale']['fieldOptions']['controlTier'] == 'advanced'
     assert fields['width']['default'] == 768 and fields['height']['default'] == 512
     assert fields['num_inference_steps']['default'] == 30 and fields['guidance_scale']['default'] == 3.

@@ -18,16 +18,31 @@ from modiff.source_image_edit import number, render_image
 from modiff.source_region_media import region_media
 
 
-def preview_image(source, recipe, data_root):
+def preview_image(source, recipe, data_root, pixel_window=None):
     prepared = (
         resolve_data_path_identifier(recipe["guideSource"], data_root)
         if recipe.get("guide") == "imported" and recipe.get("guideSource")
         else None
     )
     recipe, files = region_media(recipe, lambda ref: (ref, resolve_data_path_identifier(ref, data_root)))
+    from modiff.source_image_guidance import image_guidance_files
+    recipe, guidance = image_guidance_files(recipe, lambda ref: (ref, resolve_data_path_identifier(ref, data_root)))
+    files.update(guidance)
     outputs = render_image(source, recipe, prepared_guide=prepared, include_edit_canvas=True, region_files=files)
     canvas = outputs.get("canvas_image", outputs["image"])
     result = {"width": canvas.width, "height": canvas.height, "views": {}}
+    if pixel_window is not None:
+        if not isinstance(pixel_window, dict) or pixel_window.get("view") not in ("guide", "depth", "pose"):
+            raise ValueError("Choose the guide to inspect at native resolution.")
+        x = int(number(pixel_window.get("x"), 0, canvas.width - 1))
+        y = int(number(pixel_window.get("y"), 0, canvas.height - 1))
+        width, height = min(768, canvas.width - x), min(512, canvas.height - y)
+        box = (x, y, x + width, y + height)
+        view = pixel_window["view"]
+        if view not in outputs:
+            raise ValueError("Prepare this guide before inspecting its pixels.")
+        outputs = {"image": canvas.crop(box), view: outputs.get("canvas_" + view, outputs[view]).crop(box)}
+        result.update(width=width, height=height)
     for name, image in outputs.items():
         image.thumbnail((960, 960))
         buffer = io.BytesIO()
@@ -252,7 +267,9 @@ def save_revision(source, recipe, data_root):
         rendered = temp / "rendered"
         rendered.mkdir()
         levels = []
+        audio_guides = {}
         motion_review = []
+        reference_samples = []
 
         def store_mask(ref):
             path = resolve_data_path_identifier(ref, data_root)
@@ -264,6 +281,9 @@ def save_revision(source, recipe, data_root):
 
         recipe, masks = region_media(recipe, store_mask) if kind != "audio" else (recipe, {})
         if kind == "image":
+            from modiff.source_image_guidance import image_guidance_files
+            recipe, guidance = image_guidance_files(recipe, store_mask)
+            masks.update(guidance)
             guide = None
             if recipe.get("guideSource"):
                 guide, target = _preserve_source(
@@ -272,6 +292,8 @@ def save_revision(source, recipe, data_root):
                 snapshots.append((guide, target))
                 recipe = {**recipe, "guideSource": data_path_identifier(target, data_root)}
             images = render_image(snapshot, recipe, prepared_guide=guide, region_files=masks)
+            from modiff.source_image_guidance import save_region_layout
+            save_region_layout(recipe, images, rendered)
             for name, image in images.items():
                 image.save(rendered / f"{name}.png")
             primary_name = "image.png"
@@ -285,16 +307,44 @@ def save_revision(source, recipe, data_root):
                     rendered / primary_name, recipe, data_root, temp, _preserve_source
                 )
                 snapshots.extend(layer_snapshots)
+            if kind == "audio" and "audioGuidance" in recipe:
+                from modiff.source_audio_guidance import render_audio_guidance
+
+                recipe, guide_snapshots, audio_guides = render_audio_guidance(
+                    snapshot, recipe, data_root, temp, rendered, _preserve_source
+                )
+                snapshots.extend(guide_snapshots)
             if kind == "video":
                 from modiff.source_video_edit import render_video_guides
 
-                motion_review = render_video_guides(rendered / primary_name, recipe, framing, region_files=masks)
+                if recipe.keys() & {"cameraKeys", "subjectPath", "speechGuide"}:
+                    from modiff.source_video_plans import write_shot_plan
+
+                    recipe, plan_snapshots = write_shot_plan(recipe, snapshot, data_root, temp, rendered, _preserve_source)
+                    snapshots.extend(plan_snapshots)
+                if "performerKeys" in recipe:
+                    from modiff.source_performance_guides import render_manual_performance
+
+                    render_manual_performance(recipe, snapshot, rendered, framing, _timed_output)
+                elif "performanceClips" in recipe:
+                    from modiff.source_performance_guides import prepare_performance_guides
+
+                    recipe, performance_snapshots = prepare_performance_guides(
+                        recipe, data_root, temp, rendered, _preserve_source, _timed_output
+                    )
+                    snapshots.extend(performance_snapshots)
+
+                motion_review = render_video_guides(
+                    rendered / primary_name, recipe, framing, region_files=masks, reference_samples=reference_samples
+                )
         record = {
             "source": data_path_identifier(original, data_root) if original else None,
             "recipe": recipe,
             "file": f"@data/source-edits/{revision}/{primary_name}",
             "levels": levels,
+            **({"audioGuides": audio_guides} if audio_guides else {}),
             "motionReview": motion_review,
+            **({"referenceSamples": reference_samples} if reference_samples else {}),
             "outputs": {
                 path.stem: f"@data/source-edits/{revision}/{path.name}"
                 for path in rendered.iterdir()
@@ -341,11 +391,25 @@ def image_edit_files(values):
     ):
         return {}
     result = {}
-    for port, name in (("edit_mask", "mask.png"), ("structure_guide", "guide.png")):
+    for port, name in (("edit_mask", "mask.png"), ("structure_guide", "guide.png"),
+                       ("pose_map", "pose.png"), ("depth_map", "depth.png")):
         files = [path.parent / name for path in paths]
         if all(file.resolve() == file and file.is_file() for file in files):
             result[port] = files
     return result
+
+
+def image_edit_values(values, *, load=False):
+    """A reference or control set belongs to one revision. Never flatten nested batches."""
+    from modiff.config import CONFIG
+    from modiff.path_identifiers import resolve_runtime_input_path
+    from modiff.source_image_guidance import structured_outputs
+
+    if len(values) != 1 or not isinstance(values[0], str) or values[0].startswith(("http://", "https://")):
+        return {}
+    if not values[0]:
+        return {}
+    return structured_outputs(resolve_runtime_input_path(values[0]).resolve(), CONFIG.paths["data"], load=load)
 
 
 def timed_edit_outputs(value, *, load=False, interrupted=None):
@@ -360,6 +424,17 @@ def timed_edit_outputs(value, *, load=False, interrupted=None):
         return {}
     result = {}
     recipe = record["recipe"]
+    if recipe.get("kind") == "audio" and recipe.get("audioGuidance"):
+        from modiff.source_audio_guidance import load_audio_guidance
+
+        result.update(load_audio_guidance(path, record, load=load, interrupted=interrupted))
+    if recipe.get("kind") == "video":
+        from modiff.source_video_anchors import read_references
+
+        result.update(read_references(path.parent, record, load=load, interrupted=interrupted))
+        plan = path.parent / "shot-plan.json"
+        if plan.is_file() and plan.resolve() == plan and plan.stat().st_size <= 256 * 1024:
+            result["shot_plan"] = json.loads(plan.read_text(encoding="utf-8")) if load else True
     if recipe.get("cues"):
         cues = []
         start, end = recipe.get("start", 0), recipe.get("end")
@@ -387,6 +462,8 @@ def timed_edit_outputs(value, *, load=False, interrupted=None):
         ("last_frame", "last.png"),
         ("mask_video", "mask.mkv"),
         ("guide_video", "guide.mkv"),
+        ("pose_video", "pose.mp4"),
+        ("face_video", "face.mp4"),
     ):
         file = path.parent / name
         if file.resolve() != file or not file.is_file():
@@ -396,17 +473,25 @@ def timed_edit_outputs(value, *, load=False, interrupted=None):
         elif file.suffix == ".png":
             from PIL import Image
 
-            with Image.open(file) as img:
+            with Image.open(file, formats=["PNG"]) as img:
+                if img.width * img.height > 32_000_000:
+                    raise ValueError("The saved guide image exceeds the source pixel limit.")
                 result[key] = img.copy()
         else:
             import av
 
-            with av.open(str(file)) as container:
+            # A restored guide is user-supplied media. Decode the single stored
+            # file, using only the container that the source editor writes.
+            with file.open("rb") as stream, av.open(
+                stream, format="mov" if file.suffix == ".mp4" else "matroska", options={"protocol_whitelist": "pipe"}
+            ) as container:
                 frames = []
+                pixels = 0
                 for frame in container.decode(video=0):
                     if interrupted and interrupted():
                         raise InterruptedError("Guide loading interrupted.")
-                    if (len(frames) + 1) * frame.width * frame.height > 950_000_000:
+                    pixels += frame.width * frame.height
+                    if len(frames) >= 3600 or frame.width * frame.height > 32_000_000 or pixels > 950_000_000:
                         raise ValueError("Guide exceeds the decoded frame limit.")
                     frames.append(frame.to_image().convert("RGB"))
             result[key] = frames

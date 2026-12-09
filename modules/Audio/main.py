@@ -10,6 +10,7 @@ import numpy as np
 from modiff.NodeBase import NodeBase
 from modiff.config import CONFIG
 from modiff.path_identifiers import resolve_runtime_input_path
+from modiff.source_audio_guidance import AUDIO_PORTS
 from utils.paths import parse_filename
 
 logger = logging.getLogger("modiff")
@@ -370,6 +371,13 @@ class Load(NodeBase):
         "channels": {"label": "Channels", "display": "output", "type": "int"},
         "duration_seconds": {"label": "Duration", "display": "output", "type": "float"},
         "timing_cues": {"label":"Timing cues", "display":"output", "type":"collection","hidden":True},
+        "selected_sound": {"label": "Selected sound", "display": "output", "type": "audio", "hidden": True},
+        "melody_audio": {"label": "Melody audio", "display": "output", "type": "audio", "hidden": True},
+        "melody_notes": {"label": "Melody notes", "display": "output", "type": "collection", "hidden": True},
+        "reference_audio": {"label": "Music reference", "display": "output", "type": "audio", "hidden": True},
+        "repaint_ranges": {"label": "Repaint ranges", "display": "output", "type": "collection", "hidden": True},
+        "edited_speech": {"label": "Edited speech", "display": "output", "type": "audio", "hidden": True},
+        "sound_layer": {"label": "Timed sound layer", "display": "output", "type": "audio", "hidden": True},
     }
 
     def show_authored_outputs(self, values, ref):
@@ -377,7 +385,7 @@ class Load(NodeBase):
 
         value = values.get("file")
         outputs = timed_edit_outputs(value[0] if isinstance(value, list) and value else value)
-        self.set_field_visibility({"timing_cues": "timing_cues" in outputs})
+        self.set_field_visibility({key: key in outputs for key in ("timing_cues", *AUDIO_PORTS)})
 
     def execute(self, **kwargs):
         selection = kwargs.get("file")
@@ -419,10 +427,13 @@ class Load(NodeBase):
         else:
             loaded = _bounded_audio_object(_read_wav(path), label="Loaded audio")
         loaded["path"] = str(path)
-        begin_media_capture(self, {}, inputs={}, files=files).finish({'audio': loaded})
         from modiff.source_edits import timed_edit_outputs
+        authored = timed_edit_outputs(source_value, load=True, interrupted=lambda: self._interrupt)
+        begin_media_capture(self, {}, inputs={}, files=files).finish({"audio": loaded, **authored})
         return {
-            "timing_cues": timed_edit_outputs(source_value).get("timing_cues"),
+            **dict.fromkeys(AUDIO_PORTS),
+            "timing_cues": None,
+            **authored,
             "audio": loaded,
             "filename": loaded["path"],
             "sample_rate": loaded["sample_rate"],

@@ -74,8 +74,9 @@ def _region_seed(size, rect, framing):
     return framing.mask(seed) if framing else seed
 
 
-def render_video_guides(clip, recipe, framing=None, *, region_files=None):
+def render_video_guides(clip, recipe, framing=None, *, region_files=None, reference_samples=None):
     import av
+    from modiff.source_video_anchors import FrameReferences
 
     regions = recipe.get("videoRegions", [])
     if not isinstance(regions, list) or len(regions) > 16:
@@ -84,10 +85,13 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
     for region in regions:
         if not isinstance(region, dict) or region.get("role") not in {"edit", "protect"}:
             raise ValueError("A video region needs an edit or protect role.")
+        if region.get("direction", "forward") not in ("forward", "backward", "both"):
+            raise ValueError("Choose forward, backward, or both directions for motion following.")
         regions_with_keys.append((region, _keys(region)))
     guides = recipe.get("videoOutline", False)
     anchors = recipe.get("anchors", False)
-    if not (regions or guides or anchors):
+    references = FrameReferences(recipe, clip.parent)
+    if not (regions or guides or anchors or references.times):
         return []
     track = any(region.get("followMotion") for region in regions)
     review = []
@@ -111,6 +115,9 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
         imported = {}
         imported_count = sum(bool(region.get("maskSource")) for region in regions)
         deadline = time.monotonic() + 180
+        from modiff.source_reverse_masks import ReverseMasks
+
+        reverse = ReverseMasks(stack, clip, regions_with_keys, recipe, framing, review, deadline)
         for index, frame in enumerate(container.decode(source)):
             check_source_edit()
             if (
@@ -125,6 +132,8 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
             first_time = t if first_time is None else first_time
             at = recipe.get("start", 0) + float(t)
             picture = frame.to_image()
+            if references.times:
+                references.observe(float(t), picture)
             if anchors:
                 if index == 0:
                     picture.save(clip.parent / "first.png")
@@ -168,6 +177,11 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
                             seed = mask_edge(_region_seed(picture.size, rect, framing), region)
                             target.paste(ImageChops.lighter(target, seed))
                         continue
+                    use_reverse = reverse.selected(slot, index)
+                    if use_reverse:
+                        target.paste(ImageChops.lighter(target, mask_edge(reverse.image(slot, index), region)))
+                    if region.get("direction") == "backward":
+                        continue
                     key = bisect_right(keys, at + 1e-7, key=lambda entry: entry[0]) - 1
                     if key >= 0 and keys[key][0] > previous_time + 1e-7:
                         rect = keys[key][1]
@@ -179,17 +193,18 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
                         propagated, score = advance_mask(masks[slot], field)
                         if field is None or score < 0.55:
                             del masks[slot]
-                            review.append(
-                                {
-                                    "name": str(region.get("name") or "Object")[:120],
-                                    "time": float(t - first_time),
-                                    "sourceTime": at,
-                                    "reason": "Shot change" if field is None else "Lost match",
-                                }
-                            )
+                            if not use_reverse:
+                                review.append(
+                                    {
+                                        "name": str(region.get("name") or "Object")[:120],
+                                        "time": float(t - first_time),
+                                        "sourceTime": at,
+                                        "reason": "Shot change" if field is None else "Lost match",
+                                    }
+                                )
                         else:
                             masks[slot] = propagated
-                    if slot in masks:
+                    if slot in masks and not use_reverse:
                         seed = mask_edge(Image.fromarray(masks[slot]), region)
                         target.paste(ImageChops.lighter(target, seed))
                 if track:
@@ -218,6 +233,13 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None):
                     output.mux(packet)
         if first_time is None:
             raise ValueError("There are no frames in the selected range.")
+        if references.times:
+            duration = float(t)
+            if source.duration:
+                duration = float(((source.start_time or 0) + source.duration) * source.time_base)
+            references.finish(duration)
+            if reference_samples is not None:
+                reference_samples.extend(references.samples)
         if anchors:
             last.save(clip.parent / "last.png")
         for output, stream in writers.values():

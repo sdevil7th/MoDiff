@@ -14,9 +14,9 @@ from modiff.source_edits import publish_original, revision_record
 BACKUP_LIMIT = 512 * 1024**2
 _PRIMARY = {"image": "image.png", "audio": "sound.wav", "video": "clip.mp4"}
 _EXTRA = {
-    "image": {"mask.png", "guide.png"},
-    "audio": set(),
-    "video": {"mask.mkv", "guide.mkv", "first.png", "last.png"},
+    "image": {"mask.png", "guide.png", "pose.png", "depth.png", "layout.json"} | {f"region{i}.png" for i in range(8)},
+    "audio": {"selected_sound.wav", "remaining_sound.wav", "melody_audio.wav", "reference_audio.wav", "edited_speech.wav", "sound_layer.wav"},
+    "video": {"mask.mkv", "guide.mkv", "first.png", "last.png", "pose.mp4", "face.mp4", "shot-plan.json"},
 }
 _MEDIA = {
     "png",
@@ -63,17 +63,50 @@ def _inventory(record):
         raise ValueError("The backup needs a saved edit recipe.")
     r = record["recipe"]
     kind = r.get("kind")
-    parts = re.fullmatch(r"@data/source-edits/([0-9a-f]{32})/([a-z.]+)", str(record.get("file")))
+    parts = re.fullmatch(r"@data/source-edits/([0-9a-f]{32})/([a-z0-9.]+)", str(record.get("file")))
     if not parts or r.get("version") != 1 or kind not in _PRIMARY or parts[2] != _PRIMARY[kind]:
         raise ValueError("Unknown backup or source version.")
     base = "source-edits/" + parts[1] + "/"
     files = {base + parts[2], base + "edit.json"}
+    allowed_outputs = _EXTRA[kind]
+    if kind == "video" and record.get("referenceSamples"):
+        from modiff.source_video_anchors import MAX_REFERENCES, reference_filename
+
+        samples = record["referenceSamples"]
+        if not isinstance(samples, list) or not 1 <= len(samples) <= MAX_REFERENCES:
+            raise ValueError("Invalid source reference list in backup.")
+        references = {reference_filename(i) for i in range(len(samples))}
+        if not {Path(name).stem for name in references}.issubset(record["outputs"]):
+            raise ValueError("The backup is missing a reference frame.")
+        allowed_outputs = allowed_outputs | references
     for key, identifier in record["outputs"].items():
         name = str(identifier).split("/")[-1]
-        if name not in _EXTRA[kind] or key != Path(name).stem or identifier != "@data/" + base + name:
+        if name not in allowed_outputs or key != Path(name).stem or identifier != "@data/" + base + name:
             raise ValueError("Invalid source output in the backup.")
         files.add(base + name)
     originals = [record.get("source"), r.get("guideSource")]
+    if kind == "video" and "speechGuide" in r:
+        guide = r["speechGuide"]
+        if not isinstance(guide, dict) or not isinstance(guide.get("file"), str):
+            raise ValueError("The backup is missing the driving recording.")
+        originals.append(guide["file"])
+    if kind == "video" and "performanceClips" in r:
+        clips = r["performanceClips"]
+        if not isinstance(clips, dict) or set(clips) != {"pose", "face"} or not {"pose", "face"}.issubset(record["outputs"]):
+            raise ValueError("The backup is missing a performance guide.")
+        originals.extend(clips.values())
+    if kind == "video" and "performerKeys" in r and not {"pose", "face"}.issubset(record["outputs"]):
+        raise ValueError("The backup is missing an authored performance guide.")
+    if kind == "image":
+        originals.append(r.get("poseSource"))
+        if r.get("depth"):
+            originals.append(r["depth"]["file"])
+        for image_set in ("references", "controlStack"):
+            originals.extend(item["file"] for item in r.get(image_set, []))
+    if kind == "audio" and "audioGuidance" in r:
+        from modiff.source_audio_guidance import audio_attachments
+
+        originals.extend(item[key] for item, key in audio_attachments(r["audioGuidance"]))
     for region in r.get("videoRegions" if kind == "video" else "regions", []):
         if not isinstance(region, dict):
             raise ValueError("Invalid source region in the backup.")
@@ -86,7 +119,7 @@ def _inventory(record):
         if not match or match[2] not in _MEDIA:
             raise ValueError("This source references media outside its stored originals.")
         files.add(match[1])
-    if len(files) > 52:
+    if len(files) > 128:
         raise ValueError("Too many files in the source backup.")
     return base, files
 
@@ -120,13 +153,13 @@ def restore_backup(archive, root, *, accepted_kinds):
         with ZipFile(archive) as backup, TemporaryDirectory(dir=root) as temp:
             items = backup.infolist()
             if (
-                len(items) > 53
+                len(items) > 129
                 or len({f.filename for f in items}) != len(items)
                 or sum(f.file_size for f in items) > BACKUP_LIMIT
                 or any(f.compress_type != ZIP_STORED or f.flag_bits & 1 for f in items)
             ):
                 raise ValueError("Unsupported source backup.")
-            if backup.getinfo("source.json").file_size > 16000:
+            if backup.getinfo("source.json").file_size > 32768:
                 raise ValueError("Invalid backup manifest.")
             manifest = json.loads(backup.read("source.json"))
             edit = manifest["edit"]

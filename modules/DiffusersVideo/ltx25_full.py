@@ -121,6 +121,18 @@ def _json_integers(raw, *, label, minimum, maximum, default):
     return result
 
 
+def temporal_reference_positions(times, fps, frames, compression):
+    """Snap local presentation times to admitted temporal positions on this receiver."""
+    if not isinstance(times, (list, tuple)) or not 1 <= len(times) <= 256:
+        raise ValueError("Connect an ordered list of reference times in seconds.")
+    if any(type(t) not in (int, float) or not math.isfinite(t) or t < 0 or t * fps > frames - 1 + 1e-6 for t in times):
+        raise ValueError("Reference times must fall inside the receiving shot. Extend the shot or move the anchor.")
+    indices = [math.floor(t * fps / compression + .5) for t in times]
+    if any(a >= b for a, b in zip(indices, indices[1:])):
+        raise ValueError("Reference times must map to distinct ordered model positions. Move or remove a colliding anchor.")
+    return indices
+
+
 def execute(node, pipeline, adapter, mode, values):
     import torch
     from diffusers.pipelines.ltx2.pipeline_ltx2_condition import LTX2VideoCondition
@@ -161,8 +173,12 @@ def execute(node, pipeline, adapter, mode, values):
     condition_strength = _number(values, 'strength', 1., maximum=1.)
     # The official conditioner indexes the compressed temporal grid. A
     # pixel-frame index outside that grid would silently omit the keyframe.
-    indices = _json_integers(values.get('condition_indices_json'), label='Keyframe latent positions',
-                            minimum=-1, maximum=(frames - 1) // temporal, default=None)
+    times = values.get('reference_times')
+    if times is None:
+        indices = _json_integers(values.get('condition_indices_json'), label='Keyframe latent positions',
+                                minimum=-1, maximum=(frames - 1) // temporal, default=None)
+    else:
+        indices = temporal_reference_positions(times, fps, frames, temporal)
     if indices is not None and mode != 'reference_to_video_with_audio':
         raise ValueError('Keyframe positions apply only to ordered-reference generation.')
     conditions = None
@@ -220,5 +236,7 @@ def execute(node, pipeline, adapter, mode, values):
                     temporal_guidance_blocks_json=blocks)
     if conditions:
         controls.update(strength=condition_strength, condition_indices_json=[condition.index for condition in conditions])
+        if times is not None:
+            controls.update(reference_times=list(times), effective_reference_times=[i * temporal / fps for i in indices])
     return {'video_out': videos, 'width_out': width, 'height_out': height,
             'frames_out': len(videos), '_audio': result.audio, '_native_generation_inputs': controls}

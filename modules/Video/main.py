@@ -103,16 +103,20 @@ class Load(NodeBase):
         "guide_video": {"label": "Structure guide video", "display": "output", "type": "video", "hidden": True},
         "first_frame": {"label": "Opening frame", "display": "output", "type": "image", "hidden": True},
         "last_frame": {"label": "Closing frame", "display": "output", "type": "image", "hidden": True},
+        "reference_frames": {"label": "Ordered reference frames", "display": "output", "type": "image", "hidden": True},
+        "pose_video": {"label": "Body pose video", "display": "output", "type": "video", "hidden": True},
+        "shot_plan": {"label": "Shot plan", "display": "output", "type": "collection", "hidden": True},
+        "face_video": {"label": "Face video", "display": "output", "type": "video", "hidden": True},
+        "reference_times": {"label": "Reference times (seconds)", "display": "output", "type": "collection", "hidden": True},
     }
 
     def show_authored_outputs(self, values, ref):
         from modiff.source_edits import timed_edit_outputs
+        from modiff.source_video_anchors import VIDEO_EDIT_PORTS
 
         value = values.get("file")
         outputs = timed_edit_outputs(value[0] if isinstance(value, list) and value else value)
-        self.set_field_visibility(
-            {key: key in outputs for key in ("timing_cues", "mask_video", "guide_video", "first_frame", "last_frame")}
-        )
+        self.set_field_visibility({key: key in outputs for key in VIDEO_EDIT_PORTS})
 
     def execute(self, **kwargs):
         from modiff.builtin_media_evidence import begin_media_capture, snapshot_video_inputs
@@ -126,8 +130,9 @@ class Load(NodeBase):
             capture = begin_media_capture(self, {}, inputs={}, files={"file": files} if files else None)
             capture.finish({"video": output["video"]})
             from modiff.source_edits import timed_edit_outputs
+            from modiff.source_video_anchors import VIDEO_EDIT_PORTS
             authored = timed_edit_outputs(selected, load=True, interrupted=lambda: self._interrupt)
-            for key in ("timing_cues", "mask_video", "guide_video", "first_frame", "last_frame"):
+            for key in VIDEO_EDIT_PORTS:
                 output[key] = authored.get(key)
             return output
 

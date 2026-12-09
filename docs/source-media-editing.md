@@ -18,6 +18,23 @@ Recording uses the microphone on the computer running the browser. Available inp
 
 For a precise sound edit, open **Snap a sound boundary**. Select the in or out point and search channel one for a nearby zero crossing or sound onset. The editor reports the chosen time. A quiet passage with no match keeps the original boundary. To use audio from an existing video as a source in a workflow, choose **Use the audio track** on the Detect local media card.
 
+### Image guidance tools
+
+Open **Edit image and guides**, or choose **Draw sketch** under **Source options** for a blank canvas. Apply saves the editable draft.
+
+| Tool | What you can do and connect |
+| --- | --- |
+| Draw or paint | Paint over the source or start a sketch. Shapes, fills, erasing and canvas expansion render into **Image**. |
+| Create an outline | Drag the divider to compare the original and the guide. Set edge detail and open **Outline settings** for smoothing, polarity or a prepared guide. **1:1** retrieves original pixels in a window up to 768 × 512. Pan to inspect larger images. Connect **Structure guide** to a compatible control input. |
+| Select a region | Mark regions for editing or protection, import a mask, or refine an object box with foreground and background points. Protection takes priority. Inspect **Edit mask** before applying it. |
+| Depth map | Import grayscale depth, including 16-bit files, matching the source or expanded canvas. Adjust the range and inversion for the 8-bit relative guide. The backup keeps the original precision. **Estimate with Predict Map** opens a separate wired workflow with an editable copy of the draft. Press **Run** there to estimate depth and save its PNG. Back in the source editor, **Choose from saved images** reads the PNG from the connected machine. |
+| Pose joints | Drag joints or enter their positions. Add hand and face landmarks and mark occluded joints invisible. Import normalized MoDiff pose JSON to edit it, or import a matching pose raster. **Pose drawing** supplies the control image. **Normalized pose joints** exposes editable joint data. |
+| Region prompts | Pair each editable region with text, negative text and strength. **Regional prompts and masks** exports an ordered collection with a lossless, protected mask for each prompt. **Also expose layout boxes** produces **Regional prompt boxes** for a declared Layout Conditioning input. Use each displayed region tag in the global caption. The box route consumes the bounding rectangle and description. Independently masked sampling needs a receiver with that capability. |
+| References | Add the original or import up to ten images. Replace or reorder them before connecting **Ordered references** to a multi-image editor. The receiving model enforces its own limit and interpretation. |
+| Combine guides | Use an outline, depth map or pose from this source, or import a prepared guide. Enable, order and set strength and sampling start/end for up to four conditions. Connect **Ordered control images**, **Control strengths**, **Control sampling starts** and **Control sampling ends** to corresponding multi-ControlNet inputs. Configure receiving ControlNet components in matching order. |
+
+Each member of a batch needs its corresponding mask, outline, depth or pose raster before that output appears on the source. Ordered reference sets, control stacks, joint data and region descriptions belong to one source revision.
+
 ### Wire the right output
 
 **Image** supplies the painted pixels. **Edit mask** uses white for the editable region and black for protected pixels. Protection takes priority where regions overlap. **Structure guide** is an independently rendered image. Canvas expansion adds transparent margins and a matching white border in the edit mask. Existing alpha-mask wires keep their convention.
@@ -41,6 +58,14 @@ For a moving object, draw a box or freehand outline inside the selected video ra
 Under **Clip framing**, remove margins, rotate by a quarter turn or set an output size. **Fit with padding** keeps the whole cropped picture. **Fill and crop** fills the destination. The dotted rectangle shows the retained area on the original. **Preview edit** shows the delivered framing, including masks, outlines and opening and closing frames.
 
 For a silent guide clip, choose **Create clip from stills** on the video source. Import stills or draw frames, arrange them, and set the number of frames to hold each picture. The first picture sets the output dimensions. Subsequent images fit within that frame with padding. Preview the sequence to inspect its timing before applying it.
+
+### Video guidance
+
+- **Reference frames.** Scrub to a picture and choose **Mark this frame**. Preview lists the extracted images and their actual edited timestamps. Wire **Ordered reference frames** and **Reference times (seconds)** to **Reference Images** and **Reference times (seconds)** on the LTX-2.5 Full ordered-reference task. Its receiver snaps times to its own frame rate and temporal compression grid. It rejects duplicate positions and out-of-shot references. Disconnect the times to use the saved manual positions. A maximum of 16 references can be saved per source.
+- **Track a region.** Mark the object, then choose forward, backward or both directions. The tracker follows the clip’s pixels using optical flow. Both directions uses the nearer correction. Inspect the mask in Preview, jump to any reported loss or cut, and draw a correction or mark the object absent. Backward tracking uses a bounded 256 MiB temporary working set. **Edit mask video** can supply the mask in the Wan VACE video-inpainting workflow.
+- **Pose and face.** Choose **Mark performer on this frame**, fit the 18 body joints to one person, and position the two corners of the face crop. Scrub to another frame to add a correction. Preview renders a colored body guide and close-ups from the actual video, interpolating between authored keys at the original presentation times. You can also import a prepared body-pose clip and face clip. The editor checks their frame times against the source. In Wan Animate supply its character reference separately. The replacement task also takes a background and mask. Automatic detection from raw footage still needs a reviewed pose and face estimator. [Diffusers Wan Animate inputs](https://huggingface.co/docs/diffusers/api/pipelines/wan)
+- **Camera movement and subject path.** Choose a movement or place points on the actual picture at different times. Adjust coordinates with the numeric fields or focus the overlay and use the arrow keys. A moving frame outline or crosshair previews the interpolated plan. Apply emits **Shot plan** with normalized coordinates on the original image and both source and trimmed times. No current generation task consumes these authored movements. **Clip framing** separately crops or resizes the actual video.
+- **Driving speech.** Import a recording, select its passage, set its position in the source and choose **Audition with picture**. The editor saves the recording by content hash and places its timing in **Shot plan**. The audition mutes the original sound temporarily. Generating a lip-synchronized performance requires a compatible model. For a finished soundtrack use the audio layer controls.
 
 ### Persistence and limits
 

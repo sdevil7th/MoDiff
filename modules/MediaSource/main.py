@@ -1,4 +1,6 @@
 from modiff.NodeBase import NodeBase
+from modiff.source_image_guidance import GUIDANCE_PORTS as IMAGE_GUIDANCE_FIELDS
+from modiff.source_audio_guidance import AUDIO_PORTS
 from modiff.media_import import import_web_media, import_youtube_media
 from modiff.path_identifiers import resolve_runtime_input_path
 
@@ -26,6 +28,13 @@ class ReadLocalMedia(NodeBase):
     category = "Media sources"
     resizable = True
     params = {
+        "selected_sound": {"label": "Selected sound", "display": "output", "type": "audio", "hidden": True},
+        "melody_audio": {"label": "Melody audio", "display": "output", "type": "audio", "hidden": True},
+        "melody_notes": {"label": "Melody notes", "display": "output", "type": "collection", "hidden": True},
+        "reference_audio": {"label": "Music reference", "display": "output", "type": "audio", "hidden": True},
+        "repaint_ranges": {"label": "Repaint ranges", "display": "output", "type": "collection", "hidden": True},
+        "edited_speech": {"label": "Edited speech", "display": "output", "type": "audio", "hidden": True},
+        "sound_layer": {"label": "Timed sound layer", "display": "output", "type": "audio", "hidden": True},
         "file": {
             "label": "Local file",
             "display": "filebrowser",
@@ -43,6 +52,16 @@ class ReadLocalMedia(NodeBase):
         },
         "image": {"label": "Image", "display": "output", "type": "image", "hidden": True},
         "edit_mask": {"label": "Edit mask", "display": "output", "type": "image", "hidden": True},
+        "depth_map": {"display": "output", "type": "image", "label": "Prepared depth", "hidden": True},
+        "pose_map": {"display": "output", "type": "image", "label": "Pose drawing", "hidden": True},
+        "pose_joints": {"display": "output", "type": "collection", "label": "Normalized pose joints", "hidden": True},
+        "regional_prompts": {"display": "output", "type": "collection", "label": "Regional prompts and masks", "hidden": True},
+        "region_layout": {"display": "output", "type": "layout_conditioning", "label": "Regional prompt boxes", "hidden": True},
+        "reference_images": {"display": "output", "type": "image", "label": "Ordered references", "hidden": True},
+        "control_images": {"display": "output", "type": "image", "label": "Ordered control images", "hidden": True},
+        "control_scales": {"display": "output", "type": "float", "label": "Control strengths", "hidden": True},
+        "control_starts": {"display": "output", "type": "float", "label": "Control sampling starts", "hidden": True},
+        "control_ends": {"display": "output", "type": "float", "label": "Control sampling ends", "hidden": True},
         "structure_guide": {"label": "Structure guide", "display": "output", "type": "image", "hidden": True},
         "audio": {"label": "Audio", "display": "output", "type": "audio", "hidden": True},
         "clip": {"label": "Original clip", "display": "output", "type": "video_asset", "hidden": True},
@@ -51,18 +70,23 @@ class ReadLocalMedia(NodeBase):
         "guide_video": {"label": "Structure guide video", "display": "output", "type": "video", "hidden": True},
         "first_frame": {"label": "Opening frame", "display": "output", "type": "image", "hidden": True},
         "last_frame": {"label": "Closing frame", "display": "output", "type": "image", "hidden": True},
+        "reference_frames": {"label": "Ordered reference frames", "display": "output", "type": "image", "hidden": True},
+        "pose_video": {"label": "Body pose video", "display": "output", "type": "video", "hidden": True},
+        "shot_plan": {"label": "Shot plan", "display": "output", "type": "collection", "hidden": True},
+        "face_video": {"label": "Face video", "display": "output", "type": "video", "hidden": True},
+        "reference_times": {"label": "Reference times (seconds)", "display": "output", "type": "collection", "hidden": True},
         "video": {"label": "Video frames", "display": "output", "type": "video", "hidden": True},
     }
 
     def show_reader(self, values, ref):
-        from modiff.source_edits import image_edit_files, timed_edit_outputs
+        from modiff.source_edits import image_edit_files, image_edit_values, timed_edit_outputs
 
         kind, soundtrack = None, False
         outputs = {}
         try:
             path, kind, soundtrack = _identify_local_media(values)
             if kind == "image":
-                outputs = image_edit_files([str(path)])
+                outputs = {**image_edit_files([str(path)]), **image_edit_values([str(path)])}
             elif path:
                 outputs = timed_edit_outputs(str(path))
         finally:
@@ -72,10 +96,13 @@ class ReadLocalMedia(NodeBase):
                     "image": kind == "image",
                     **{
                         key: key in outputs and kind == "video"
-                        for key in ("mask_video", "guide_video", "first_frame", "last_frame")
+                        for key in ("mask_video", "guide_video", "first_frame", "last_frame", "reference_frames",
+                                    "reference_times", "pose_video", "face_video", "shot_plan")
                     },
                     "timing_cues": "timing_cues" in outputs,
+                    **{key: key in outputs and kind == "audio" for key in AUDIO_PORTS},
                     "edit_mask": "edit_mask" in outputs,
+                    **{key: key in outputs and kind == "image" for key in IMAGE_GUIDANCE_FIELDS},
                     "structure_guide": "structure_guide" in outputs,
                     "audio": kind == "audio",
                     "video": kind == "video",
@@ -92,12 +119,13 @@ class ReadLocalMedia(NodeBase):
             from modules.Image.main import Load
 
             loaded = Load().execute(file=[str(path)])
-            result.update({key: loaded[key] for key in ("image", "edit_mask", "structure_guide") if key in loaded})
+            result.update({key: loaded[key] for key in ("image", "edit_mask", "structure_guide", *IMAGE_GUIDANCE_FIELDS)
+                           if key in loaded})
         elif kind == "audio":
             from modules.Audio.main import Load
 
             loaded = Load().execute(file=[str(path)])
-            result.update({key: loaded[key] for key in ("audio", "timing_cues") if key in loaded})
+            result.update({key: loaded[key] for key in ("audio", "timing_cues", *AUDIO_PORTS) if key in loaded})
         elif kind == "video":
             from modiff.media_assets import coerce_video_asset
             from modules.Video.main import load_video_file

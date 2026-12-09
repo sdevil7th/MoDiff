@@ -3,6 +3,7 @@ from modiff.NodeBase import NodeBase
 from PIL import Image, ImageColor, ImageOps
 from modiff.config import CONFIG
 from modiff.path_identifiers import resolve_runtime_input_path
+from modiff.source_image_guidance import GUIDANCE_PORTS as GUIDANCE_FIELDS
 from io import BytesIO
 import logging
 from utils.torch_utils import DEVICE_LIST, DEFAULT_DEVICE
@@ -119,14 +120,25 @@ class Load(NodeBase):
         "source_hash": { "display": "output", "type": "str", "label": "Source hash" },
         "edit_mask": {"display": "output", "type": "image", "label": "Edit mask", "hidden": True},
         "structure_guide": {"display": "output", "type": "image", "label": "Structure guide", "hidden": True},
+        "depth_map": {"display": "output", "type": "image", "label": "Prepared depth", "hidden": True},
+        "pose_map": {"display": "output", "type": "image", "label": "Pose drawing", "hidden": True},
+        "pose_joints": {"display": "output", "type": "collection", "label": "Normalized pose joints", "hidden": True},
+        "regional_prompts": {"display": "output", "type": "collection", "label": "Regional prompts and masks", "hidden": True},
+        "region_layout": {"display": "output", "type": "layout_conditioning", "label": "Regional prompt boxes", "hidden": True},
+        "reference_images": {"display": "output", "type": "image", "label": "Ordered references", "hidden": True},
+        "control_images": {"display": "output", "type": "image", "label": "Ordered control images", "hidden": True},
+        "control_scales": {"display": "output", "type": "float", "label": "Control strengths", "hidden": True},
+        "control_starts": {"display": "output", "type": "float", "label": "Control sampling starts", "hidden": True},
+        "control_ends": {"display": "output", "type": "float", "label": "Control sampling ends", "hidden": True},
     }
 
     def show_authored_outputs(self, values, ref):
-        from modiff.source_edits import image_edit_files
+        from modiff.source_edits import image_edit_files, image_edit_values
 
         files = values.get("file") or []
-        outputs = image_edit_files(files if isinstance(files, list) else [files])
-        self.set_field_visibility({key: key in outputs for key in ("edit_mask", "structure_guide")})
+        values = files if isinstance(files, list) else [files]
+        outputs = {**image_edit_files(values), **image_edit_values(values)}
+        self.set_field_visibility({key: key in outputs for key in ("edit_mask", "structure_guide", *GUIDANCE_FIELDS)})
 
     def execute(self, **kwargs):
         file = kwargs["file"]
@@ -138,8 +150,8 @@ class Load(NodeBase):
         evidence_files = []
 
         file = file if isinstance(file, list) else [file]
-        from modiff.source_edits import image_edit_files
-        authored = {}
+        from modiff.source_edits import image_edit_files, image_edit_values
+        authored = image_edit_values(file, load=True)
         for key, files in image_edit_files(file).items():
             batch = []
             for path in files:
@@ -210,6 +222,7 @@ class Load(NodeBase):
             "source_hash": collapse_single(source_hashes),
             "edit_mask": authored.get("edit_mask"),
             "structure_guide": authored.get("structure_guide"),
+            **{key: authored.get(key) for key in GUIDANCE_FIELDS},
         }
 
 class Save(NodeBase):
