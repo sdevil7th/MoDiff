@@ -12349,6 +12349,29 @@ STUDIO_EXECUTION_SPEC_DEFINITIONS.update(
 )
 
 
+# DDIM shares this checkpoint, but has its own scheduler and execution proof.
+_ddpm_definition = STUDIO_EXECUTION_SPEC_DEFINITIONS["ddpm-cifar10:unconditional-image:v1"]
+_ddpm_definition["capability"].update(
+    autoEligible=True,
+    executionStatus="supported_with_model",
+    qualifiedModes=["unconditional_image"],
+    qualificationStatus="execution-qualified",
+    notes=["Samples a 32×32 image without a prompt. Auto supports resident float32 on Apple Silicon."],
+)
+_ddpm_definition["autoRequirements"] = {
+    "supportedTasks": ["unconditional_image"],
+    "defaultRepo": DDPM_CIFAR10_REPO,
+    "nativeRevision": require_catalog_revision(DDPM_CIFAR10_REPO, model_type="DDPMPipeline"),
+    "qualityDefaults": {"width": 32, "height": 32, "steps": 1000, "guidanceScale": 0},
+    "nativeDtype": "float32",
+    "minimum": {"accelerator": "mps", "systemRamBytes": 16 * _GIB, "vramBytes": _GIB},
+    # Budget CPU loading and resident Metal allocations in the shared pool.
+    "workingMemoryRequirements": {"systemRamBytes": _GIB, "vramBytes": _GIB // 2},
+    "supportedOffloadModes": [OFFLOAD_MODE_NONE],
+    "requiredPackages": ["torch", "diffusers"],
+}
+
+
 def _sd15_profile(profile_id: str, mode: str, pipeline_class: str) -> dict[str, Any]:
     return {
         "id": profile_id,

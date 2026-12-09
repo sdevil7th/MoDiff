@@ -2033,6 +2033,8 @@ def _requirements_missing(
     actual_accelerator = accelerator_state.get("kind")
     if accelerator == "cuda" and actual_accelerator != "cuda":
         missing.append("CUDA accelerator required")
+    elif accelerator == "mps" and actual_accelerator != "mps":
+        missing.append("Apple MPS accelerator required")
     elif accelerator == "cuda_or_mps" and actual_accelerator not in {"cuda", "mps"}:
         missing.append("CUDA or MPS accelerator required")
     elif accelerator in {"cuda_or_mps_or_xpu", "gpu"} and actual_accelerator not in {"cuda", "mps", "xpu"}:
@@ -2881,9 +2883,13 @@ def _declared_profile_candidates(
         native_fallback = on_device_requirements if full_residency_ready else minimum
         native_req = _requirements_for_offload(requirements, preferred_offload, native_fallback)
         native_missing = _requirements_missing_for_dict(hardware, native_req, offload_mode=preferred_offload)
-        default_cache_status = _artifact_cache_status(default_repo, local_models)
+        revision = requirements.get("nativeRevision")
+        default_cache_status = (artifact_revision_cache_status(default_repo, revision, local_models)
+                                if revision else _artifact_cache_status(default_repo, local_models))
+        reviewed_dtype = requirements.get("nativeDtype")
+        native_label = reviewed_dtype or "bf16"
         native_kwargs = dict(
-            candidate_id=f"{model_type or 'studio'}-{mode or 'mode'}-native-bf16",
+            candidate_id=f"{model_type or 'studio'}-{mode or 'mode'}-native-{native_label}",
             rank=5 if full_residency_ready else 30,
             model_type=model_type,
             mode=mode,
@@ -2891,11 +2897,11 @@ def _declared_profile_candidates(
             loader_action=loader_action,
             execution_path=execution_path,
             artifact=default_repo,
-            dtype=str(form.get("dtype") or "bfloat16"),
+            dtype=str(reviewed_dtype or form.get("dtype") or "bfloat16"),
             quantization_mode="none",
             quantized_components=[],
             offload_mode=preferred_offload,
-            quality_tier="native-bf16-high-memory",
+            quality_tier=f"native-{reviewed_dtype}-resident" if reviewed_dtype else "native-bf16-high-memory",
             reason="Use the native Diffusers artifact only when hardware and installed cache validation match.",
             generation=generation,
             installed=bool(default_cache_status.get("installed")) or _has_installed(default_repo, installed),

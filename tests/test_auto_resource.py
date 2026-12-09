@@ -89,6 +89,75 @@ class AutoResourcePlanTests(unittest.TestCase):
             "resource",
         )
 
+    def test_ddpm_auto_uses_cached_resident_fp32_on_metal_only(self):
+        form = {"modelType": "DDPMPipeline", "mode": "unconditional_image"}
+        repo = "google/ddpm-cifar10-32"
+        mac = self._hardware(vram_gib=16, free_gib=10, system_ram_gib=16, platform="darwin")
+        mac["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=16 * GIB)
+        from modiff.model_artifact_catalog import require_catalog_revision
+        revision = require_catalog_revision(repo, model_type=form["modelType"])
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "hf-cache"
+            self._write_complete_snapshot(cache, repo, revision="f" * 40)
+            def inspect():
+                return self._plan({"form": form}, repos=[repo], hardware=mac, data_dir=directory)
+
+            self.assertFalse(inspect()["canAutoRun"])
+            self._write_complete_snapshot(cache, repo, revision=revision)
+            plan = inspect()
+            self.assertFalse(self._plan({"form": form}, repos=[repo], hardware=self._hardware(),
+                                        data_dir=directory)["canAutoRun"])
+        self.assertTrue(plan["canAutoRun"], plan.get("blockingReason"))
+        candidate = plan["selectedCandidate"]
+        self.assertEqual((candidate["dtype"], candidate["offloadMode"], candidate["quantizationMode"]),
+                         ("float32", "none", "none"))
+        self.assertNotIn("bf16", candidate["id"])
+        self.assertEqual(candidate["artifactStatus"]["revision"], revision)
+        self.assertEqual(candidate["requirements"]["minimum"]["systemRamBytes"], 16 * GIB)
+        self.assertGreater(candidate["requirements"]["minimum"]["vramBytes"], 0)
+        self.assertGreater(candidate["workingMemoryRequirements"]["systemRamBytes"], 0)
+        self.assertFalse(self._plan({"form": form}, hardware=mac)["canAutoRun"])
+        for other in ("DDIMPipeline", "ConsistencyModelPipeline"):
+            self.assertFalse(self._plan({"form": {**form, "modelType": other}}, repos=[repo], hardware=mac)["canAutoRun"])
+
+    def test_ddpm_workflow_admission_checks_shared_free_memory(self):
+        from modiff.model_artifact_catalog import require_catalog_revision
+        from modiff.workflow_auto_resource import build_workflow_auto_plan
+
+        repo = "google/ddpm-cifar10-32"
+        revision = require_catalog_revision(repo, model_type="DDPMPipeline")
+        settings = {"model_id": {"source": "hub", "value": repo}, "pipeline_class": "DDPMPipeline",
+                    "execution_profile_id": "ddpm-cifar10:direct", "revision": revision, "mode": "unconditional_image",
+                    "device": "mps:0", "dtype": "float32", "offload_mode": "none", "quantization_mode": "none"}
+        graph = {"paths": [["load", "sample"]], "nodes": {
+            "load": {"module": "modules.DiffusersImage", "action": "LoadPipeline",
+                     "params": {key: {"value": value} for key, value in settings.items()}},
+            "sample": {"module": "modules.DiffusersImage", "action": "UnconditionalGenerate",
+                       "params": {"pipeline": {"sourceId": "load", "sourceKey": "pipeline"},
+                                  "num_inference_steps": {"value": 1000}, "batch_size": {"value": 1}}},
+        }}
+        mac = self._hardware(vram_gib=16, free_gib=10, system_ram_gib=16, platform="darwin")
+        mac["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=16 * GIB)
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "hf-cache"
+            records = self._local_models(cache, repo)
+            self._write_complete_snapshot(cache, repo, revision=revision)
+
+            def plan():
+                return build_workflow_auto_plan(
+                    graph, runtime_fingerprint=self._runtime(), hardware=mac, local_models=records, data_dir=directory,
+                    plan_recipe=lambda payload, **kwargs: build_auto_resource_plan(
+                        {**payload, "hardwareOverride": mac}, **kwargs),
+                )
+
+            ready = plan()
+            self.assertTrue(ready["canAutoRun"], ready["issues"])
+            self.assertEqual(ready["loaders"][0]["settings"]["revision"], revision)
+            mac["systemMemory"]["availableBytes"] = GIB
+            held = plan()
+            self.assertFalse(held["canAutoRun"])
+            self.assertIn("Combined System RAM", " ".join(held["issues"]))
+
     def _qwen_payload(self):
         return {
             "form": {
@@ -1301,7 +1370,8 @@ class AutoResourcePlanTests(unittest.TestCase):
                     )
             checked.append(key)
 
-        self.assertEqual(set(checked), set(AUTO_MODEL_REQUIREMENTS))
+        self.assertEqual(set(checked), set(AUTO_MODEL_REQUIREMENTS) - {"DDPMPipeline"})
+        self.assertEqual(AUTO_MODEL_REQUIREMENTS["DDPMPipeline"]["supportedOffloadModes"], ["none"])
 
     def test_exact_local_success_can_override_a_stale_static_vram_floor_when_observed_peaks_fit(self):
         with tempfile.TemporaryDirectory() as data_dir:
@@ -2035,6 +2105,7 @@ class AutoResourcePlanTests(unittest.TestCase):
 
     def test_each_current_studio_model_has_requirements_metadata(self):
         expected = {
+            "DDPMPipeline",
             "ZImageModularPipeline",
             "ZImageModularPipeline:modular_text_to_image",
             "ZImageModularPipeline:modular_image_to_image",

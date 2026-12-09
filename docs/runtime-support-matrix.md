@@ -47,6 +47,15 @@ output and per-run memory measurements identify the device that ran the model.
 After cancelling a DDPM job during denoising, the same worker completed a new
 job and a repeat with the same seed produced byte-identical output.
 
+For a first image in Auto on a 16 GiB Apple Silicon Mac, choose
+**New workflow → Unconditional image** with the catalogued
+`google/ddpm-cifar10-32` snapshot installed. The DDPM route runs on Metal in
+float32 with resident weights. Its default samples one 32 × 32 image in
+1,000 steps, without a text prompt. Auto checks the pinned snapshot, the
+machine capacity and the available shared memory before Run. The standard
+workflow headroom on the 16 GiB mini is 6 GiB. DDIM uses the same weights and
+has a separate scheduler and qualification.
+
 On the same Mac, a six-step DDPM diagnostic requested five placements through
 the graph API. The image loader recorded resident Metal placement for all five.
 Model CPU, sequential CPU, group CPU and group SSD offload hooks require
