@@ -15,6 +15,22 @@ _STANDARD_DEFAULT_MODULES = {
     "modules.DiffusersImage", "modules.DiffusersAudio", "modules.DiffusersVideo", "modules.DiffusersThreeD",
 }
 
+def fresh_device_offload_defaults(module, params, binding=None):
+    """Resolve hook-based offload only for a new card with a known non-CUDA device."""
+    if (module not in _STANDARD_DEFAULT_MODULES | {"modules.ModularDiffusers", "modules.DiffusersRuntime"}
+            or {"auto_offload", "offload_mode"} & (binding or {}).keys()):
+        return {}
+    device = params.get("device", {})
+    mode = params.get("offload_mode", {})
+    selected = device.get("value") or device.get("default")
+    if (not isinstance(selected, str) or selected.partition(":")[0] not in {"mps", "xpu", "cpu"}
+            or "none" not in mode.get("options", ())):
+        return {}
+    defaults = {"offload_mode": "none"}
+    if "auto_offload" in params:
+        defaults["auto_offload"] = False
+    return defaults
+
 
 def seed_standard_operation_defaults(node, profile):
     """Initialize a new ordinary operation from its reviewed model profile.
@@ -42,6 +58,10 @@ def seed_standard_operation_defaults(node, profile):
             defaults['weight_format'] = capability_default_weight_format(capability)
         if profile.id == "cosmos3-super-text-to-image:official-modular-workflow":
             defaults.update(auto_offload=False, offload_mode="none")
+        if "none" in profile.supported_offload_modes:
+            defaults.update(fresh_device_offload_defaults(
+                node["module"], node["params"], node["operation"]["binding"]["values"],
+            ))
     elif node["module"] == "modules.DiffusersAudio":
         # The owner overlay identifies the controls used by this task. Seed only
         # visible fields below; the ordinary generator also holds inactive
@@ -613,6 +633,9 @@ def resolve_operation(modules, contracts, selection):
             raise ValueError("Operation binding targets an undeclared field.")
         definition["params"][key]["value"] = deepcopy(value)
     result = {**definition, "module": module, "action": action, "values": values, "operation": deepcopy(contract)}
+    for name, value in fresh_device_offload_defaults(module, result["params"], contract["binding"]["values"]).items():
+        result["params"][name]["value"] = value
+        result["values"][name] = value
     if module == 'modules.ModularDiffusers' and action == 'ModelsLoader':
         from modiff.diffusers_profiles import execution_profiles_for_execution
         profiles = [profile for profile in execution_profiles_for_execution(contract['pipelineClass']) if profile.public]

@@ -2895,7 +2895,7 @@
       "status": "executable"
     }
   ],
-  "contentHash": "sha256:21bed8947b7612252ae79a903d30eb0e2801579796daa6aca292c644024feaad",
+  "contentHash": "sha256:0354972e25b9f724b3934e42d7154dfb4361ff5b4402f7e751fa561472ae070e",
   "diffusersPipelines": [
     {
       "artifactReviews": [],
@@ -12822,7 +12822,7 @@
     },
     "qualificationBoundary": "Executable means source/graph admission only; it does not imply live output, Auto, Gallery, hardware, license, or release qualification.",
     "templateBundle": "web/assets/studio-templates.js",
-    "templateBundleSha256": "7d2a72e73fea82910cd9aaa2753c52d3e1cad914c7ff2627568edcb100a86e55",
+    "templateBundleSha256": "bff91a7010b89e601cde16d8109cfa5e7d69267f310d00a9c70187de07edea4b",
     "transformers": {
       "currentBaseCoverageVerified": false,
       "currentBaseRuntime": {
@@ -13012,7 +13012,7 @@
             "PredictDepth"
           ],
           "path": "modules/HuggingFaceTransformers/main.py",
-          "sha256": "9cd907f146ba1881396902e9477013c04f4a13cde772f82838a4f3c66de2d82f"
+          "sha256": "1dc4c2bb223e05bfaef6746f1f2185110f658eb967e5221ae0e1d7a234d2e299"
         }
       ],
       "nodeKeys": [
@@ -13095,7 +13095,7 @@
             "LoadTextGenerationModel"
           ],
           "path": "modules/HuggingFaceTransformers/main.py",
-          "sha256": "9cd907f146ba1881396902e9477013c04f4a13cde772f82838a4f3c66de2d82f"
+          "sha256": "1dc4c2bb223e05bfaef6746f1f2185110f658eb967e5221ae0e1d7a234d2e299"
         }
       ],
       "nodeKeys": [
@@ -13176,7 +13176,7 @@
             "LoadImageTextToTextModel"
           ],
           "path": "modules/HuggingFaceTransformers/main.py",
-          "sha256": "9cd907f146ba1881396902e9477013c04f4a13cde772f82838a4f3c66de2d82f"
+          "sha256": "1dc4c2bb223e05bfaef6746f1f2185110f658eb967e5221ae0e1d7a234d2e299"
         }
       ],
       "nodeKeys": [
@@ -13278,7 +13278,7 @@
             "LoadAnyToAnyModel"
           ],
           "path": "modules/HuggingFaceTransformers/main.py",
-          "sha256": "9cd907f146ba1881396902e9477013c04f4a13cde772f82838a4f3c66de2d82f"
+          "sha256": "1dc4c2bb223e05bfaef6746f1f2185110f658eb967e5221ae0e1d7a234d2e299"
         }
       ],
       "nodeKeys": [

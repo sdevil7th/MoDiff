@@ -4,6 +4,7 @@ logger = logging.getLogger('modiff')
 from contextlib import contextmanager
 from contextvars import ContextVar
 from modiff.modelstore import modelstore
+from modiff.hardware import is_device_option_field, resolve_device_option
 from modiff.execution_input_provenance import capture_generation_inputs, capture_field_accounting
 from modiff.node_cache_identity import implementation_identity, input_snapshot
 from utils.memory_menager import memory_manager
@@ -442,6 +443,10 @@ class NodeBase:
 
                 if 'options' in self.default_params[key] and not self.default_params[key].get('fieldOptions', {}).get('noValidation', False):
                     options = self.default_params[key]['options']
+                    if not isinstance(options, (list, dict)):
+                        raise ValueError(f"Module {self.module_name}.{self.class_name}: Invalid options format for {key}: {options}")
+                    if isinstance(value, str) and value in {"mps", "mps:0"} and is_device_option_field(key):
+                        value = params[key] = resolve_device_option(value, options)
                     value_list = [value] if not isinstance(value, list) else value
                     option_type = self.default_params[key].get('type')
                     if isinstance(option_type, list):
@@ -454,8 +459,6 @@ class NodeBase:
                             return False
                         return deep_equal(candidate, recursive_type_cast(option, option_type, key))
 
-                    if not isinstance(options, (list, dict)):
-                        raise ValueError(f"Module {self.module_name}.{self.class_name}: Invalid options format for {key}: {options}")
                     if any(not any(matches_option(v, option) for option in options) for v in value_list):
                         # Invalid drafts must fail at the affected field. Replacing
                         # an invalid scalar with []/{} both loses its meaning and

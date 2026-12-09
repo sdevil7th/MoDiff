@@ -25,6 +25,7 @@ from modiff.block_definition_v2 import (
     validate_block_instance_v2,
 )
 from modiff.diffusers_profiles import execution_profiles_for_execution
+from modiff.hardware import resolve_device_option
 from modiff.modular_contract_only_registry import equivalent_modular_targets
 from modiff.modular_workflow_contracts import PINNED_MODULAR_WORKFLOW_REPOSITORY_VARIANTS
 from modiff.model_artifact_catalog import catalog_repository_pin
@@ -603,7 +604,7 @@ def _runtime_identity(runtime_fingerprint: Mapping[str, Any]) -> tuple[str, str]
 
 
 def _assert_device(recipe: Mapping[str, Any], runtime_fingerprint: Mapping[str, Any]) -> None:
-    device = str(recipe["device"])
+    device = resolve_device_option(str(recipe["device"]), ("mps",))
     if _DEVICE.fullmatch(device) is None:
         raise _invalid("the requested device is invalid.")
     torch_state = runtime_fingerprint.get("torch")

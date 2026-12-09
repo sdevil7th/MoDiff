@@ -17,6 +17,53 @@ class OperationStarterTests(unittest.TestCase):
 
         return resolve_operation_starter(MODULE_MAP, self.contracts, {"pipelineClass": pipeline, "task": task})
 
+    def test_new_sdxl_starter_and_library_loader_choose_supported_device_offload(self):
+        from modiff.operation_starters import resolve_operation_starter
+        from modiff.server import WebServer
+
+        module = "modules.ModularDiffusers"
+        action = "ModelsLoader"
+        definition = MODULE_MAP[module][action]
+        server = object.__new__(WebServer)
+        for device, mode, enabled in (("mps:0", "none", False), ("xpu:0", "none", False),
+                                      ("cpu:0", "none", False), ("cuda:0", "model_cpu", True)):
+            with self.subTest(device=device), patch.dict(definition["params"]["device"], value=device):
+                starter = resolve_operation_starter(MODULE_MAP, self.contracts, {
+                    "pipelineClass": "StableDiffusionXLModularPipeline", "task": "text_to_image",
+                    "executionProfileId": "sdxl-base:modular",
+                })
+                loader = next(node for node in starter["nodes"] if node["action"] == action)
+                self.assertEqual(loader["values"].get("offload_mode", loader["params"]["offload_mode"]["value"]), mode)
+                self.assertIs(loader["values"].get("auto_offload", loader["params"]["auto_offload"]["value"]), enabled)
+                for fields in (loader["params"], server._describe_registered_node(module, action, definition)["params"]):
+                    self.assertEqual(fields["offload_mode"]["value"], mode)
+                    self.assertIs(fields["auto_offload"]["value"], enabled)
+                self.assertEqual(definition["params"]["offload_mode"]["value"], "model_cpu")
+                self.assertIs(definition["params"]["auto_offload"]["value"], True)
+
+    def test_fresh_offload_does_not_override_fixed_bindings_or_offer_unsupported_placement(self):
+        from modiff.operation_catalog import fresh_device_offload_defaults
+
+        module = "modules.ModularDiffusers"
+        params = {"device": {"value": "mps:0"}, "auto_offload": {"value": True},
+                  "offload_mode": {"value": "model_cpu", "options": ["none", "model_cpu"]}}
+        for binding in ({"auto_offload": True}, {"offload_mode": "model_cpu"}):
+            self.assertEqual(fresh_device_offload_defaults(module, params, binding), {})
+        self.assertEqual(fresh_device_offload_defaults("modules.UserExtension", params), {})
+        params["offload_mode"]["options"] = ["model_cpu"]
+        self.assertEqual(fresh_device_offload_defaults(module, params), {})
+
+        from modiff.operation_starters import resolve_operation_starter
+
+        loader = MODULE_MAP["modules.DiffusersImage"]["LoadPipeline"]
+        with patch.dict(loader["params"]["device"], value="mps:0"):
+            starter = resolve_operation_starter(MODULE_MAP, self.contracts, {
+                "pipelineClass": "FluxPipeline", "task": "text_to_image", "executionProfileId": "flux-dev:direct",
+            })
+        bound = next(n for n in starter["nodes"] if n["action"] == "LoadPipeline")["params"]
+        self.assertEqual(bound["offload_mode"]["value"], "model_cpu")
+        self.assertIs(bound["auto_offload"]["value"], True)
+
     def test_reference_edit_starters_retain_both_declared_wrapper_binding_edges(self):
         from modiff.operation_starters import resolve_operation_starter
         from modules.ModularDiffusers import modular_utils

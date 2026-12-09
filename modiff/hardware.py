@@ -17,6 +17,7 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Container
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -898,6 +899,20 @@ def get_normalized_devices(*, torch_module: Any = _AUTO_TORCH) -> list[DeviceSta
 
     _, accelerator_devices = _probe_torch(torch_module, include_dynamic_memory=False)
     return [*accelerator_devices, _cpu_device()]
+
+
+def is_device_option_field(field_name: str) -> bool:
+    name = str(field_name or "").strip().lower()
+    return name == "device" or name.endswith("_device")
+
+
+def resolve_device_option(value: str, choices: Container[str]) -> str:
+    """Use the declared spelling of Apple's single GPU for a saved device choice."""
+    if value in {"mps", "mps:0"} and value not in choices:
+        alternate = "mps:0" if value == "mps" else "mps"
+        if alternate in choices:
+            return alternate
+    return value
 
 
 def legacy_device_list(snapshot: HardwareSnapshot) -> dict[str, dict[str, Any]]:

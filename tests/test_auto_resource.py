@@ -848,7 +848,7 @@ class AutoResourcePlanTests(unittest.TestCase):
         self.assertEqual(plan["hardware"]["accelerator"]["kind"], "mps")
         self.assertIsNone(plan["hardware"]["accelerator"]["totalBytes"])
 
-    def test_z_image_auto_uses_intel_xpu_without_cuda_offload_hooks(self):
+    def test_z_image_on_xpu_keeps_cuda_only_residency_and_skips_cuda_offload_hooks(self):
         hardware = self._hardware(vram_gib=12, free_gib=10, system_ram_gib=32, platform="windows")
         hardware["accelerator"].update(
             {
@@ -865,10 +865,10 @@ class AutoResourcePlanTests(unittest.TestCase):
             hardware=hardware,
         )
 
-        self.assertEqual(plan["status"], "ready")
-        self.assertEqual(plan["compatibility"]["state"], "ready")
-        self.assertNotIn("Not suitable", plan["compatibility"]["summary"])
-        selected = plan["selectedCandidate"]
+        self.assertFalse(plan["canAutoRun"])
+        self.assertIsNone(plan["selectedCandidate"])
+        selected = plan["candidates"][0]
+        self.assertIn("CUDA accelerator required", selected["requirementsMissing"])
         self.assertEqual(selected["offloadMode"], "none")
         self.assertFalse(selected["autoOffload"])
         self.assertIsNone(selected["deviceMap"])
@@ -885,6 +885,35 @@ class AutoResourcePlanTests(unittest.TestCase):
                 "executionProfileId": "z-image:auto",
             },
         )
+
+    def test_mps_family_readiness_honors_the_same_full_residency_tier_as_the_graph(self):
+        from modiff.workflow_auto_resource import select_memory_requirement
+
+        family = "StableDiffusionXLModularPipeline"
+        for mode in ("text_to_image", "edit_image", "inpaint"):
+            envelope = _auto_requirements_for_pair(family, mode)
+            tier = select_memory_requirement(envelope, "none")
+            for gib in (16, 64):
+                with self.subTest(mode=mode, unified_gib=gib):
+                    hardware = self._hardware(vram_gib=gib, free_gib=gib-4, system_ram_gib=gib, platform="darwin")
+                    hardware["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=gib * GIB)
+                    plan = self._plan({"form": {"modelType": family, "mode": mode}},
+                                      repos=[envelope["defaultRepo"]], hardware=hardware)
+                    missing = _requirements_missing_for_dict(hardware, tier, offload_mode="none")
+                    candidate = next(item for item in plan["candidates"] if item["offloadMode"] == "none")
+                    self.assertEqual(candidate["requirementsMissing"], missing)
+                    self.assertEqual(plan["canAutoRun"], not missing)
+                    self.assertEqual(plan["canAutoRun"], gib == 64)
+
+    def test_empty_placement_tier_cannot_override_declared_full_residency(self):
+        from modiff.workflow_auto_resource import select_memory_requirement
+
+        minimum, native, override = ({"vramBytes": value} for value in (0, 32 * GIB, 24 * GIB))
+        envelope = {"minimum": minimum, "fullResidency": native, "offloadRequirements": {"none": {}}}
+        self.assertEqual(select_memory_requirement(envelope, "none"), native)
+        self.assertEqual(select_memory_requirement(envelope, "model_cpu"), minimum)
+        envelope["offloadRequirements"]["none"] = override
+        self.assertEqual(select_memory_requirement(envelope, "none"), override)
 
     def test_qwen_official_bf16_is_not_auto_ready_on_constrained_cuda_without_prequantized_artifact(self):
         plan = self._plan(

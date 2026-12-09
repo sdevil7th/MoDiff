@@ -2645,7 +2645,15 @@ def _requirements_for_offload(
 ) -> dict[str, Any]:
     by_offload = requirements.get("offloadRequirements")
     value = by_offload.get(offload_mode) if isinstance(by_offload, dict) else None
-    return value if isinstance(value, dict) else fallback
+    if isinstance(value, dict) and value:
+        return value
+    # A constrained CPU/disk minimum isn't an alternative native tier when
+    # the explicit residency tier fails, including on unified-memory GPUs.
+    if offload_mode == OFFLOAD_MODE_NONE:
+        value = requirements.get("fullResidency")
+        if isinstance(value, dict) and value:
+            return value
+    return fallback
 
 
 def _parameter_floor_hardware(hardware: dict[str, Any], offload_mode: str) -> dict[str, Any]:

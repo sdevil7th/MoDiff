@@ -47,10 +47,27 @@ output and per-run memory measurements identify the device that ran the model.
 After cancelling a DDPM job during denoising, the same worker completed a new
 job and a repeat with the same seed produced byte-identical output.
 
-For a larger model, check available unified memory before downloading its
-weights. An external model cache adds storage capacity. CPU and GPU still
-share the same physical memory. Test the advertised precision, any VAE decode
-or offload path, repeat execution, cancellation and recovery for that model.
+On the same Mac, a six-step DDPM diagnostic requested five placements through
+the graph API. The image loader recorded resident Metal placement for all five.
+Model CPU, sequential CPU, group CPU and group SSD offload hooks require
+CUDA or ROCm in MoDiff. Studio blocked Run for each incompatible saved
+workflow. When reviewing a graph submitted directly to the API, check the
+loader's effective `fieldAccounting.fields.offload_mode.value`. The output's
+`resolvedExecutionInputs.summary.offloadMode` can retain the requested mode.
+
+Check the exact model and task in Auto before downloading a larger checkpoint.
+For example, modular SDXL text to image requires a 32 GiB shared-memory tier
+on Apple Silicon. The 16 GiB Mac failed that admission check even with the
+weights installed. CPU and GPU share a single pool. The planner also checks
+the working memory available at run time. An external model cache adds disk
+space. Each admitted model still needs its own execution and memory evidence.
+
+A cached dense checkpoint also does not establish a compatible low-bit
+runtime. On this Mac, the SmolLM2-135M loader rejected bitsandbytes NF4
+before model allocation because its reviewed route requires NVIDIA CUDA.
+The reviewed Quanto and TorchAO FP8 recipes use GPU and offload configurations
+outside this Mac's supported routes. No quantized inference on Metal was
+qualified by these checks.
 
 Hardware registration checks the run's measured device/backend against captured
 host metadata, and requires complete original task, runtime and source evidence.

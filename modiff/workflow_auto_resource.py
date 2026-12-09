@@ -18,7 +18,7 @@ import re
 import time
 from typing import Any, Callable
 
-from modiff.auto_resource import READY_PROOF_STATUSES, build_auto_resource_plan, _hardware_snapshot, _requirements_missing_for_dict
+from modiff.auto_resource import READY_PROOF_STATUSES, build_auto_resource_plan, _hardware_snapshot, _requirements_for_offload, _requirements_missing_for_dict
 from modiff.artifact_weight_memory import native_cpu_parameter_phase, native_cpu_parameter_residency, native_disk_lora_loading_floor, native_gpu_parameter_residency, native_primary_cuda_parameter_owner, native_parameter_conversion_reserve
 from modiff.native_image_auto_placement import declared_image_owner
 from modiff.native_weight_loading import declared_cuda_weight_loaders, native_disk_lora_conversion_reserve, normalize_weight_loading_mode
@@ -255,10 +255,7 @@ def select_memory_requirement(envelope: dict, offload_mode: str) -> dict:
         return {}
     if "minimum" not in envelope:
         return envelope
-    by_offload = envelope.get("offloadRequirements") or {}
-    return (by_offload.get(offload_mode)
-            or (envelope.get("fullResidency") if offload_mode == "none" else None)
-            or envelope["minimum"])
+    return _requirements_for_offload(envelope, offload_mode, envelope["minimum"])
 
 
 def _native_lora_owners(graph, loaders):

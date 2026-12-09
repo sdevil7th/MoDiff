@@ -469,7 +469,9 @@ from modiff.diffusers_profiles import (
     public_execution_profiles,
     public_experimental_pipelines,
 )
-from modiff.hardware import format_hardware_summary, get_hardware_snapshot, legacy_torch_status
+from modiff.hardware import (
+    format_hardware_summary, get_hardware_snapshot, is_device_option_field, legacy_torch_status, resolve_device_option,
+)
 from modiff.runtime_telemetry import active_accelerator_snapshot, accelerator_cuda_diagnostic
 from modiff.huggingface_node_library import reviewed_huggingface_node_library
 from modiff.registered_block_v2_catalog import registered_block_v2_catalog_entry, registered_block_v2_interfaces
@@ -2906,13 +2908,6 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 return False, f"{normalized_value} is not supported by the active runtime."
         return True, None
 
-    @staticmethod
-    def _runtime_device_field(field_name):
-        normalized = str(field_name or "").strip().lower()
-        return normalized in {
-            "device", "execution_device", "generator_device", "offload_device",
-        } or normalized.endswith("_device")
-
     def _option_descriptors(self, field_name, field_definition):
         options = field_definition.get("options")
         if not isinstance(options, (list, tuple, dict)):
@@ -2927,13 +2922,14 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             dependencies = source if isinstance(source, dict) else None
 
         entries = []
-        is_device_field = self._runtime_device_field(field_name)
+        is_device_field = is_device_option_field(field_name)
         available_devices = set(self._available_runtime_devices()) if is_device_field else None
         if available_devices is not None:
             declared = options.keys() if isinstance(options, dict) else options
             declared_values = {str(value) for value in declared if not str(value).startswith("__")}
-            runtime_values = sorted(
-                available_devices,
+            additional_devices = sorted(
+                (value for value in available_devices
+                 if resolve_device_option(value, declared_values) not in declared_values),
                 key=lambda value: (
                     0 if value.startswith(("cuda:", "xpu:")) or value == "mps" else 1,
                     value,
@@ -2942,20 +2938,19 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             if isinstance(options, dict):
                 options = {
                     **options,
-                    **{value: value for value in runtime_values if value not in declared_values},
+                    **{value: value for value in additional_devices},
                 }
             else:
-                options = [
-                    *options,
-                    *(value for value in runtime_values if value not in declared_values),
-                ]
+                options = [*options, *additional_devices]
         iterable = options.items() if isinstance(options, dict) else ((str(value), value) for value in options)
         for value, option in iterable:
             if str(value).startswith("__"):
                 entries.append((str(value), option))
                 continue
             option_value = str(value) if isinstance(options, dict) else str(option)
-            compatible = available_devices is None or option_value in available_devices
+            compatible = (
+                available_devices is None or resolve_device_option(option_value, available_devices) in available_devices
+            )
             disabled_reason = None
             if compatible:
                 compatible, disabled_reason = self._runtime_choice_compatibility(field_name, option_value)
@@ -3012,7 +3007,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 # Never inherit this marker from uploaded/saved field metadata.
                 if "optionsSource" not in field_definition:
                     normalized = str(field_name or "").strip().lower()
-                    if self._runtime_device_field(field_name):
+                    if is_device_option_field(field_name):
                         field_definition["runtimeOptions"] = "choices"
                     elif normalized == "attention_backend" and {"inherit", "_native_flash", "_native_cudnn"} <= {
                         option.get("value") for option in option_descriptors if isinstance(option, dict)
@@ -3042,6 +3037,14 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         )
 
     def _describe_registered_node(self, module, action, values):
+        params = values.get("params", {})
+        described = self.describe_node_params(params)
+        if "operation" not in values:
+            # Raw library cards haven't gone through operation authoring. Keep
+            # resolved operations, saved graphs, and registry definitions intact.
+            from modiff.operation_catalog import fresh_device_offload_defaults
+            for key, value in fresh_device_offload_defaults(module, params).items():
+                described[key]["value"] = value
         return {
             "module": module,
             "action": action,
@@ -3053,7 +3056,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "resizable": values.get("resizable", False),
             "skipParamsCheck": values.get("skipParamsCheck", False),
             "style": values.get("style", ""),
-            "params": self.describe_node_params(values.get("params", {})),
+            "params": described,
             "time": [0, 0, 0],
             "memory": [0, 0, 0],
             "cache": False,

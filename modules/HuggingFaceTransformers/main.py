@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from modiff.NodeBase import NodeBase
+from modiff.hardware import resolve_device_option
 from utils.huggingface import validate_hf_repo_id
 from utils.torch_utils import DEFAULT_DEVICE, DEVICE_LIST, str_to_dtype
 
@@ -232,7 +233,7 @@ def _bounded_bool(value: Any, *, field: str, default: bool) -> bool:
 
 
 def _normalized_device(value: Any) -> str:
-    selected = str(value or DEFAULT_DEVICE).strip()
+    selected = resolve_device_option(str(value or DEFAULT_DEVICE).strip(), DEVICE_LIST)
     if selected not in DEVICE_LIST:
         raise ValueError("Transformers device must be one of the devices discovered by MoDiff.")
     return selected
