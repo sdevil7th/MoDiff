@@ -236,8 +236,12 @@ Retained real-model evidence has been registered as a physical observation on
 Radeon 8060S under the conditional Linux/ROCm profile. That observation retains
 its original source and capture time and does not promote AMD's tier or qualify
 other models. CPU and NVIDIA release coverage still requires complete registered
-receipts. Apple MPS remains unverified for this delivery because no physical
-Apple Silicon machine is available; Linux and Windows cannot close that row.
+receipts. On a physical 16 GiB Apple Silicon Mac mini, the native locked uv
+installation passed MPS device validation. The shipped SmolLM2-135M text graph
+also completed a fresh diagnostic prompt on `mps:0` using the pinned float32
+weights. Its terminal record includes the device and allocated memory.
+Release qualification still requires the resource candidate and measured peak
+for the same run. See [the runtime support matrix](runtime-support-matrix.md).
 Other preview/conditional targets retain their stated limits. Keep all declared
 targets in the release denominator while these gaps remain.
 

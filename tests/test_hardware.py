@@ -30,6 +30,24 @@ def _fake_torch(*, cuda, xpu=None, mps_backend=None, mps_runtime=None, cuda_vers
 
 
 class HardwareSnapshotTests(unittest.TestCase):
+    def test_darwin_reports_unified_ram_without_sc_avphys_pages(self):
+        from modiff.hardware import _posix_memory_snapshot
+
+        values = {"SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 1048576}
+        with (
+            patch("modiff.hardware.sys.platform", "darwin"),
+            patch("modiff.hardware.os.sysconf", side_effect=values.__getitem__, create=True),
+            patch("modiff.hardware._macos_page_counts", return_value=(100, 300)) as counts,
+        ):
+            snapshot = _posix_memory_snapshot()
+            self.assertEqual(snapshot["total_bytes"], 16 * GIB)
+            self.assertEqual(snapshot["free_bytes"], 100 * 16384)
+            self.assertEqual(snapshot["available_bytes"], 400 * 16384)
+            counts.side_effect = OSError("VM counters unavailable")
+            snapshot = _posix_memory_snapshot()
+            self.assertEqual(snapshot["total_bytes"], 16 * GIB)
+            self.assertIsNone(snapshot["available_bytes"])
+
     def test_torch_build_backend_versions_are_reported(self):
         snapshot = get_hardware_snapshot(
             torch_module=_fake_torch(

@@ -37,6 +37,15 @@ release gate held. Do not infer a hardware pass from registry discovery,
 installation, tensor-only tests, an output file without its original task, or
 another machine's success.
 
+For a Mac with limited storage, reuse one pinned snapshot at a time. The
+SmolLM2-135M float32 checkpoint used about 260 MiB for the physical MPS
+text-generation check. The original graph, model receipt and terminal
+measurement distinguished actual MPS execution from a CPU fallback. Separately
+exercise image sampling and decoding, precision, cancellation, a repeated run,
+and memory recovery on each model path advertised for Apple. An external model
+cache increases storage capacity. The Mac still shares its physical memory
+between the CPU and GPU.
+
 Hardware registration checks the run's measured device/backend against captured
 host metadata, and requires complete original task, runtime and source evidence.
 Retained results keep their original capture time and source. Missing evidence

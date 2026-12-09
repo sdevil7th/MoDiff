@@ -194,21 +194,42 @@ def _linux_memory_snapshot() -> dict[str, Any] | None:
         return None
 
 
+def _macos_page_counts() -> tuple[int, int]:
+    """Return free and inactive VM pages using the Darwin host_statistics64 ABI."""
+    system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    host = system.mach_host_self()
+    # vm_statistics64 begins with four natural_t counts: free, active, inactive, wired.
+    words = (ctypes.c_uint32 * 64)()
+    count = ctypes.c_uint32(len(words))
+    try:
+        if system.host_statistics64(host, 4, words, ctypes.byref(count)) or count.value < 4:
+            raise OSError("Darwin VM statistics unavailable")
+        return words[0], words[2]
+    finally:
+        system.mach_port_deallocate(ctypes.c_uint32.in_dll(system, "mach_task_self_").value, host)
+
+
 def _posix_memory_snapshot() -> dict[str, Any] | None:
     if not hasattr(os, "sysconf"):
         return None
     try:
         page_size = int(os.sysconf("SC_PAGE_SIZE"))
         pages = int(os.sysconf("SC_PHYS_PAGES"))
-        available_pages = int(os.sysconf("SC_AVPHYS_PAGES"))
     except (OSError, ValueError, TypeError):
         return None
-    available = page_size * available_pages
+    try:
+        if sys.platform == "darwin":
+            free_pages, inactive = _macos_page_counts()
+            available_pages = min(pages, free_pages + inactive)
+        else:
+            available_pages = free_pages = int(os.sysconf("SC_AVPHYS_PAGES"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        available_pages = free_pages = None
     return {
-        "source": "sysconf",
+        "source": "Darwin VM statistics" if sys.platform == "darwin" else "sysconf",
         "total_bytes": page_size * pages,
-        "free_bytes": available,
-        "available_bytes": available,
+        "free_bytes": page_size * free_pages if free_pages is not None and free_pages >= 0 else None,
+        "available_bytes": page_size * available_pages if available_pages is not None and available_pages >= 0 else None,
         "page_file_total_bytes": None,
         "page_file_available_bytes": None,
     }
