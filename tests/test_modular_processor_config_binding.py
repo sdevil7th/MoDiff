@@ -26,7 +26,7 @@ def pinned_processor_snapshot(tmp_path):
     processor.mkdir(parents=True)
     Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "<|im_start|>": 1, "<|im_end|>": 2,
                          "<|image_pad|>": 3, "<|video_pad|>": 4, "t": 5, "e": 6, "s": 7},
-                   merges=[]).save_pretrained(processor)
+                   merges=[], extra_special_tokens=["<|image_pad|>", "<|video_pad|>"]).save_pretrained(processor)
     Qwen2VLImageProcessor(min_pixels=3136, max_pixels=12845056).save_pretrained(processor)
     encoder = Qwen2_5_VLForConditionalGeneration(Qwen2_5_VLConfig(
         text_config={"vocab_size": 32, "hidden_size": 16, "intermediate_size": 32,
@@ -76,8 +76,11 @@ def test_same_owner_config_loads_real_processor_without_new_snapshot_files(pinne
     baseline = Qwen2VLProcessor.from_pretrained(repo, revision=revision, subfolder="processor", cache_dir=cache,
                                                local_files_only=True, config=deepcopy(pipeline.text_encoder.config))
     image = Image.new("RGB", (28, 28), (24, 60, 120))
-    expected = baseline(text="test", images=image, return_tensors="pt")
-    actual = pipeline.processor(text="test", images=image, return_tensors="pt")
+    prompt = f"{baseline.image_token}test"
+    expected = baseline(text=prompt, images=image, return_tensors="pt")
+    actual = pipeline.processor(text=prompt, images=image, return_tensors="pt")
+    assert (actual["input_ids"] == baseline.image_token_id).any()
+    assert actual["pixel_values"].numel() > 0
     assert set(actual) == set(expected)
     assert all(torch.equal(actual[key], expected[key]) for key in actual)
     after = {str(p.relative_to(snapshot)): p.read_bytes() for p in snapshot.rglob("*") if p.is_file()}
