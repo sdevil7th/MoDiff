@@ -219,7 +219,12 @@ def test_host_counters_keep_windows_commit_distinct_from_ram_and_linux_swap(monk
 
 
 @pytest.mark.parametrize('verify', [False, True])
-def test_optional_run_host_measurements_stay_outside_qualification(tmp_path, monkeypatch, verify):
+@pytest.mark.parametrize('sampled_memory', [
+    {},
+    {'memoryPeakMethod': 'mps-periodic-samples-v1', 'memorySampleCount': 2,
+     'memorySampleIntervalMs': 50, 'sampledPeakAllocatedBytes': 128, 'sampledPeakDriverAllocatedBytes': 512},
+], ids=['elapsed-only', 'sampled-accelerator'])
+def test_optional_run_host_measurements_stay_outside_qualification(tmp_path, monkeypatch, verify, sampled_memory):
     from modiff import attention_observation
     from modiff.server import WebServer
     samples = Mock(side_effect=[{'physicalAvailable': 1000, 'commitAvailable': 5000, 'processReadBytes': 10},
@@ -232,7 +237,9 @@ def test_optional_run_host_measurements_stay_outside_qualification(tmp_path, mon
     server.queue_message = messages.append
     server.execute_node = lambda *_args, **_kwargs: None
     server._runtime_fingerprint = lambda: {'fingerprint': 'test'}
+    server._reset_runtime_measurement = Mock()
     server._runtime_measurement = lambda **_kwargs: {'elapsedSeconds': 1}
+    server._finish_mps_memory_sampling = Mock(return_value=sampled_memory)
     success = server._record_auto_resource_success = Mock()
     qualification = server._record_optimization_observations = Mock(return_value=[])
     server._execute_graph({'sid': 'test', 'paths': [['value']], 'nodes': {
@@ -240,7 +247,9 @@ def test_optional_run_host_measurements_stay_outside_qualification(tmp_path, mon
         'runtimeHints': {'resourceMode': 'expert', 'verifyAttention': verify}})
     event = next(message for message in messages if message.get('type') == 'graph_completed')
     assert event['runtimeMeasurement'] == server.current_task['runtimeMeasurement']
-    assert success.call_args.args[2] == qualification.call_args.args[2] == {'elapsedSeconds': 1}
+    expected = {'elapsedSeconds': 1, **sampled_memory}
+    assert success.call_args.args[2] == qualification.call_args.args[2] == expected
+    assert {k: v for k, v in event['runtimeMeasurement'].items() if k != 'hostResources'} == expected
     if verify:
         assert samples.call_count == 2
         assert event['runtimeMeasurement']['hostResources'] == {
