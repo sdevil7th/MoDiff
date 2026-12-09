@@ -45,6 +45,8 @@ In a named image region, **Find object in a box** uses local colour boundaries t
 
 Use the ordinary source node's typed outputs to connect a guide, mask, anchor or cue list to a compatible operation. A model's accepted inputs determine which connections can run.
 
+In the editor, **Apply to** lists compatible inputs on cards already connected to this source. Leave **Keep on this source** selected to save the edit without changing a wire. Selecting **Replace wire to** names the affected card and input. Apply changes the source revision and the selected connections together, so one Undo restores both. If an input already belongs to another source, connect the new guide manually. For example, the stock Wan Animate workflow starts with independent face and body sources.
+
 In **Templates → Control & guidance → Edge-Guided Architecture**, open the workflow and find **Source Image**. Choose **Edit image and guides** to paint on the supplied edge drawing. Its **Image** output already feeds **Encode Inputs → Control Image**. To draw a new reference from scratch, choose **Draw sketch**. The **Sketch destination** starts on the sole existing image. Choose **Replace image** to use the sketch on the same wire. For a batch, the destination starts on **Add another image**. You can also replace a numbered image and keep the others in their original order.
 
 To make an outline from a photograph, select the photo, open **Edit image and guides → Create outline**, adjust the threshold, and choose **Apply to source**. Connect **Structure guide** to **Control Image** when you want the model to use the outline. The **Image** output continues to supply the photograph. For a batch, each selected image needs its own guide before the source exposes the batch guide output.
@@ -68,6 +70,8 @@ For a silent guide clip, choose **Create clip from stills** on the video source.
 - **Driving speech.** Import a recording, select its passage, set its position in the source and choose **Audition with picture**. The editor saves the recording by content hash and places its timing in **Shot plan**. The audition mutes the original sound temporarily. Generating a lip-synchronized performance requires a compatible model. For a finished soundtrack use the audio layer controls.
 
 ### Persistence and limits
+
+Preview and Apply wait for source files and recorded takes to finish importing. If an import fails, retry it or choose to keep the current draft. Closing the editor cancels the pending import and preserves the last applied source.
 
 Each Apply creates a managed file and versioned edit record under `@data/source-edits`. MoDiff keeps the original and imported layers by content hash under `@data/source-originals`. A timed preview also creates a revision that Apply can reuse.
 
