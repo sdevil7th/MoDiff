@@ -266,6 +266,12 @@ class DiffusersImageRegistryTests(unittest.TestCase):
                 self.assertEqual((result["width_out"], result["height_out"]), (32, 24))
                 self.assertEqual(len(result["images"]), 1)
 
+                pipeline._execution_device = "mps:0"
+                with patch("torch.Generator") as generator:
+                    node.execute(pipeline=pipeline, seed=7, num_inference_steps=2, **extra)
+                generator.assert_called_once_with(device="cpu" if pipeline_class == "DDPMPipeline" else "mps:0")
+                generator.return_value.manual_seed.assert_called_once_with(7)
+
     @requires_transformers
     def test_marigold_depth_uses_the_generic_versioned_prediction_map_contract(self):
         adapter = IMAGE_PIPELINE_ADAPTERS["MarigoldDepthPipeline"]

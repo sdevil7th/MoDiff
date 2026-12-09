@@ -1462,6 +1462,10 @@ def _normalized_measurement(measurement: dict[str, Any] | None) -> dict[str, Any
         "driverAllocatedBytes",
         "processRssBytes",
         "peakMeasurementVersion",
+        "memorySampleIntervalMs",
+        "memorySampleCount",
+        "sampledPeakAllocatedBytes",
+        "sampledPeakDriverAllocatedBytes",
     ):
         value = measurement.get(key)
         if value is None:
@@ -1470,7 +1474,7 @@ def _normalized_measurement(measurement: dict[str, Any] | None) -> dict[str, Any
             normalized[key] = float(value) if key == "elapsedSeconds" else int(value)
         except (TypeError, ValueError):
             continue
-    for key in ("backend", "device"):
+    for key in ("backend", "device", "memoryPeakMethod"):
         value = measurement.get(key)
         if value not in (None, ""):
             normalized[key] = str(value)

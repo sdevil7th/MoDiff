@@ -5140,8 +5140,13 @@ class UnconditionalGenerate(NodeBase):
         import torch
 
         device = getattr(pipeline, "_execution_device", None) or getattr(pipeline, "device", None) or "cpu"
+        # Diffusers DDPM builds its initial noise on the CPU for Metal before
+        # moving the tensor to the model. The generator must match that draw.
+        generator_device = device
+        if adapter.pipeline_class == "DDPMPipeline" and str(device).partition(":")[0] == "mps":
+            generator_device = "cpu"
         try:
-            generator = torch.Generator(device=device).manual_seed(values["seed"])
+            generator = torch.Generator(device=generator_device).manual_seed(values["seed"])
         except Exception:
             generator = torch.Generator(device="cpu").manual_seed(values["seed"])
         steps = values["num_inference_steps"]

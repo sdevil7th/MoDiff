@@ -92,6 +92,7 @@ def test_each_ordinary_context_copies_declarations_without_inheriting_executable
 
 def test_local_media_selection_updates_ports_while_a_model_is_running(tmp_path):
     from PIL import Image
+    from modules.MediaSource.main import ReadLocalMedia
     source = tmp_path / "still.png"
     Image.new("RGB", (3, 2)).save(source)
     fn = metadata_field_callback("ReadLocalMedia", "show_reader", module="modules.MediaSource", node_id="select", sid="user")
@@ -99,14 +100,13 @@ def test_local_media_selection_updates_ports_while_a_model_is_running(tmp_path):
     assert isinstance(context, FieldMessageContext) and not hasattr(context, "execute")
     context.set_field_visibility = Mock()
     fn({"file": [str(source)]}, {})
-    assert context.set_field_visibility.call_args.args[0] == {
-        "audio_track": False, "image": True, "audio": False, "video": False, "clip": False,
-        "edit_mask": False, "structure_guide": False, "first_frame": False, "last_frame": False,
-        "guide_video": False, "mask_video": False, "timing_cues": False,
-    }
+    outputs = {name for name, field in ReadLocalMedia.params.items() if field.get("display") == "output"}
+    visibility = context.set_field_visibility.call_args.args[0]
+    assert set(visibility) == outputs | {"audio_track"}
+    assert {name for name, visible in visibility.items() if visible} == {"image"}
     with pytest.raises(ValueError, match="existing local media file"):
         fn({"file": [str(tmp_path)]}, {})
-    assert not any(context.set_field_visibility.call_args.args[0].values())
+    assert context.set_field_visibility.call_args.args[0] == dict.fromkeys(visibility, False)
 
 
 def test_builtin_field_action_audit_keeps_model_construction_on_execution_lease():

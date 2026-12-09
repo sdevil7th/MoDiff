@@ -37,14 +37,20 @@ release gate held. Do not infer a hardware pass from registry discovery,
 installation, tensor-only tests, an output file without its original task, or
 another machine's success.
 
-For a Mac with limited storage, reuse one pinned snapshot at a time. The
-SmolLM2-135M float32 checkpoint used about 260 MiB for the physical MPS
-text-generation check. The original graph, model receipt and terminal
-measurement distinguished actual MPS execution from a CPU fallback. Separately
-exercise image sampling and decoding, precision, cancellation, a repeated run,
-and memory recovery on each model path advertised for Apple. An external model
-cache increases storage capacity. The Mac still shares its physical memory
-between the CPU and GPU.
+For a Mac with limited storage, start with two small pinned snapshots. On a
+16 GiB Apple Silicon Mac mini, the SmolLM2-135M text checkpoint used about
+260 MiB on disk and the CIFAR-10 DDPM image checkpoint used about 137 MiB.
+Both completed a real float32 graph on Metal. The DDPM recipe sampled a new
+32 × 32 image in 20 steps. Diffusers draws its initial noise on the CPU for
+this pipeline and moves it to Metal for sampling. The retained plan, task,
+output and per-run memory measurements identify the device that ran the model.
+After cancelling a DDPM job during denoising, the same worker completed a new
+job and a repeat with the same seed produced byte-identical output.
+
+For a larger model, check available unified memory before downloading its
+weights. An external model cache adds storage capacity. CPU and GPU still
+share the same physical memory. Test the advertised precision, any VAE decode
+or offload path, repeat execution, cancellation and recovery for that model.
 
 Hardware registration checks the run's measured device/backend against captured
 host metadata, and requires complete original task, runtime and source evidence.
@@ -68,6 +74,13 @@ resource identity. An incomplete allocator observation omits the graph peak
 rather than reporting the lower final-node value. Endpoint RSS samples are not
 continuous process-memory peaks; dedicated VRAM and accessible shared memory
 remain distinct. No cross-platform qualification follows from this accounting fix.
+
+On Apple Silicon, each graph attempt samples PyTorch's live MPS tensor and
+Metal driver allocations at the start, every 50 ms during execution, and at
+the end. `sampledPeakAllocatedBytes` and `sampledPeakDriverAllocatedBytes`
+are the largest observations in that interval. Brief allocations can fall
+between samples. The receipt records the method, interval and sample count.
+The allocator peak fields remain specific to backends with native counters.
 
 ## Model families and support boundaries
 

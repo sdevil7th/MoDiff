@@ -9524,6 +9524,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         """Reset accelerator peak counters immediately before one graph attempt."""
         self._runtime_memory_peaks = {}
         self._runtime_memory_peak_error = None
+        self._mps_memory_sampler = None
         try:
             torch = import_module("torch")
             if bool(torch.cuda.is_available()):
@@ -9539,9 +9540,20 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     reset = getattr(xpu, "reset_peak_memory_stats", None)
                     if callable(reset):
                         reset(index)
+            elif getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+                from modiff.mps_memory import MPSMemorySampler
+
+                sampler = MPSMemorySampler(torch.mps)
+                sampler.start()
+                self._mps_memory_sampler = sampler
         except Exception as exc:
             self._runtime_memory_peak_error = str(exc)
             logger.debug(f"Could not reset runtime memory counters: {exc}")
+
+    def _finish_mps_memory_sampling(self):
+        sampler = getattr(self, "_mps_memory_sampler", None)
+        self._mps_memory_sampler = None
+        return sampler.finish() if sampler is not None else {}
 
     def _reset_node_runtime_measurement(self):
         """Keep graph high-water marks before resetting the next node's counters.
@@ -11259,6 +11271,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 attempt_index += 1
                 retry_plan_index = next_retry_plan_index
                 continue
+            finally:
+                sampled_memory = self._finish_mps_memory_sampling()
 
             # NodeBase/execute_node argument frames have unwound. A scoped
             # release failure must occur before completion is announced.
@@ -11267,6 +11281,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             runtime_measurement = self._runtime_measurement(
                 elapsed_seconds=time.monotonic() - attempt_started_at,
             )
+            runtime_measurement.update(sampled_memory)
             host_measurement = {}
             if host_start is not None:
                 from modiff.attention_observation import host_resource_measurement, sample_host_resources
