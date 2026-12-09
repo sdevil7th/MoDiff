@@ -123,6 +123,38 @@ def tag_test_image_pipeline(pipeline, pipeline_class, mode, *, repo=None, revisi
 
 
 class DiffusersImageRegistryTests(unittest.TestCase):
+    def test_large_mps_sampling_bounds_only_automatic_full_resolution_attention(self):
+        from diffusers.models.attention_processor import AttnProcessor2_0
+        from modules.DiffusersImage.main import bounded_mps_unet_attention
+
+        original = {"layers.0.processor": AttnProcessor2_0()}
+        unet = Mock(config=SimpleNamespace(down_block_types=("CrossAttnDownBlock2D",)), attn_processors=original)
+        pipeline = SimpleNamespace(unet=unet, vae_scale_factor=8,
+                                   _modiff_runtime_config={"attention": {"requested": "auto"}})
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            with bounded_mps_unet_attention(pipeline, "mps:0", 1024, 1024):
+                unet.set_attention_slice.assert_called_once_with(1)
+                raise RuntimeError("cancelled")
+        unet.set_attn_processor.assert_called_once_with(original)
+        self.assertIsNot(unet.set_attn_processor.call_args.args[0], original)
+        for device, side, attention, processor, block in (
+            ("cpu", 1024, "auto", AttnProcessor2_0(), "CrossAttnDownBlock2D"),
+            ("mps:0", 512, "auto", AttnProcessor2_0(), "CrossAttnDownBlock2D"),
+            ("mps:0", 1024, None, AttnProcessor2_0(), "CrossAttnDownBlock2D"),
+            ("mps:0", 1024, "_native_math", AttnProcessor2_0(), "CrossAttnDownBlock2D"),
+            ("mps:0", 1024, "auto", object(), "CrossAttnDownBlock2D"),
+            ("mps:0", 1024, "auto", AttnProcessor2_0(), "DownBlock2D"),
+        ):
+            with self.subTest(device=device, side=side, attention=attention, block=block):
+                unet.reset_mock()
+                unet.config.down_block_types = (block,)
+                unet.attn_processors = {"layers.0.processor": processor}
+                pipeline._modiff_runtime_config["attention"] = {"requested": attention} if attention else None
+                with bounded_mps_unet_attention(pipeline, device, side, side):
+                    pass
+                unet.set_attention_slice.assert_not_called()
+                unet.set_attn_processor.assert_not_called()
+
     def test_inactive_conditioning_model_has_explicit_readiness_metadata(self):
         from modules.DiffusersImage.main import image_loader_field_params
 

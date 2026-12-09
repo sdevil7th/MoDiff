@@ -895,3 +895,16 @@ and UI epochs. The current private authoring/Preview declaration supports plain
 T2I and I2I; preserving an authored layout is refused before preparation. The raw
 HFT structured operation remains available as a strict diagnostic and does not
 imply that layout-preserving Apply is supported.
+
+### Large direct image samples on Apple Silicon
+
+MoDiff uses Diffusers' sliced UNet attention for automatic attention on MPS
+when the first down block already attends at full latent resolution and the
+latent plane has at least 16,384 positions. At 1024 × 1024, the SD 1.5 native
+Metal path attempted a single 16 GiB allocation on a 16 GiB Mac. The scoped
+fallback uses one attention head per slice and restores the original processors
+after sampling or cancellation. It applies to ordinary Diffusers processors
+and respects explicitly selected attention providers and specialized adapters.
+FP32 produced a full-size image on this Mac. The FP16 comparison returned a
+black frame. The requested precision and the checkpoint's safety checker
+remain active throughout.

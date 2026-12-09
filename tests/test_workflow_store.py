@@ -649,6 +649,8 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
                     "mode": "text_to_image",
                     "modelType": "QwenImageModularPipeline",
                     "prompt": "Preserve this output",
+                    "width": 1024,
+                    "height": 1024,
                     "modelRepo": "Qwen/Qwen-Image-2512",
                 },
             },
@@ -680,6 +682,7 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
                 "key": "images",
                 "data_type": "image",
                 "value": [one_pixel_png],
+                "artifacts": [{"width": 1, "height": 1}],
             },
             display="ui_image",
         )
@@ -696,6 +699,8 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output["clientRunId"], "disconnected-client")
         self.assertEqual(output["workflowTabId"], "disconnected-workflow")
         self.assertTrue(output["url"].startswith("/file?file="))
+        self.assertEqual((output["width"], output["height"]), (1, 1))
+        self.assertEqual(output["formSnapshot"]["width"], 1024)
         self.assertEqual(output["displayType"], "image")
         self.assertEqual(output["repo"], "Qwen/Qwen-Image-2512")
         self.assertNotIn("modelRepo", runtime_hints)

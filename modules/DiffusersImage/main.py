@@ -5314,6 +5314,38 @@ class PredictMap(NodeBase):
         }
 
 
+@contextmanager
+def bounded_mps_unet_attention(pipeline, device, width, height):
+    """Bound full-resolution SD attention on Metal for a single ordinary sampling call."""
+    unet = getattr(pipeline, "unet", None)
+    scale = getattr(pipeline, "vae_scale_factor", None)
+    runtime = getattr(pipeline, "_modiff_runtime_config", None) or {}
+    attention = runtime.get("attention") or {}
+    # SD 1.x attends over the full latent plane. At 128 x 128 tokens the
+    # native MPS graph can abort the process trying to allocate a 16 GiB buffer.
+    if (str(device).split(":")[0] != "mps" or type(scale) is not int or scale <= 0
+            or width * height < (128 * scale) ** 2
+            or (getattr(getattr(unet, "config", None), "down_block_types", ()) or (None,))[0] != "CrossAttnDownBlock2D"
+            or attention.get("requested") != "auto"):
+        yield
+        return
+
+    from diffusers.models.attention_processor import AttnProcessor, AttnProcessor2_0
+
+    processors = unet.attn_processors
+    if not processors or any(type(proc) not in (AttnProcessor, AttnProcessor2_0) for proc in processors.values()):
+        yield
+        return
+    try:
+        unet.set_attention_slice(1)
+        logger.info("Using sliced UNet attention for %sx%s sampling on MPS", width, height)
+        yield
+    finally:
+        # Restore these exact objects, including after cancellation. The upstream
+        # setter consumes its dictionary, so give it a private copy.
+        unet.set_attn_processor(dict(processors))
+
+
 class Generate(NodeBase):
     """Generate images from text with a Diffusers image pipeline."""
 
@@ -5564,7 +5596,9 @@ class Generate(NodeBase):
                                  requested_inputs=getattr(self, '_requested_generation_inputs', kwargs))
         self._active_pipeline = pipeline
         try:
-            with adapter.prompt_encoding_context(pipeline):
+            with adapter.prompt_encoding_context(pipeline), bounded_mps_unet_attention(
+                pipeline, device, call_kwargs["width"], call_kwargs["height"],
+            ):
                 result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None

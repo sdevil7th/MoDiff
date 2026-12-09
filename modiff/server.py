@@ -5612,6 +5612,15 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         graph_snapshot = {
             key: deepcopy(workflow_snapshot[key]) for key in ("nodes", "edges", "viewport") if key in workflow_snapshot
         }
+        # Some samplers never accept width or height. Prefer the worker's
+        # realized geometry over an unrelated canvas default for their output.
+        width, height = form_snapshot.get("width"), form_snapshot.get("height")
+        if display_type == "image" and all(
+            type(item.get(key)) is int and item[key] > 0
+            for item in media_items for key in ("width", "height")
+        ):
+            sizes = {(item["width"], item["height"]) for item in media_items}
+            width, height = next(iter(sizes)) if len(sizes) == 1 else (None, None)
         output_id = self._generated_output_id(task_id, message.get("attempt_index"), node_id, field_key)
         output = {
             "id": output_id,
@@ -5643,8 +5652,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "prompt": form_snapshot.get("prompt"),
             "negativePrompt": form_snapshot.get("negativePrompt"),
             "seed": form_snapshot.get("seed"),
-            "width": form_snapshot.get("width"),
-            "height": form_snapshot.get("height"),
+            "width": width,
+            "height": height,
             "steps": form_snapshot.get("steps"),
             "guidanceScale": form_snapshot.get("guidanceScale"),
             "referenceImages": form_snapshot.get("referenceImages"),
