@@ -29,6 +29,9 @@ def test_prompt_conditioned_actions_publish_the_selected_adapter_bound(pipeline)
             field = image_action_field_params(contract, action)["num_inference_steps"]
             if adapter.checkpoint_sample_sigmas:
                 assert field == {"min": 8, "max": 8, "default": 8, "hidden": True}
+            elif adapter.recommended_inference_steps is not None:
+                assert field == {"min": 1, "max": adapter.max_inference_steps,
+                                 "default": adapter.recommended_inference_steps, "hidden": False}
             else:
                 assert field == {"min": 1, "max": adapter.max_inference_steps}
             assert contract == original

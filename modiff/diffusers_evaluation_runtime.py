@@ -183,6 +183,8 @@ def selected_diffusers_evaluation_authoring_profile_ids(*, distribution_resolver
     public discovery, model execution, resource eligibility nor qualification.
     No HTTP request or caller-supplied allowlist can select them.
     """
+    if not os.environ.get(PROFILE_ENV) and not os.environ.get(WHEEL_ENV):
+        return ()
     from modiff.runtime_overlays import active_diffusers_provider
     if active_diffusers_provider() is not None:
         # A separately installed source provider does not inherit the old

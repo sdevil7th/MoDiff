@@ -114,6 +114,7 @@ class DiffusersExecutionProfileTests(unittest.TestCase):
             "QwenImageLayeredPipeline",
             "QwenImage21Pipeline",
             "QwenImage21TurboPipeline",
+            "Ideogram46Pipeline",
             "QwenImageEditPipeline",
             "QwenImageEditPlusPipeline",
             "ZImageInpaintPipeline",

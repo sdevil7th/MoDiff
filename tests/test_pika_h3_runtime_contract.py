@@ -69,7 +69,8 @@ def test_linux_projection_matches_the_exact_qualified_package_spec():
 
 def test_old_evaluation_and_provider_identities_remain_unchanged():
     document = json.loads((ROOT / 'data/diffusers-evaluation-runtime.v1.json').read_bytes())
-    assert set(document['profiles']) == {'flux3-7ecb1e1'}
+    assert set(document['profiles']) == {'flux3-7ecb1e1', 'ideogram46-7db8167'}
+    assert document['profiles']['ideogram46-7db8167']['authoringExecutionProfileIds'] == ['ideogram-46-dev:direct']
     assert document['profiles']['flux3-7ecb1e1']['wheelSha256'] == 'c19c4721a952fd373d0cab705f582eb81675cad0fb844b88fb449c40de8c74a3'
     old = optional_runtimes.OPTIONAL_RUNTIME_PROFILES[optional_runtimes.DIFFUSERS_FLUX3_RUNTIME_PROFILE_ID]
     assert old.spec_digest == 'sha256:82017c1615d807c1808c13929f0ee10b180058b2f976e51209a80e41939a40fe'

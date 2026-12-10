@@ -1,5 +1,5 @@
 {
-  "contentHash": "sha256:a1971b6aa7422517f4409f45e21576fccd06f8a3a2e4f19739f3cf0bded650b5",
+  "contentHash": "sha256:23ae0fd6c8cb89eec318fd64ecc5ded2a2f13b8dc5dd7ac667945736e970e29b",
   "coverageBoundary": {
     "backendArtifactPins": "snapshotted",
     "backendExecutionProfiles": "snapshotted",
@@ -16500,7 +16500,7 @@
   "schemaVersion": 1,
   "sources": {
     "exactVariantReviews": "sha256:a4fc259889ff19358b1be6411be27d331cf81c9bf3d55291ded695acf9bb2498",
-    "modelArtifactCatalog": "sha256:8a63ca7cf88eca3dbb1dd17c7fcb601be71920c8b5d685d88c91f511d57bdf7c",
+    "modelArtifactCatalog": "sha256:c0557f639eb79a32b60dfc4fd77c25a05ab5ebeed7eaa54db99d483f2781b15b",
     "modularWorkflowSnapshot": "sha256:dd06d28cde763faf3245580f6ab3ef290715764a58f2b5c9321d9c9e40c8d3c9",
     "operationInventory": "sha256:fb3d203981cbc1b2b2cb674912d1d88920af0018d4097fda3f8ec18b0e6b0654",
     "publicExecutionProfiles": "sha256:707932ed6a22fec124aad0ad2bed6fc7f3b677afa2134da2fa52a2a42599111d"
