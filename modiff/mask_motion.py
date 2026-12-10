@@ -1,5 +1,29 @@
 """Shared pairwise motion estimates for frame batches and streamed source editing."""
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def motion_tracking_available():
+    """Report whether this worker can run optical flow for the source editor."""
+    try:
+        verify_motion_tracking()
+    except Exception:
+        # Native builds can raise cv2.error as well as import/ABI errors.
+        # The timeline can still be inspected and manually anchored.
+        return False
+    return True
+
+
+def verify_motion_tracking():
+    """Exercise the native optical-flow and remap functions used by source edits."""
+    import numpy as np
+
+    image = np.zeros((24, 24), dtype=np.uint8)
+    field = motion_field(image, image)
+    if field is None or field[2].shape != image.shape or field[2].any():
+        raise RuntimeError("OpenCV could not track an unchanged frame")
+
 
 def motion_field(previous, current):
     """Return destination-to-source coordinates and error, or None at a cut."""

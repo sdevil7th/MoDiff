@@ -493,7 +493,7 @@ def _control_edge_frames(node, frames, kwargs):
     try:
         import cv2
     except ImportError as exc:
-        raise RuntimeError("Video edge preprocessing needs the gallery-media extra (OpenCV).") from exc
+        raise RuntimeError("Video edge preprocessing needs OpenCV. Repair the MoDiff backend installation.") from exc
 
     algorithm = str(kwargs.get("algorithm") or "canny")
     blur = max(0, int(kwargs.get("blur_radius") or 0))
@@ -549,7 +549,7 @@ class ObjectMaskPropagate(NodeBase):
         try:
             import cv2
         except ImportError as exc:
-            raise RuntimeError("Object mask propagation needs the gallery-media extra (OpenCV).") from exc
+            raise RuntimeError("Object mask propagation needs OpenCV. Repair the MoDiff backend installation.") from exc
 
         frames = [np.asarray(to_image(frame).convert("RGB")) for frame in as_frames(kwargs.get("video"))]
         if not frames or kwargs.get("first_mask") is None:

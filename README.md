@@ -45,7 +45,7 @@ uv run --locked --extra cpu python main.py
 
 The CPU profile is for API/UI development. For NVIDIA inference, use `--extra cuda`
 in each command; for Intel, use `--extra xpu`. On Apple Silicon, omit the extra.
-The base application includes Transformers, PEFT and PyAV. PyAV provides the
+The base application includes Transformers, PEFT, PyAV and OpenCV. Source video motion tracking works after ordinary setup. PyAV provides the
 H.264 codec used for LTX image conditioning. Setup installs Python packages
 without downloading model weights. `uv sync --locked` reconciles `.venv`
 with the selected profile: use a separate checkout when testing a different
@@ -233,7 +233,7 @@ The registry currently spans these module groups:
 
 Some nodes require optional packages, specific model repositories, substantial accelerator memory, or upstream experimental Diffusers APIs. Registry visibility does not by itself guarantee that every node is runnable on every machine.
 
-The deterministic edge, sketch, and optical-flow actions in `VideoConditioning` use the optional `gallery-media` OpenCV extra. Resize, mask alignment, frame selection, and authored shot-list controls remain available in the core install and do not load a separate model runtime.
+The deterministic edge, sketch, and optical-flow actions in `VideoConditioning` use OpenCV from the base install. Resize, mask alignment, frame selection, and authored shot-list controls remain available in the core install and do not load a separate model runtime.
 
 ## Repository layout
 

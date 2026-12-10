@@ -24,7 +24,6 @@ from modiff.diffusers_profiles import (
 )
 from modiff.optimization_packages import public_optional_runtime_catalog
 from modiff.optional_runtimes import (
-    GALLERY_MEDIA_RUNTIME_PROFILE_ID,
     OPTIONAL_RUNTIME_PROFILES,
     TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
 )
@@ -97,29 +96,10 @@ class _NodeOptionalRuntimeProfile:
         return self.optional_runtime_profiles
 
 
-_GALLERY_MEDIA_EXECUTION_PROFILE = _NodeOptionalRuntimeProfile(
-    id="video-conditioning:gallery-media",
-    optional_runtime_profiles=(GALLERY_MEDIA_RUNTIME_PROFILE_ID,),
-)
-_LTX2_IMAGE_CONDITIONING_EXECUTION_PROFILE = _NodeOptionalRuntimeProfile(
-    id="ltx2:image-conditioning-media",
-    optional_runtime_profiles=(GALLERY_MEDIA_RUNTIME_PROFILE_ID,),
-)
 _IMAGE_TEXT_NF4_EXECUTION_PROFILE = _NodeOptionalRuntimeProfile(
     id='transformers:image-text-nf4',
     optional_runtime_profiles=(TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,),
 )
-_NODE_OPTIONAL_RUNTIME_PROFILES = {
-    ("modules.VideoConditioning", "EdgePreprocessor"): (
-        _GALLERY_MEDIA_EXECUTION_PROFILE,
-    ),
-    ("modules.VideoConditioning", "ClipEdgePreprocessor"): (
-        _GALLERY_MEDIA_EXECUTION_PROFILE,
-    ),
-    ("modules.VideoConditioning", "ObjectMaskPropagate"): (
-        _GALLERY_MEDIA_EXECUTION_PROFILE,
-    ),
-}
 
 
 def _execution_profiles_for_node(
@@ -132,20 +112,6 @@ def _execution_profiles_for_node(
         # Every requested quantized path must satisfy activation first. Exact
         # artifact/dtype/device policy is independently checked before factories.
         return (_IMAGE_TEXT_NF4_EXECUTION_PROFILE,), None
-    node_profiles = _NODE_OPTIONAL_RUNTIME_PROFILES.get((module, action))
-    if node_profiles is not None:
-        return node_profiles, None
-    # Upstream LTX-2 applies H.264 CRF re-compression to image conditions by
-    # default. Diffusers imports PyAV only when one of these conditioned modes
-    # executes, so keep text-only generation on the smaller Transformers
-    # overlay while admitting image conditioning only through the reviewed
-    # composite media-codec overlay.
-    if (
-        module == "modules.DiffusersVideo"
-        and action in {"GenerateVideoAudio", "GenerateLTX2"}
-        and values.get("mode") in {"image_to_video", "reference_to_video"}
-    ):
-        return (_LTX2_IMAGE_CONDITIONING_EXECUTION_PROFILE,), None
     return resolve_execution_profiles_for_loader(module, action, values)
 
 

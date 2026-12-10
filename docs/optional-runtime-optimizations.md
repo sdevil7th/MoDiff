@@ -350,9 +350,10 @@ process, exercises tiny CPU CLIP/LoRA and PNG/Canny/scikit-image processing,
 then rolls back to the clean base. Installation and activation require explicit
 consent and a restart. Other targets remain pending.
 
-This profile uses `opencv-python` as the sole `cv2` provider. It conflicts with
-the Gallery media profile's headless provider and all OpenCV contrib providers;
-the inverse Gallery installation or activation is also rejected. Package
+This profile shares the ordinary backend’s pinned `opencv-python` provider.
+Source tracking and video conditioning use the base installation. The old
+Gallery profile is retained for previous environment records. Its headless
+provider and OpenCV contrib packages conflict with the Cosmos provider. Package
 delivery qualification does not qualify pretrained safety decisions, Cosmos
 model execution, GPU/ROCm memory or performance, Auto, or Gallery. The exact
 gated safety artifacts and each model's execution requirements remain separate

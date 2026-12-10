@@ -143,9 +143,9 @@ def inspect_source_window(
         codec.thread_count = 1
         samples = None
         if track == "video":
-            from importlib.util import find_spec
+            from modiff.mask_motion import motion_tracking_available
 
-            result["motionTracking"] = find_spec("cv2") is not None
+            result["motionTracking"] = motion_tracking_available()
             if codec.width * codec.height > 32_000_000:
                 raise ValueError("This frame exceeds the source monitor's pixel limit.")
             result.update(width=codec.width, height=codec.height, frameTimes=[], frameAtStart=None)

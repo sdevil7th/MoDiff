@@ -582,7 +582,7 @@ class OptimizationPackageTests(unittest.TestCase):
         self.assertEqual(optimizations.sys.path, original_path)
 
     def test_public_catalog_marks_only_mandatory_core_profiles_as_base_included(self):
-        from modiff.optional_runtimes import OPTIONAL_RUNTIME_PROFILES
+        from modiff.optional_runtimes import GALLERY_MEDIA_RUNTIME_PROFILE_ID, OPTIONAL_RUNTIME_PROFILES
         with (
             mock.patch('modiff.base_runtime.base_runtime_status', return_value={'verified': True}),
             mock.patch('modiff.optional_runtimes.optional_runtime_target', return_value=('linux', 'x86_64')),
@@ -591,7 +591,7 @@ class OptimizationPackageTests(unittest.TestCase):
         for profile in profiles:
             roots = [package.distribution for package in OPTIONAL_RUNTIME_PROFILES[profile['id']].packages
                      if package.role == 'runtime_root']
-            core_only = bool(roots) and set(roots) <= {'transformers', 'peft'}
+            core_only = profile['id'] == GALLERY_MEDIA_RUNTIME_PROFILE_ID or (bool(roots) and set(roots) <= {'transformers', 'peft'})
             with self.subTest(profile=profile['id']):
                 self.assertEqual(profile['baseIncluded'], core_only)
                 if core_only:

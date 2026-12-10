@@ -425,7 +425,6 @@ def test_follow_motion_tracks_stops_at_cut_and_reacquires_at_manual_anchor(tmp_p
     import numpy as np
     from modiff.source_video_edit import render_video_guides
 
-    pytest.importorskip("cv2")
     clip = tmp_path / "movement.mkv"
     rng = np.random.default_rng(701)
     patch = rng.integers(30, 190, (18, 18), dtype=np.uint8)
@@ -453,7 +452,8 @@ def test_follow_motion_tracks_stops_at_cut_and_reacquires_at_manual_anchor(tmp_p
     )
     with av.open(str(tmp_path / "mask.mkv")) as movie:
         masks = [np.asarray(frame.to_image().convert("L")) for frame in movie.decode(video=0)]
-    assert np.nonzero(masks[3])[1].mean() > np.nonzero(masks[0])[1].mean() + 4
+    centers = [np.nonzero(mask)[1].mean() for mask in masks[:4]]
+    np.testing.assert_allclose(centers, [13.5, 15.5, 17.5, 19.5], atol=1)
     assert not masks[4].any() and not masks[5].any()
     assert masks[6][37, 50] == 255
     assert review == [dict(name="Box", time=0.4, sourceTime=0.4, reason="Shot change")]

@@ -31,6 +31,8 @@ dependencies = [
   "imageio-ffmpeg>=0.6.0",
   # Official LTX-2.5 image conditioning uses native H.264 CRF recompression.
   "av==18.1.1",
+  # Source tracking and Cosmos Guardrail share the same cv2 distribution.
+  "opencv-python==5.0.0.93",
   "spandrel>=0.4.2",
   "yt-dlp>=2026.7.4",
 ]
@@ -51,8 +53,8 @@ xpu = [
   "triton-xpu; sys_platform == 'linux'",
 ]
 spandrel = ["spandrel"]
-gallery-media = ["opencv-python-headless>=4.11.0"]
-cosmos-safety = ["cosmos-guardrail==0.3.1", "opencv-python==5.0.0.93"]
+gallery-media = []  # Compatibility alias. Media codecs ship in the base.
+cosmos-safety = ["cosmos-guardrail==0.3.1"]
 quantization = [
   "dfloat11[cuda12]; sys_platform == 'linux' or sys_platform == 'win32'",
   "gguf",
@@ -61,6 +63,10 @@ quantization = [
   "torchao==0.17.0",
 ]
 
+
+[dependency-groups]
+# The paired npm install can sync this part of the lock without selecting Torch.
+motion-tracking = ["opencv-python"]
 
 [tool.ruff]
 line-length = 119
@@ -89,9 +95,6 @@ build-backend = "setuptools.build_meta"
 [tool.uv]
 conflicts = [
   [{ extra = "cpu" }, { extra = "cuda" }, { extra = "xpu" }],
-  # The packages share the cv2 namespace. Use one provider in a clean owned
-  # environment; runtime activation also checks distribution ownership.
-  [{ extra = "gallery-media" }, { extra = "cosmos-safety" }],
 ]
 
 [[tool.uv.index]]

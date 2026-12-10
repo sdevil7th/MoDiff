@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from modiff.optional_runtimes import (
+    GALLERY_MEDIA_RUNTIME_PROFILE_ID,
     OPTIONAL_RUNTIME_PROFILES,
     TORCHAO_RUNTIME_PROFILE_ID,
     TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID,
@@ -2284,7 +2285,8 @@ def public_optional_runtime_catalog() -> dict[str, Any]:
     for profile in profiles:
         roots = [package for package in OPTIONAL_RUNTIME_PROFILES[profile["id"]].packages if package.role == "runtime_root"]
         profile["baseIncluded"] = bool(
-            roots and all(package.distribution in {"transformers", "peft"} for package in roots)
+            profile["id"] == GALLERY_MEDIA_RUNTIME_PROFILE_ID
+            or (roots and all(package.distribution in {"transformers", "peft"} for package in roots))
         )
         if profile["baseIncluded"]:
             profile["installActionAvailable"] = False

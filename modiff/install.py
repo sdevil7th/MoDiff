@@ -881,6 +881,9 @@ def _install_client(*, backend_only: bool, python: Path | None = None) -> dict[s
     DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
     environment["PATH"] = str(Path(toolchains["node"]).parent) + os.pathsep + environment.get("PATH", "")
+    # This installer validates the staged backend before promotion. Its nested
+    # npm install must leave the previous environment available for rollback.
+    environment["MODIFF_CLIENT_ONLY"] = "1"
     print("Installing locked client dependencies...", file=sys.stderr)
     _run_client_step(
         _npm_command(toolchains, "ci", "--include=dev"),
@@ -963,8 +966,9 @@ def _installer_attention_check(python, device, environment):
 def _profile_package_script(profile: str) -> str:
     """Return an isolated validation script for profile package policy."""
     specification = load_manifest()["profiles"][profile]
-    required = specification.get("required", [])
-    prohibited = specification.get("prohibited", [])
+    required = [*specification.get("required", []), "opencv-python"]
+    prohibited = [*specification.get("prohibited", []), "opencv-python-headless",
+                  "opencv-contrib-python", "opencv-contrib-python-headless"]
     return f"""
 import importlib.metadata, json
 normalize = lambda value: value.lower().replace('_', '-').replace('.', '-')
@@ -979,14 +983,15 @@ print(json.dumps({{'required_present': sorted(required), 'prohibited_absent': so
 
 
 def _verify_required_packages(python: Path, *, environment: dict[str, str]) -> None:
-    # Use the staged interpreter and the same import/codec probes as preflight.
-    # pip check alone cannot detect a broken native package or missing codec.
+    # Exercise the staged native media libraries before promoting this environment.
     script = r"""
 from modiff.preflight import required_package_statuses
 failures = [f"{package['distribution']}: {package['error']}"
             for package in required_package_statuses() if not package['available']]
 if failures:
     raise SystemExit('\n'.join(failures))
+from modiff.mask_motion import verify_motion_tracking
+verify_motion_tracking()
 """
     result = _command([str(python), "-c", script], timeout=120, env=environment)
     if result["returncode"] != 0:

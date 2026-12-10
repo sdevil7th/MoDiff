@@ -75,7 +75,7 @@ activation, fresh-process Canny and pixel-exact PNG decode checks, and rollback
 on Windows x86-64 and Linux x86-64. Separate checks decoded stereo audio back
 to the original PCM samples with the patched PyAV base on both hosts.
 
-OpenCV is installed through the explicit runtime action in MoDiff Setup.
+The historical installation check above used a managed headless overlay. Current backend installation supplies OpenCV directly.
 Opening a workflow or checking Auto readiness does not install it.
 
 ## Windows bitsandbytes package checks, 2026-10-14

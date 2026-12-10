@@ -193,7 +193,6 @@ def test_authored_pose_and_face_follow_native_times_and_survive_reopen(tmp_path,
 
 
 def test_backwards_tracking_obeys_absence_and_bidirectional_boundaries(tmp_path, monkeypatch):
-    pytest.importorskip("cv2")
     from modiff.config import CONFIG
 
     monkeypatch.setitem(CONFIG.paths, "data", str(tmp_path))

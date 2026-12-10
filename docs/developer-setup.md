@@ -47,7 +47,7 @@ Upstream catalog revisions remain separate, immutable source-review evidence.
 Transformers and PEFT are mandatory base libraries, so ordinary text-to-image
 and LoRA workflows need no optional install or Activate step. Base setup also
 installs the pinned PyAV wheel for LTX image conditioning. Preflight checks
-that PyAV can load the H.264 encoder and decoder. Accelerator extras route Torch and
+that PyAV can load the H.264 encoder and decoder. Ordinary setup also supplies OpenCV for source motion tracking. The guided installer executes optical flow before promoting its staged environment. Accelerator extras route Torch and
 its companion wheels to their matching official index. Basic CUDA setup does
 not require xFormers, bitsandbytes, or a Triton compiler on Windows.
 
@@ -126,6 +126,12 @@ From the sibling `MoDiff-client` checkout:
 npm ci --include=dev
 npm run dev
 ```
+
+With a local sibling backend already installed, npm checks source tracking and
+fills in a missing OpenCV wheel from the same uv lock. It preserves the installed
+accelerator and a compatible NumPy. For a remote backend, set
+`MODIFF_CLIENT_ONLY=1` to install just the frontend. The guided installer sets
+this automatically while building the client against its staged backend.
 
 Keep the backend running and open the URL printed by Vite. `npm ci` consumes the
 committed npm lock. `--include=dev` ensures Vite and TypeScript are available

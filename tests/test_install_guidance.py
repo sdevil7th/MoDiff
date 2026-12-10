@@ -189,16 +189,28 @@ class GuidedInstallerTests(unittest.TestCase):
 
         self.assertIn("huggingface-hub>=1.31.0,<2.0", dependencies)
 
-    def test_opencv_is_optional_at_runtime_but_available_to_media_tests(self):
+    def test_base_installs_one_reviewed_opencv_provider_for_motion_tracking(self):
         root = Path(__file__).parents[1]
         project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
-        self.assertFalse(any(item.startswith("opencv-python") for item in project["project"]["dependencies"]))
-        self.assertEqual(
-            project["project"]["optional-dependencies"]["gallery-media"],
-            ["opencv-python-headless>=4.11.0"],
-        )
-        self.assertIn("opencv-python-headless>=4.11.0", (root / "requirements/test.txt").read_text(encoding="utf-8"))
+        from modiff.preflight import PACKAGE_CHECKS
+
+        deps = project["project"]["dependencies"]
+        self.assertEqual([item for item in deps if item.startswith("opencv-")], ["opencv-python==5.0.0.93"])
+        self.assertIn(("cv2", "opencv-python"), PACKAGE_CHECKS["required"])
+        for extra in project["project"]["optional-dependencies"].values():
+            self.assertFalse(any(item.startswith(("opencv-python-headless", "opencv-contrib")) for item in extra))
+        self.assertNotIn("opencv", (root / "requirements/test.txt").read_text(encoding="utf-8"))
+
+    def test_motion_tracking_reports_a_broken_native_install_before_an_edit(self):
+        from modiff import mask_motion, preflight
+
+        with self.assertRaisesRegex(RuntimeError, "calcOpticalFlowFarneback"):
+            preflight.validate_package_capabilities("cv2", types.SimpleNamespace())
+        mask_motion.motion_tracking_available.cache_clear()
+        self.addCleanup(mask_motion.motion_tracking_available.cache_clear)
+        with patch.object(mask_motion, "verify_motion_tracking", side_effect=OSError("missing native library")):
+            self.assertFalse(mask_motion.motion_tracking_available())
 
     def test_every_managed_profile_installs_project_dependencies(self):
         root = Path(__file__).parents[1]

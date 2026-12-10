@@ -8,9 +8,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from modiff.base_runtime import base_runtime_status
+from modiff.mask_motion import verify_motion_tracking
 
 
 def main() -> None:
+    verify_motion_tracking()
     import json
     import torch
     import transformers

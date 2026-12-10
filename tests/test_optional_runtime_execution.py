@@ -879,95 +879,26 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
         self.assertEqual(requirement["state"], "active")
         self.assertEqual(requirement["executionProfileIds"], ["wav2vec2-base-960h:ctc-direct"])
 
-    def test_gallery_media_nodes_require_the_exact_app_owned_codec_overlay(self):
-        for action in ("EdgePreprocessor", "ClipEdgePreprocessor", "ObjectMaskPropagate"):
-            graph = {
-                "nodes": {
-                    "media": {
-                        "module": "modules.VideoConditioning",
-                        "action": action,
-                        "params": {},
-                    }
-                },
-                "paths": [["media"]],
-            }
-            with self.subTest(action=action):
-                requirement = graph_optional_runtime_requirement(
-                    graph,
-                    catalog_resolver=lambda: runtime_catalog(
-                        profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-                    ),
-                )
-                self.assertTrue(requirement["requiredNow"])
-                self.assertEqual(requirement["state"], "missing")
-                self.assertEqual(
-                    requirement["profileIds"],
-                    [GALLERY_MEDIA_RUNTIME_PROFILE_ID],
-                )
-                self.assertEqual(
-                    requirement["executionProfileIds"],
-                    ["video-conditioning:gallery-media"],
-                )
+    def test_base_media_operations_do_not_request_an_overlay(self):
+        cases = [
+            ("modules.VideoConditioning", action, {})
+            for action in ("EdgePreprocessor", "ClipEdgePreprocessor", "ObjectMaskPropagate")
+        ] + [
+            ("modules.DiffusersVideo", action, {"mode": {"value": mode}})
+            for action in ("GenerateVideoAudio", "GenerateLTX2")
+            for mode in ("image_to_video", "reference_to_video", "text_to_video")
+        ]
+        for module, action, params in cases:
+            with self.subTest(module=module, action=action, params=params):
+                catalog = mock.Mock(side_effect=AssertionError("Core media must work on a fresh install"))
+                graph = {"nodes": {"media": {"module": module, "action": action, "params": params}},
+                         "paths": [["media"]]}
+                requirement = graph_optional_runtime_requirement(graph, catalog_resolver=catalog)
+                self.assertFalse(requirement["requiredNow"])
+                self.assertEqual(requirement["state"], "base_satisfied")
+                catalog.assert_not_called()
 
-    def test_ltx2_image_conditioning_requires_pyav_but_text_generation_does_not(self):
-        def graph_for(mode):
-            return {
-                "nodes": {
-                    "generate": {
-                        "module": "modules.DiffusersVideo",
-                        "action": "GenerateVideoAudio",
-                        "params": {"mode": {"value": mode}},
-                    }
-                },
-                "paths": [["generate"]],
-            }
-
-        image_requirement = graph_optional_runtime_requirement(
-            graph_for("image_to_video"),
-            catalog_resolver=lambda: runtime_catalog(
-                profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-            ),
-        )
-        reference_requirement = graph_optional_runtime_requirement(
-            graph_for("reference_to_video"),
-            catalog_resolver=lambda: runtime_catalog(
-                profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-            ),
-        )
-        text_requirement = graph_optional_runtime_requirement(
-            graph_for("text_to_video"),
-            catalog_resolver=mock.Mock(side_effect=AssertionError("text generation must not require PyAV")),
-        )
-
-        for requirement in (image_requirement, reference_requirement):
-            self.assertTrue(requirement["requiredNow"])
-            self.assertEqual(requirement["state"], "missing")
-            self.assertEqual(requirement["profileIds"], [GALLERY_MEDIA_RUNTIME_PROFILE_ID])
-            self.assertEqual(requirement["executionProfileIds"], ["ltx2:image-conditioning-media"])
-        self.assertFalse(text_requirement["requiredNow"])
-        self.assertEqual(text_requirement["state"], "base_satisfied")
-
-    def test_gallery_media_worker_check_rejects_wrong_active_overlay(self):
-        with mock.patch.dict(
-            os.environ,
-            {"MODIFF_RUNTIME_OVERLAY_STATUS": "active"},
-        ):
-            requirement = loader_optional_runtime_requirement(
-                "modules.VideoConditioning",
-                "EdgePreprocessor",
-                {},
-                catalog_resolver=lambda: runtime_catalog(
-                    "present_unqualified",
-                    process_status="active",
-                    overlay_status="active",
-                    qualified=True,
-                    profile_id=TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
-                ),
-            )
-        self.assertEqual(requirement["state"], "unavailable")
-        self.assertEqual(requirement["reason"], "optional_runtime_profile_unknown")
-
-    def test_composite_gallery_overlay_satisfies_loader_and_media_checks(self):
+    def test_legacy_composite_overlay_still_satisfies_the_loader_with_base_media(self):
         gallery_contract = OPTIONAL_RUNTIME_PROFILES[
             GALLERY_MEDIA_RUNTIME_PROFILE_ID
         ]
@@ -1011,7 +942,6 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
             requirement["profileIds"],
             [
                 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
-                GALLERY_MEDIA_RUNTIME_PROFILE_ID,
             ],
         )
 

@@ -28,6 +28,7 @@ PACKAGE_CHECKS = {
         ("transformers", "transformers"),
         ("peft", "peft"),
         ("av", "av"),
+        ("cv2", "opencv-python"),
     ],
     "recommended": [
         ("torchvision", "torchvision"),
@@ -141,6 +142,10 @@ def default_hf_cache():
 
 
 def validate_package_capabilities(module_name, module):
+    if module_name == "cv2":
+        for name in ("calcOpticalFlowFarneback", "remap", "GaussianBlur"):
+            if not callable(getattr(module, name, None)):
+                raise RuntimeError(f"OpenCV is missing {name}, required for motion tracking")
     if module_name == "av":
         # LTX image conditioning uses PyAV's bundled codecs even when a system
         # FFmpeg is available. Resolve descriptors without opening media.
