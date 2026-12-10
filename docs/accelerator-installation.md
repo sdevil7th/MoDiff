@@ -59,21 +59,18 @@ qualification tool against a clean native base before considering target
 installation or activation. Keep the current testing runtime available until
 the candidate passes compatibility and preservation checks.
 
-Source evaluation is separate from ordinary setup. The reviewed profile in
-[`data/diffusers-evaluation-runtime.v1.json`](../data/diffusers-evaluation-runtime.v1.json)
-currently admits only the locally built `diffusers==0.41.0.dev0` wheel from the
-official Hugging Face Diffusers commit
-`7ecb1e1b4fe500be7fb7381a7bb79a24d7fa3941` (source tree
-`f0974e02139382cb0c8a72dd29b15b53041e5d56`). This is a private evaluation
-artifact, not a published stable release. Keep the ordinary installation
-and lock unchanged; stage evaluation in its own reviewed environment with its
-complete dependency lock. A development version string alone is insufficient.
+Source evaluation uses a separate environment. Choose one profile from the
+[reviewed wheel manifest](../data/diffusers-evaluation-runtime.v1.json).
 
-The exact wheel must be named `diffusers-0.41.0.dev0-py3-none-any.whl`, be
-6,306,536 bytes, and have SHA-256
-`c19c4721a952fd373d0cab705f582eb81675cad0fb844b88fb449c40de8c74a3`.
-The wheel is a separate reviewed artifact; pulling this repository does not
-provide it. Transfer the exact wheel to the other machine and verify its size
+| Evaluation profile | Official source commit | Wheel | Bytes |
+| --- | --- | --- | ---: |
+| `flux3-7ecb1e1` | `7ecb1e1b4fe500be7fb7381a7bb79a24d7fa3941` | `diffusers-0.41.0.dev0-py3-none-any.whl` | 6,306,536 |
+| `ideogram46-7db8167` | `7db8167bea15e9ee2db2dc23d0436ddfa6f719a8` | `diffusers-0.44.0.dev0-py3-none-any.whl` | 6,644,298 |
+
+The manifest records each exact source tree and wheel SHA-256. The commands
+below show the FLUX.3 profile. For [Ideogram 4.6](../examples/image/ideogram-4.6/README.md),
+use the profile and filename from its row. Use the target environment's complete
+dependency lock. Transfer the exact wheel to the other machine and verify its size
 and hash before installation. Rebuilding the same source revision does not
 establish the admitted wheel's byte identity. Its `py3-none-any` tag permits
 transfer between Windows and Linux, but does not establish compatible model

@@ -15060,6 +15060,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         from modiff.operation_catalog import build_evaluation_authoring_catalog, build_operation_catalog
         from modiff.optional_runtime_execution import optional_runtime_requirement_for_profiles
         from modiff.model_artifact_catalog import catalog_profile_repository_revisions
+        from modiff.studio_execution_specs import evaluation_image_capabilities
 
         optional_runtime_catalog_snapshot = None
         execution_specs = validate_studio_execution_specs(self.modules)
@@ -15112,8 +15113,14 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         for profile in published_execution_profiles:
             profiles_by_model.setdefault(profile.get("model_type"), []).append(profile)
 
+        evaluation_authoring = build_evaluation_authoring_catalog(
+            self.modules, catalog_resolver=request_optional_runtime_catalog,
+        )
+        evaluated = evaluation_image_capabilities(
+            [profile["id"] for profile in (evaluation_authoring or {}).get("executionProfiles", [])]
+        )
         capabilities = []
-        for raw_capability in STUDIO_MODEL_CAPABILITIES.values():
+        for raw_capability in (*STUDIO_MODEL_CAPABILITIES.values(), *evaluated):
             capability = deepcopy(raw_capability)
             for mode in capability.get("modes") or []:
                 requirements = studio_model_requirements_for_pair(capability.get("modelType"), mode)
@@ -15265,9 +15272,6 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     profile["repository_revisions"] = deepcopy(repository_revisions[profile["id"]])
         operation_contracts, pipeline_support = build_operation_catalog(
             self.modules, published_execution_profiles, catalog_resolver=request_optional_runtime_catalog,
-        )
-        evaluation_authoring = build_evaluation_authoring_catalog(
-            self.modules, catalog_resolver=request_optional_runtime_catalog,
         )
         if evaluation_authoring is not None:
             for profile in evaluation_authoring["executionProfiles"]:

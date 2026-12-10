@@ -154,6 +154,8 @@ class ImagePipelineAdapter:
     prompt_embedding_mask_modes: frozenset[str] = frozenset()
     normalize_tiled_edit_latent_dtype: bool = False
     max_inference_steps: int = 100
+    recommended_inference_steps: int | None = None
+    evaluation_profile_id: str | None = None
     two_step_intermediate_timestep: bool = False
     min_output_side: int = 16
     max_output_side: int = 2048
@@ -215,6 +217,8 @@ class ImagePipelineAdapter:
             raise ValueError("An upstream image pipeline class cannot be blank.")
         if not 1 <= self.max_inference_steps <= 100:
             raise ValueError("Image adapters must bound inference steps between 1 and 100.")
+        if self.recommended_inference_steps is not None and not 1 <= self.recommended_inference_steps <= self.max_inference_steps:
+            raise ValueError("The recommended inference steps must fit the adapter's step range.")
         if self.checkpoint_sample_sigmas and len(self.checkpoint_sample_sigmas) != self.max_inference_steps:
             raise ValueError("The checkpoint sampling schedule must match the reviewed step count.")
         if type(self.two_step_intermediate_timestep) is not bool:
@@ -250,6 +254,7 @@ class ImagePipelineAdapter:
         if self.multi_image_strategy not in {
             "list",
             "always_list",
+            "per_prompt_list",
             "stitch_horizontal",
             "upstream_weighted_sum",
         }:
@@ -369,6 +374,10 @@ class ImagePipelineAdapter:
             or len(set(self.layer_resolutions)) != len(self.layer_resolutions)
         ):
             raise ValueError("Layer-decomposition adapters must declare exact bounded layer and resolution contracts.")
+
+    @property
+    def requires_exact_checkpoint(self) -> bool:
+        return bool(self.checkpoint_sample_sigmas or self.evaluation_profile_id)
 
     @property
     def managed_repos(self) -> frozenset[str]:
@@ -642,6 +651,23 @@ class ImagePipelineAdapter:
 
 
 IMAGE_PIPELINE_ADAPTERS = {
+    "Ideogram46Pipeline": ImagePipelineAdapter(
+        "Ideogram46Pipeline",
+        frozenset({"text_to_image", "edit_image", "multi_image_reference_edit"}),
+        "ideogram-ai/Ideogram-4.6-dev",
+        evaluation_profile_id="ideogram-46-dev:direct",
+        safe_serialization_required=True,
+        recommended_inference_steps=12,
+        guidance_parameter=None,
+        image_guidance_parameter=None,
+        ignored_generation_parameters=frozenset({"negative_prompt"}),
+        image_parameter="reference_images",
+        multi_image_strategy="per_prompt_list",
+        max_reference_images=8,
+        max_reference_aspect_ratio=6,
+        min_reference_aspect_ratio=1 / 6,
+        min_output_side=256,
+    ),
     "DDPMPipeline": ImagePipelineAdapter(
         "DDPMPipeline",
         frozenset({"unconditional_image"}),
@@ -1695,7 +1721,8 @@ IMAGE_PIPELINE_ADAPTERS = {
 # The generic raw loader's historical options are part of registered Block
 # identities. A checkpoint-specific profile supplies its own exact chooser.
 IMAGE_PIPELINE_CLASSES = [
-    name for name, adapter in IMAGE_PIPELINE_ADAPTERS.items() if not adapter.checkpoint_sample_sigmas
+    name for name, adapter in IMAGE_PIPELINE_ADAPTERS.items()
+    if not adapter.requires_exact_checkpoint
 ]
 IMAGE_PIPELINE_MODES = {name: set(adapter.modes) for name, adapter in IMAGE_PIPELINE_ADAPTERS.items()}
 IMAGE_PIPELINE_MODE_OPTIONS = [
@@ -1814,6 +1841,10 @@ _SIZE_GUIDANCE_STRENGTH_CROP_SEQUENCE = (
 )
 
 IMAGE_MODE_FIELD_CONTRACTS = {
+    "Ideogram46Pipeline": {
+        mode: _image_field_contract("width", "height")
+        for mode in ("text_to_image", "edit_image", "multi_image_reference_edit")
+    },
     "QwenImage21Pipeline": {
         mode: _image_field_contract("negative_prompt", "width", "height", "guidance_scale")
         for mode in ("text_to_image", "edit_image", "multi_image_reference_edit")
@@ -2375,13 +2406,15 @@ def resolve_image_model_selection(adapter: ImagePipelineAdapter, value: Any):
         raise ValueError("Diffusers image model selection must be a repository ID or a hub/local selection object.")
 
     if source == "local":
-        if adapter.checkpoint_sample_sigmas:
+        if adapter.requires_exact_checkpoint:
             raise ValueError(f"{adapter.pipeline_class} requires the reviewed Hub checkpoint {adapter.default_repo}.")
         return {"source": "local", "value": selected}
 
     selected = _validated_image_hub_repository(selected, label="Diffusers image model repository")
     managed_repos = _managed_image_repositories()
     selected_key = selected.casefold()
+    if adapter.evaluation_profile_id and selected_key != adapter.default_repo.casefold():
+        raise ValueError(f"{adapter.pipeline_class} requires the reviewed Hub checkpoint {adapter.default_repo}.")
     compatible_repos = {repo.casefold() for repo in adapter.managed_repos}
     if selected_key in managed_repos and selected_key not in compatible_repos:
         return {"source": "hub", "value": adapter.default_repo}
@@ -2511,7 +2544,7 @@ def image_model_field_options(adapter: ImagePipelineAdapter) -> dict[str, Any]:
     classes = list(adapter.model_filter_classes)
     return {
         "noValidation": True,
-        "sources": ["hub"] if adapter.checkpoint_sample_sigmas else ["hub", "local"],
+        "sources": ["hub"] if adapter.requires_exact_checkpoint else ["hub", "local"],
         "filter": {
             "hub": {"className": classes},
             "local": {"className": classes},
@@ -2539,8 +2572,14 @@ def image_loader_field_params(adapter: ImagePipelineAdapter) -> dict[str, dict[s
     """
     has_conditioning = adapter.conditioning_kind is not None
     profile_options = (
-        {"pipeline_class": {"options": [adapter.pipeline_class]}} if adapter.checkpoint_sample_sigmas else {}
+        {"pipeline_class": {"options": [adapter.pipeline_class]}} if adapter.requires_exact_checkpoint else {}
     )
+    if adapter.evaluation_profile_id:
+        profile_options.update({
+            "quantization_mode": {"options": ["none"], "hidden": True},
+            "quantized_components": {"hidden": True},
+            "offload_mode": {"options": [OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU]},
+        })
     return {
         **profile_options,
         "mode": {"options": list(adapter.mode_options), "default": adapter.mode_options[0]},
@@ -2594,6 +2633,8 @@ def _image_or_latent_result(result: Any, values: dict[str, Any]) -> dict[str, An
 def image_pipeline_contract(adapter: ImagePipelineAdapter, mode: str) -> dict[str, Any]:
     field_contract = get_image_mode_field_contract(adapter, mode)
     field_params = field_contract.field_param_overlay()
+    if adapter.recommended_inference_steps is not None:
+        field_params["num_inference_steps"] = {"hidden": False, "default": adapter.recommended_inference_steps}
     for key in PIPELINE_CALL_INPUTS.get(adapter.load_pipeline_class, ()):
         field_params[key] = {"hidden": False}
         defaults = CALL_INPUT_DEFAULTS.get(adapter.load_pipeline_class, {})
@@ -2762,9 +2803,13 @@ def image_action_field_params(contract: dict[str, Any], action: str) -> dict:
 
 def get_image_operation_contracts(modules) -> list[dict]:
     from modiff.operation_contracts import build_pipeline_operation_contract
+    from modiff.diffusers_evaluation_runtime import selected_diffusers_evaluation_authoring_profile_ids
 
     result = []
+    evaluation_profiles = selected_diffusers_evaluation_authoring_profile_ids()
     for pipeline_class, adapter in sorted(IMAGE_PIPELINE_ADAPTERS.items()):
+        if adapter.evaluation_profile_id and adapter.evaluation_profile_id not in evaluation_profiles:
+            continue
         for mode in adapter.mode_options:
             contract = image_pipeline_contract(adapter, mode)
             actions = [("LoadPipeline", "diffusion.load_models", image_loader_field_params(adapter))]
@@ -2983,7 +3028,9 @@ def _image_pipeline_adapter(pipeline: Any) -> ImagePipelineAdapter:
         if not isinstance(repository, str) or not repository or repository != repository.strip():
             raise ValueError("Diffusers image pipeline repository tag must be a nonblank canonical string.")
         revision = getattr(pipeline, "_modiff_image_revision")
-        if adapter.checkpoint_sample_sigmas and (source != "hub" or repository != adapter.default_repo):
+        if adapter.requires_exact_checkpoint and (
+            source != "hub" or repository != adapter.default_repo
+        ):
             raise ValueError(f"{adapter.pipeline_class} requires the reviewed Hub checkpoint {adapter.default_repo}.")
         if source == "hub":
             if (
@@ -3042,7 +3089,7 @@ def _image_pipeline_adapter(pipeline: Any) -> ImagePipelineAdapter:
     # upstream class alone cannot establish the pinned checkpoint.
     candidates = [
         adapter for adapter in IMAGE_PIPELINE_ADAPTERS.values()
-        if runtime_name in adapter.allowed_runtime_classes and not adapter.checkpoint_sample_sigmas
+        if runtime_name in adapter.allowed_runtime_classes and not adapter.requires_exact_checkpoint
     ]
     if len(candidates) == 1:
         return candidates[0]
@@ -3332,7 +3379,7 @@ def preflight_image_action(
     values["num_inference_steps"] = _bounded_image_int(
         values.get("num_inference_steps"),
         field="num_inference_steps",
-        default=checkpoint_steps or 4,
+        default=checkpoint_steps or adapter.recommended_inference_steps or 4,
         minimum=checkpoint_steps or 1,
         maximum=adapter.max_inference_steps,
     )
@@ -3454,11 +3501,14 @@ def preflight_image_action(
         )
     elif action == "Edit":
         mode = getattr(pipeline, "_modiff_image_mode", None)
+        if adapter.multi_image_strategy == "per_prompt_list" and not isinstance(values["prompt"], str):
+            raise ValueError("A reference edit takes one prompt for the ordered group of source images.")
         max_references = adapter.max_reference_images if mode in (None, "multi_image_reference_edit") else 1
         _validate_image_media(
             values.get("image"),
             field="Edit image",
             max_items=max_references,
+            require_pil=adapter.multi_image_strategy == "per_prompt_list",
             max_pixels=adapter.max_reference_pixels,
             min_aspect_ratio=adapter.min_reference_aspect_ratio,
             max_aspect_ratio=adapter.max_reference_aspect_ratio,
@@ -4092,6 +4142,8 @@ def add_progress_callback(node: NodeBase, pipeline: Any, call_kwargs: dict[str, 
 
 def prepare_reference_images(image: Any, adapter: ImagePipelineAdapter) -> Any:
     """Translate the generic multi-reference contract for a pipeline adapter."""
+    if adapter.multi_image_strategy == "per_prompt_list":
+        return [list(image) if isinstance(image, (list, tuple)) else [image]]
     if adapter.multi_image_strategy == "always_list":
         return list(image) if isinstance(image, (list, tuple)) else [image]
     if not isinstance(image, (list, tuple)) or len(image) <= 1:
@@ -4564,7 +4616,7 @@ class LoadPipeline(NodeBase):
             values["conditioning_revision"] = ""
         # The profile has already been resolved against the exact adapter
         # registry and checkpoint. NodeBase validates the selected instance.
-        options = [adapter.pipeline_class] if adapter.checkpoint_sample_sigmas else IMAGE_PIPELINE_CLASSES
+        options = [adapter.pipeline_class] if adapter.requires_exact_checkpoint else IMAGE_PIPELINE_CLASSES
         if self.default_params["pipeline_class"]["options"] != options:
             self.default_params = {
                 **self.default_params,
@@ -4606,7 +4658,7 @@ class LoadPipeline(NodeBase):
             _loader_image_mode(values, adapter)
             raise AssertionError("unreachable")
         current_selection = values.get("model_id")
-        candidate = None if signal_origin == "pipeline_class" and adapter.checkpoint_sample_sigmas else current_selection
+        candidate = None if signal_origin == "pipeline_class" and adapter.requires_exact_checkpoint else current_selection
         resolved_selection = resolve_image_model_selection(adapter, candidate)
         raw_revision = _normalize_image_revision(values.get("revision"))
         if resolved_selection.get("source") == "local":
@@ -4710,6 +4762,10 @@ class LoadPipeline(NodeBase):
             raise TypeError("Execution Recipe must come from a Diffusers Execution Recipe node.")
         adapter = _loader_image_pipeline_adapter(kwargs)
         pipeline_class_name = adapter.pipeline_class
+        if adapter.evaluation_profile_id:
+            from modiff.diffusers_evaluation_runtime import selected_diffusers_evaluation_authoring_profile_ids
+            if adapter.evaluation_profile_id not in selected_diffusers_evaluation_authoring_profile_ids():
+                raise ValueError(f"{pipeline_class_name} requires the reviewed Diffusers evaluation runtime.")
         device = execution_recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
         require_attention_backend(execution_recipe.get("attention_backend"), device=device, model_type=pipeline_class_name)
         validate_denoiser_cache(execution_recipe.get("denoiser_cache"), adapter.load_pipeline_class)
@@ -4737,6 +4793,11 @@ class LoadPipeline(NodeBase):
         )
         quantization_mode = str(kwargs.get("quantization_mode") or "none")
         quantized_components = normalize_component_list(kwargs.get("quantized_components"))
+        if adapter.evaluation_profile_id and (
+            quantization_mode != "none" or quantized_components or execution_recipe.get("quantization_config") is not None
+            or offload_mode not in (OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU)
+        ):
+            raise ValueError(f"{pipeline_class_name} evaluation supports unquantized weights with resident or model CPU offload.")
         prequantized_transformer = kwargs.get("prequantized_transformer")
         if prequantized_transformer is not None:
             if (

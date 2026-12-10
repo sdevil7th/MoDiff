@@ -1,6 +1,96 @@
 {
   "downloadInventories": [
     {
+      "repo": "ideogram-ai/Ideogram-4.6-dev",
+      "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+      "checkedAt": "2026-12-10",
+      "source": "https://huggingface.co/api/models/ideogram-ai/Ideogram-4.6-dev/revision/3293483fef40536b15b2edbb9696ecb870432493?blobs=true",
+      "gated": true,
+      "scope": "Pinned BF16 Diffusers files for private evaluation. Magic Prompt is a separate dependency.",
+      "files": [
+        {
+          "path": ".gitattributes",
+          "byteSize": 2657,
+          "gitBlobId": "12012b480c4c7b38b7dd57be08367e6e1786ba02"
+        },
+        {
+          "path": "README.md",
+          "byteSize": 26529,
+          "gitBlobId": "58fb1a6fd45c312a1d6c81e2df7011aa00945827"
+        },
+        {
+          "path": "model_index.json",
+          "byteSize": 419,
+          "gitBlobId": "1bf9faad051d2eb0e4dc781dbb26f84be8f6d4ec"
+        },
+        {
+          "path": "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+          "byteSize": 20598,
+          "gitBlobId": "c9b569d80fbf9184add8a65e1cb0d837a892042b"
+        },
+        {
+          "path": "scheduler/scheduler_config.json",
+          "byteSize": 487,
+          "gitBlobId": "33c1410b2b22355ded77bac5618a36a98d13c5c2"
+        },
+        {
+          "path": "text_encoder/config.json",
+          "byteSize": 1535,
+          "gitBlobId": "6a60e4066600edb6b7103c953db4de84448f2dfe"
+        },
+        {
+          "path": "text_encoder/model.safetensors",
+          "byteSize": 16289676216,
+          "sha256": "25fbbf39d699700c285ea418f2d595429b4bd5274da8292331e906d9f23acbe4"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "byteSize": 5292,
+          "gitBlobId": "124386803f142761528f710e77ae483f5f8c4fc4"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "byteSize": 11422650,
+          "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "byteSize": 694,
+          "gitBlobId": "18911f7c199352167ce7443f6733a3a2e0a77201"
+        },
+        {
+          "path": "transformer/config.json",
+          "byteSize": 391,
+          "gitBlobId": "28fe076c15d14c138addfa1635b4921b80770585"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+          "byteSize": 9968337928,
+          "sha256": "22c7b8fcf6fd7c5dbf8241bdb6ff73ef7d0f98120f1e383678f1637fccc26902"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+          "byteSize": 8595041952,
+          "sha256": "1b41f0da76c6f8cd1b017d922f250ee09fe8c7cecca96082542907aca2a93d0c"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+          "byteSize": 49143,
+          "gitBlobId": "0865b4df9c2c7ab82ea20e69340b82485ecc8ee2"
+        },
+        {
+          "path": "vae/config.json",
+          "byteSize": 808,
+          "gitBlobId": "9d324c92e36f9a34a4bef1ac06e4597efcff1aa2"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "byteSize": 168121390,
+          "sha256": "ddb597247f1b1bf54d91d11303054fa8b05debe74018597b466fd36305d7ceaa"
+        }
+      ]
+    },
+    {
       "repo": "black-forest-labs/flux-3-image-klein-pup",
       "revision": "3f3edb52b2c55de0d49feab28598b68f7f8e4830",
       "source": "https://huggingface.co/api/models/black-forest-labs/flux-3-image-klein-pup/revision/3f3edb52b2c55de0d49feab28598b68f7f8e4830?blobs=true",
@@ -9964,6 +10054,15 @@
     }
   ],
   "models": [
+    {
+      "modelType": "Ideogram46Pipeline",
+      "baseRepo": "ideogram-ai/Ideogram-4.6-dev",
+      "baseRevision": "3293483fef40536b15b2edbb9696ecb870432493",
+      "baseLicense": "ideogram-4-6-non-commercial",
+      "gated": true,
+      "weightByteSize": 35032600136,
+      "artifacts": []
+    },
     {
       "modelType": "Flux3DistilledModularPipeline",
       "baseRepo": "black-forest-labs/flux-3-image-klein",

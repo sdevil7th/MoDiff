@@ -16372,6 +16372,7 @@ def _direct_image_promotion_capability(
     low_vram_offload_mode: str,
     notes: list[str],
     alternate_artifact: str | None = None,
+    emergency_offload_mode: str = OFFLOAD_MODE_GROUP_DISK,
 ) -> dict[str, Any]:
     return {
         "modelType": model_type,
@@ -16401,7 +16402,7 @@ def _direct_image_promotion_capability(
         "offloadSupport": {
             "default": OFFLOAD_MODE_MODEL_CPU,
             "lowVram": low_vram_offload_mode,
-            "emergency": OFFLOAD_MODE_GROUP_DISK,
+            "emergency": emergency_offload_mode,
             "modes": list(supported_offload_modes),
         },
         "lowVram": {
@@ -16424,6 +16425,39 @@ def _direct_image_promotion_capability(
         "liveProof": False,
         "notes": notes,
     }
+
+
+IDEOGRAM_46_PROFILE_ID = "ideogram-46-dev:direct"
+_IDEOGRAM_46_REPO = "ideogram-ai/Ideogram-4.6-dev"
+_IDEOGRAM_46_MODES = ("text_to_image", "edit_image", "multi_image_reference_edit")
+_IDEOGRAM_46_INVENTORY, = (
+    entry for entry in read_model_artifact_catalog()["downloadInventories"]
+    if entry["repo"] == _IDEOGRAM_46_REPO and entry["revision"] == require_catalog_revision(_IDEOGRAM_46_REPO)
+)
+_IDEOGRAM_46_CAPABILITY = {
+    **_direct_image_promotion_capability(
+        model_type="Ideogram46Pipeline", label="Ideogram 4.6 dev", display_name="Ideogram 4.6 dev",
+        family="Ideogram", repository=_IDEOGRAM_46_REPO, modes=_IDEOGRAM_46_MODES,
+        download_files=[file["path"] for file in _IDEOGRAM_46_INVENTORY["files"]],
+        mode_requirements={
+            "text_to_image": {"note": "Generate from a written or structured prompt."},
+            "edit_image": {"requiredImages": ["referenceImages"], "note": "Edit the supplied image."},
+            "multi_image_reference_edit": {"requiredImages": ["referenceImages"], "note": "Use ordered reference images with one instruction."},
+        },
+        supports_negative_prompt=False, supports_mask=False, supports_multi_image=True,
+        recommended_steps=12, recommended_guidance=1., low_vram_side=1024, low_vram_steps=12,
+        supported_offload_modes=(OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU),
+        low_vram_offload_mode=OFFLOAD_MODE_MODEL_CPU,
+        emergency_offload_mode=OFFLOAD_MODE_MODEL_CPU,
+        notes=["BF16 source evaluation. Model access and license acknowledgement are required."],
+    ),
+    "supportTier": "experimental", "templateEligible": False,
+    "supportsLora": False, "license": "ideogram-4-6-non-commercial",
+}
+
+
+def evaluation_image_capabilities(profile_ids: list[str]) -> list[dict[str, Any]]:
+    return [_IDEOGRAM_46_CAPABILITY] if IDEOGRAM_46_PROFILE_ID in profile_ids else []
 
 
 QWEN_IMAGE_21_REPO = "Qwen/Qwen-Image-2.1"
@@ -18790,6 +18824,18 @@ def studio_execution_profile_definitions() -> dict[str, dict[str, Any]]:
         for definition in STUDIO_EXECUTION_SPEC_DEFINITIONS.values()
     }
     profiles[_COSMOS3_SUPER_T2I_MODULAR_PROFILE["id"]] = deepcopy(_COSMOS3_SUPER_T2I_MODULAR_PROFILE)
+    profiles[IDEOGRAM_46_PROFILE_ID] = {
+        **_direct_image_promotion_profile(
+            profile_id=IDEOGRAM_46_PROFILE_ID, model_type="Ideogram46Pipeline",
+            pipeline_class="Ideogram46Pipeline", repository=_IDEOGRAM_46_REPO,
+            modes=_IDEOGRAM_46_MODES,
+            quantizable_components=(), default_quantized_components=(),
+            supported_offload_modes=(OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU),
+            retry_offload_modes=(OFFLOAD_MODE_MODEL_CPU,), max_low_memory_side=1024,
+            max_low_memory_steps=12,
+        ),
+        "public": False,
+    }
     profiles.update(deepcopy(_HUNYUAN_720P_PROFILES))
     # A recipe identity is not a new upstream pipeline class. Keep ordinary
     # SDXL loaders and persisted standard PAG profiles unchanged; this explicit
@@ -18979,6 +19025,8 @@ def reviewed_repository_download_files(repo: str) -> list[str]:
 
 def studio_capability_definition(model_type: str, *, repository: str | None = None) -> dict[str, Any]:
     """Copy only one model's defaults, with the same precedence as the catalog."""
+    if model_type == "Ideogram46Pipeline" and repository in (None, _IDEOGRAM_46_REPO):
+        return deepcopy(_IDEOGRAM_46_CAPABILITY)
     if model_type == "HunyuanVideo15ModularPipeline" and repository in _HUNYUAN_720P_CAPABILITIES:
         return deepcopy(_HUNYUAN_720P_CAPABILITIES[repository])
     if model_type == "Cosmos3OmniModularPipeline" and repository == COSMOS3_SUPER_T2I_REPO:
