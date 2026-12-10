@@ -128,8 +128,11 @@ npm run dev
 ```
 
 With a local sibling backend already installed, npm checks source tracking and
-fills in a missing OpenCV wheel from the same uv lock. It preserves the installed
-accelerator and a compatible NumPy. For a remote backend, set
+fills in a missing OpenCV wheel from the same uv lock. It also migrates the
+former Gallery headless wheel after caching both wheels for rollback. It preserves
+the installed accelerator and a compatible NumPy. Environments with extensions
+that require the headless wheel or the additional contrib APIs need a separate
+MoDiff environment. For a remote backend, set
 `MODIFF_CLIENT_ONLY=1` to install just the frontend. The guided installer sets
 this automatically while building the client against its staged backend.
 
