@@ -2752,14 +2752,14 @@ class RuntimeStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["hardware_snapshot_state"], "cached_while_running")
         self.assertEqual(payload["queue"]["current"]["task_id"], "active-run")
 
-    async def test_runtime_status_requires_every_base_model_package(self):
+    async def test_runtime_status_requires_base_model_and_tracking_packages(self):
         snapshot = hardware_snapshot()
         with (
             patch.object(self.server, "_runtime_fingerprint", return_value={"hardware": snapshot}),
             patch("modiff.server.get_hardware_snapshot", return_value=snapshot),
             patch("modiff.server.runtime_profile", return_value={"execution_ready": True}),
         ):
-            for missing in ("transformers", "peft", "accelerate", "safetensors"):
+            for missing in ("transformers", "peft", "accelerate", "safetensors", "cv2"):
                 with self.subTest(missing=missing):
                     self.server._package_status = lambda name, distribution_name=None: {
                         "available": name != missing
@@ -2790,6 +2790,8 @@ class RuntimeStatusTests(unittest.IsolatedAsyncioTestCase):
                                 raise LookupError(f"Unknown codec: {codec_name}")
 
                         def import_package(module_name):
+                            if module_name == "cv2":
+                                return SimpleNamespace(calcOpticalFlowFarneback=Mock(), remap=Mock(), GaussianBlur=Mock())
                             if module_name != "av":
                                 return SimpleNamespace()
                             if import_error is not None:
