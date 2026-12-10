@@ -1007,14 +1007,14 @@ class DiffusersImageRegistryTests(unittest.TestCase):
                         catalog_revision(repo),
                     )
 
-                incompatible = next(repo for repo in all_managed_repos if repo not in adapter.managed_repos)
-                self.assertEqual(
-                    resolve_image_model_selection(
-                        adapter,
-                        {"source": "hub", "value": incompatible},
-                    ),
-                    {"source": "hub", "value": adapter.default_repo},
-                )
+                incompatible = min(all_managed_repos.difference(adapter.managed_repos))
+                selection = {"source": "hub", "value": incompatible}
+                if adapter.evaluation_profile_id:
+                    with self.assertRaisesRegex(ValueError, "requires the reviewed Hub checkpoint"):
+                        resolve_image_model_selection(adapter, selection)
+                else:
+                    self.assertEqual(resolve_image_model_selection(adapter, selection),
+                                     {"source": "hub", "value": adapter.default_repo})
 
     def test_image_field_contracts_cover_every_adapter_mode_and_selected_values(self):
         from modules.DiffusersImage.call_inputs import PIPELINE_CALL_INPUTS
