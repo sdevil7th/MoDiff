@@ -15,6 +15,14 @@ These importable MoDiff examples use the existing Model Setup, Generate Image, E
 3. Select an available device in Model Setup. Use the model manager to request the pinned BF16 checkpoint. The selected files total 35,032,708,689 bytes. Review their terms and the model's use requirements before running.
 4. The first three examples use 1024 × 1024. All five use 12 steps and seed 173. The 4K pair uses model CPU offload and tiled VAE processing. For the paired edit, save the full-resolution preview as PNG. Open Golden Hull and attach that PNG in **Source image**. A compressed screenshot changes the source and may change its size.
 
+## Find the 4K pair in Templates
+
+With the verified evaluation profile running, open **Templates** and search for **Ideogram**. **First Light on the Lake 4K** appears under **Image** and **Golden Hull 4K** under **Edit**. Each opens a new workflow in Custom memory. Opening a template does not start a download or a run.
+
+First Light uses muted steel blues and pale silver reflections. Change the water under **Compose the scene** in both the background description and the palette. Golden Hull takes its water colour from the source image. If the card says **Choose a source image**, use the full-size First Light PNG or another lake photograph. Change the edit instruction to match your source.
+
+Private previews are optional. A local reviewer can keep the original PNGs as `inputs/expert-templates/first-light-on-the-lake-4k.png` and `inputs/expert-templates/golden-hull-4k.png` beneath MoDiff's configured work directory. Only matching files populate the cards. A matching First Light file also fills Golden Hull's editable source. No image or private storage path travels with the bundled graph.
+
 ## Direct a scene or edit
 
 In **Generate Image**, type an ordinary prompt or choose **Compose the scene**. Describe the setting and add objects or lettering. For exact words, choose **Text**. Add a position and drag on the canvas, or enter the four edges in thousandths of the image height and width. Add colours for the whole picture or individual elements. **Additional region boxes** can append object descriptions from the existing layout tool. Avoid describing a subject in both places unless you intend two subjects.

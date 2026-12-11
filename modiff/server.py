@@ -1633,6 +1633,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/hf_download/plan", self.hf_download_plan),
                 web.get("/hf_download/status", self.hf_download_status),
                 web.post("/hf_download", self.hf_download),
+                web.get("/expert_templates", self.expert_templates),
                 web.get("/template_gallery/status", self.template_gallery_status),
                 web.get("/template_gallery/plan", self.template_gallery_plan),
                 web.post("/template_gallery/install", self.template_gallery_install),
@@ -16771,6 +16772,17 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
 
     def _template_gallery_queue_reservation(self):
         return sum(int(task.get("reserved_bytes") or 0) for task in self.hf_download_tasks.values())
+
+    async def expert_templates(self, request):
+        from modiff.expert_templates import expert_templates
+        key = request.query.get("id")
+        if set(request.query) - {"id"} or (key is not None and (
+                len(request.query.getall("id")) != 1 or not re.fullmatch(r"[a-z0-9-]{1,80}", key))):
+            raise web.HTTPBadRequest(text="Invalid template ID.")
+        result = await asyncio.to_thread(expert_templates, self.work_dir, key)
+        if result is None:
+            raise web.HTTPNotFound(text="This private template is unavailable in the current runtime.")
+        return web.json_response(result, headers={"Cache-Control": "private, no-store"})
 
     async def template_gallery_status(self, request):
         source = None
