@@ -887,6 +887,58 @@
             "hidden": false,
             "description": "Copy unchanged pixels from the first reference when it matches the output size. Turn off for a full restyle."
           },
+          "restoration_advanced": {
+            "label": "Advanced restoration",
+            "type": "bool",
+            "default": false,
+            "description": "Tune how the original pixels return after editing. Use the first image size.",
+            "hidden": false
+          },
+          "restoration_threshold": {
+            "label": "Change threshold",
+            "type": "float",
+            "default": 15,
+            "min": 0,
+            "max": 255,
+            "step": 0.5,
+            "description": "Higher values bring back more of the original. Lower values keep smaller edits.",
+            "hidden": false
+          },
+          "restoration_blur": {
+            "label": "Detection blur (px)",
+            "type": "float",
+            "default": 8,
+            "min": 0,
+            "max": 64,
+            "step": 0.5,
+            "description": "Smooth the difference map before detecting changes. Zero keeps fine differences.",
+            "hidden": false
+          },
+          "restoration_feather": {
+            "label": "Edge feather (px)",
+            "type": "float",
+            "default": 60,
+            "min": 0,
+            "max": 512,
+            "step": 1,
+            "description": "Blend the edit back into the source across this distance. Zero gives a hard edge.",
+            "hidden": false
+          },
+          "restoration_shading": {
+            "label": "Match shading",
+            "type": "bool",
+            "default": true,
+            "description": "Adjust the edit's colours to match nearby source pixels.",
+            "hidden": false
+          },
+          "restoration_mask": {
+            "label": "Keep edit mask",
+            "type": "image",
+            "display": "input",
+            "required": false,
+            "description": "White keeps the edit. Black uses automatic change detection. Applied after generation when restoration is on.",
+            "hidden": false
+          },
           "image": {
             "label": "Image or references",
             "display": "input",
@@ -2049,6 +2101,126 @@
                 }
               },
               {
+                "name": "restoration_advanced",
+                "semanticName": "restoration_advanced",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_threshold",
+                "semanticName": "restoration_threshold",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_blur",
+                "semanticName": "restoration_blur",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_feather",
+                "semanticName": "restoration_feather",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_shading",
+                "semanticName": "restoration_shading",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_mask",
+                "semanticName": "restoration_mask",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
                 "name": "image",
                 "semanticName": "image",
                 "direction": "input",
@@ -2103,7 +2275,12 @@
             "num_inference_steps": 12,
             "output_type": "pil",
             "edit_size": "Custom",
-            "snapback": true
+            "snapback": true,
+            "restoration_advanced": false,
+            "restoration_threshold": 15,
+            "restoration_blur": 8,
+            "restoration_feather": 60,
+            "restoration_shading": true
           },
           "retained": []
         }

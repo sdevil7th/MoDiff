@@ -87,6 +87,28 @@ def test_inherited_controls_do_not_change_other_image_contracts():
     assert set(image_action_params(params, PIPELINE, "Generate")) == {"layout_conditioning", "prompt"}
     assert set(image_action_params(params, PIPELINE, "Edit")) == {"edit_size", "snapback", "prompt"}
     assert len(params) == 4
+    for pipeline, action in (("StableDiffusionXLPipeline", "Edit"), (PIPELINE, "Inpaint")):
+        assert not any(k.startswith("restoration_") for k in image_action_params(Edit.params, pipeline, action))
+
+
+def test_restoration_validates_active_controls_and_preserves_disabled_fallbacks(monkeypatch):
+    monkeypatch.setattr("modules.DiffusersImage.main.validate_image_action", lambda *_: ADAPTER)
+    source = Image.new("RGB", (256, 256))
+    mask = Image.new("L", source.size)
+    inputs = dict(image=source, prompt="Edit", edit_size="Match first image", restoration_advanced=True)
+    def check(**opts):
+        return preflight_image_action(object(), "Edit", {**inputs, **opts})[1]
+
+    for opts in (dict(restoration_threshold=-1), dict(restoration_blur=65), dict(restoration_feather=float("inf")),
+                 dict(restoration_shading=1), dict(restoration_advanced="False"), dict(restoration_mask=[mask]),
+                 dict(edit_size="Custom", width=512, height=512)):
+        with pytest.raises(ValueError):
+            check(**opts)
+    assert check(snapback=False, restoration_threshold=-1)["snapback"] is False
+    inactive = check(restoration_advanced=False, restoration_mask=mask, restoration_feather=-3)
+    assert inactive["restoration_feather"] == 60 and inactive["restoration_mask"] is mask
+    tuned = check(restoration_threshold=0, restoration_shading=False)
+    assert tuned["restoration_threshold"] == 0 and tuned["restoration_shading"] is False
 
 
 def test_packed_rocm_checks_masked_attention_without_allocating_full_canvas():
@@ -262,6 +284,20 @@ def test_real_evaluation_pipeline_generates_and_edits_ordered_references(tmp_pat
                 )
                 assert edited["images"][0].size == (289, 261)
                 assert (edited["width_out"], edited["height_out"]) == (289, 261)
+        if mode != "text_to_image":
+            # Restore every unchanged pixel except the white half of the
+            # mask. Compare against a decode without any restoration.
+            mask = Image.new("L", refs[0].size)
+            mask.paste(255, (0, 0, 128, 256))
+            raw = node("raw").execute(pipeline=loaded, **inputs, **sources, snapback=False)["images"][0]
+            tuned = node("masked").execute(
+                pipeline=loaded, **inputs, **sources, snapback=True, restoration_mask=mask,
+                restoration_advanced=True, restoration_threshold=255, restoration_blur=0,
+                restoration_feather=0, restoration_shading=False,
+            )["images"][0]
+            assert np.array_equal(np.asarray(tuned)[:, :128], np.asarray(raw)[:, :128])
+            assert np.array_equal(np.asarray(tuned)[:, 128:], np.asarray(refs[0])[:, 128:])
+            assert not np.array_equal(np.asarray(tuned), np.asarray(raw))
         if mode == "text_to_image":
             guided = node("scene").execute(pipeline=loaded, **inputs, layout_conditioning={
                 "schemaVersion": 1, "coordinateSpace": "normalized_xyxy",

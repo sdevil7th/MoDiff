@@ -2783,21 +2783,49 @@ def image_stage_encode_params(params: dict[str, Any], pipeline_class: str) -> di
     return result
 
 
+_RESTORATION_PARAMS = {
+    "restoration_advanced": {
+        "label": "Advanced restoration", "type": "bool", "default": False,
+        "description": "Tune how the original pixels return after editing. Use the first image size.",
+    },
+    "restoration_threshold": {
+        "label": "Change threshold", "type": "float", "default": 15.0, "min": 0.0, "max": 255.0, "step": 0.5,
+        "description": "Higher values bring back more of the original. Lower values keep smaller edits.",
+    },
+    "restoration_blur": {
+        "label": "Detection blur (px)", "type": "float", "default": 8.0, "min": 0.0, "max": 64.0, "step": 0.5,
+        "description": "Smooth the difference map before detecting changes. Zero keeps fine differences.",
+    },
+    "restoration_feather": {
+        "label": "Edge feather (px)", "type": "float", "default": 60.0, "min": 0.0, "max": 512.0, "step": 1.0,
+        "description": "Blend the edit back into the source across this distance. Zero gives a hard edge.",
+    },
+    "restoration_shading": {
+        "label": "Match shading", "type": "bool", "default": True,
+        "description": "Adjust the edit's colours to match nearby source pixels.",
+    },
+    "restoration_mask": {
+        "label": "Keep edit mask", "type": "image", "display": "input", "required": False,
+        "description": "White keeps the edit. Black uses automatic change detection. Applied after generation when restoration is on.",
+    },
+}
+
+
 def image_action_params(params: dict, pipeline_class: str, action: str) -> dict:
     """Keep private caption fields out of unrelated operation and Block schemas."""
     if action == "EncodeInputs":
         return image_stage_encode_params(params, pipeline_class)
     # Inpaint and Control also inherit Edit.params. Exposing an unused
     # hidden field there would change existing Block definition hashes.
-    if not {"layout_conditioning", "edit_size", "snapback"}.intersection(params):
+    if not {"layout_conditioning", "edit_size", "snapback", *_RESTORATION_PARAMS}.intersection(params):
         return params
     adapter = get_image_pipeline_adapter(pipeline_class)
     selected = dict(params)
     if action != "Generate" or not adapter.supports_structured_captions:
         selected.pop("layout_conditioning", None)
     if action != "Edit" or not adapter.supports_reference_snapback:
-        selected.pop("edit_size", None)
-        selected.pop("snapback", None)
+        for field in ("edit_size", "snapback", *_RESTORATION_PARAMS):
+            selected.pop(field, None)
     return selected
 
 
@@ -2830,6 +2858,8 @@ def image_action_field_params(contract: dict[str, Any], action: str) -> dict:
         for field in ("use_guidance_scale_2", "guidance_scale_2", "latents_out", *CALL_INPUT_PARAMS)
     }
     adapter = get_image_pipeline_adapter(contract["pipelineClass"])
+    if action == "Edit" and adapter.supports_reference_snapback:
+        fields.update({key: {"hidden": False} for key in _RESTORATION_PARAMS})
     if action in {"Generate", "Edit"} and adapter.supports_structured_captions:
         fields["prompt"] = {"fieldOptions": {"captionGuide": caption_guide(contract["mode"])}}
         if action == "Generate":
@@ -3595,6 +3625,7 @@ def preflight_image_action(
                     raise ValueError("Each reference needs sides of at least 256 pixels and aspect ratio up to 6:1 after alignment.")
             if values["edit_size"] == "Match first image":
                 values["width"], values["height"] = sources[0].size
+            _validate_restoration(values, sources[0], adapter)
     elif action == "ControlEdit":
         _validate_image_media(
             values.get("image"),
@@ -5716,7 +5747,7 @@ class Generate(NodeBase):
                 self.set_field_params("layout_conditioning", {"hidden": True})
             self.set_field_params("prompt", {"fieldOptions": {"captionGuide": None}})
         if not adapter.supports_reference_snapback:
-            for key in ("edit_size", "snapback"):
+            for key in ("edit_size", "snapback", *_RESTORATION_PARAMS):
                 if key in self.__class__.params:
                     self.set_field_params(key, {"hidden": True})
         for field, params in image_action_field_params(expected_signal, self.class_name).items():
@@ -5818,6 +5849,48 @@ def _vae_source_pixels(pipeline, image):
     return image
 
 
+def _validate_restoration(values, source, adapter):
+    if not values["snapback"]:
+        return
+    advanced = _exact_image_bool(values.get("restoration_advanced"), field="restoration_advanced", default=False)
+    mask = values.get("restoration_mask")
+    if not advanced and mask is None:
+        return
+    if (values["width"], values["height"]) != source.size:
+        raise ValueError("For advanced restoration or a Keep edit mask, choose Match first image or use the source size.")
+    if mask is not None:
+        _validate_image_media(mask, field="Keep edit mask", max_items=1, max_pixels=adapter.max_reference_pixels,
+                              require_pil=True, require_single_value=True)
+    for name in ("restoration_threshold", "restoration_blur", "restoration_feather"):
+        field = _RESTORATION_PARAMS[name]
+        values[name] = _bounded_image_float(
+            values.get(name) if advanced else None, field=name, default=field["default"],
+            minimum=field["min"], maximum=field["max"],
+        )
+    values["restoration_shading"] = _exact_image_bool(
+        values.get("restoration_shading") if advanced else None, field="restoration_shading", default=True,
+    )
+
+
+def _restore_edit(result, pipeline, values):
+    """Apply the pinned Diffusers helper exactly once, before converting to the requested output type."""
+    from diffusers.pipelines.ideogram4_6.snapback import diff_snapback
+
+    source = values["image"]
+    if isinstance(source, (tuple, list)):
+        source = source[0]
+    images = [
+        diff_snapback(image, source, mask=values.get("restoration_mask"),
+                      change_thr=values["restoration_threshold"], blur=values["restoration_blur"],
+                      feather=values["restoration_feather"], shade_match=values["restoration_shading"])
+        for image in result.images
+    ]
+    if values["output_type"] == "pil":
+        return images
+    array = pipeline.image_processor.pil_to_numpy(images)
+    return array if values["output_type"] == "np" else pipeline.image_processor.numpy_to_pt(array)
+
+
 class Edit(Generate):
     """Edit an image with a Diffusers image pipeline."""
 
@@ -5834,6 +5907,7 @@ class Edit(Generate):
             "label": "Restore unchanged areas", "type": "bool", "default": True, "hidden": True,
             "description": "Copy unchanged pixels from the first reference when it matches the output size. Turn off for a full restyle.",
         },
+        **{key: {**field, "hidden": True} for key, field in _RESTORATION_PARAMS.items()},
         "image": {
             "label": "Image or references",
             "display": "input",
@@ -5884,6 +5958,13 @@ class Edit(Generate):
         adapter.apply_generation_parameters(pipeline, values, call_kwargs)
         encoded_inputs = adapter.prepare_prompt_embeddings(pipeline, values, call_kwargs)
         apply_call_inputs(normalize_call_inputs(adapter.load_pipeline_class, values), call_kwargs)
+        # The pipeline only accepts an on/off flag. For a custom restoration
+        # request, keep the unmodified decode and call its own helper below.
+        restore = adapter.supports_reference_snapback and values.get("snapback") and (
+            values.get("restoration_advanced") or values.get("restoration_mask") is not None
+        )
+        if restore:
+            call_kwargs.update(snapback=False, output_type="pil")
         add_progress_callback(self, pipeline, call_kwargs, len(values["sigmas"]) if values.get("sigmas") is not None else steps)
         record_image_call_inputs(self, values, call_kwargs, adapter, encoded_inputs,
                                  requested_inputs=getattr(self, '_requested_generation_inputs', None))
@@ -5893,6 +5974,8 @@ class Edit(Generate):
                 result = sample_pipeline(pipeline, **call_kwargs)
         finally:
             self._active_pipeline = None
+        if restore:
+            result = _restore_edit(result, pipeline, values)
         return _image_or_latent_result(result, values)
 
 

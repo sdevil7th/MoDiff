@@ -40,6 +40,21 @@ These private Expert recipes require the explicit evaluation profile. They do no
 
 At 4K, offload and VAE tiling alone may be insufficient. The Linux test used a Radeon 8060S with memory-efficient masked attention enabled in an isolated ROCm process. On this build that required `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`. MoDiff does not enable that experimental setting by default. If the runtime reports an oversized attention allocation, start smaller or use a verified memory-efficient runtime.
 
+### Restore selected details
+
+Choose **Match first image** and leave **Restore unchanged areas** on for local edits. To protect a small new detail, draw a mask in Media Input and connect the mask output to **Keep edit mask**. White keeps the generated pixels. Black lets automatic detection decide. The mask applies after generation and cannot limit where the model paints.
+
+Open **Advanced restoration** to tune the result. Start at the defaults.
+
+| Setting | Default | What to adjust |
+| --- | --- | --- |
+| Change threshold | 15 | Raise it to bring back more source detail. Lower it when a subtle edit disappears. |
+| Detection blur | 8 px | Reduce it to pick up finer differences. |
+| Edge feather | 60 px | Increase it for a softer transition or set zero for a hard boundary. |
+| Match shading | On | Turn it off when the new colours should stay exactly as generated. |
+
+Turning off Advanced restoration uses the defaults and retains any mask. Turning off restoration skips the mask and all four settings. Tuning and masking require the output and first reference to have the same dimensions. [Reference workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_ideogram_4_6_image_edit.json) · [Diffusers restoration](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/src/diffusers/pipelines/ideogram4_6/snapback.py)
+
 ## Reproduce the development wheel
 
 From a new working directory on Windows with Git, tar and uv installed, build the wheel from an archive to preserve the upstream file bytes.
