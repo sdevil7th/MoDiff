@@ -1,7 +1,7 @@
 {
   "nodes": [
     {
-      "id": "node-yRNUQ9_CRQJbWf2AqVQzR",
+      "id": "node-4nFXqmrTXo7Gel-87c5fc",
       "type": "custom",
       "position": {
         "x": 460,
@@ -400,13 +400,13 @@
                 "width": {
                   "hidden": false,
                   "min": 256,
-                  "max": 2048,
+                  "max": 8192,
                   "step": 16
                 },
                 "height": {
                   "hidden": false,
                   "min": 256,
-                  "max": 2048,
+                  "max": 8192,
                   "step": 16
                 },
                 "guidance_scale": {
@@ -454,11 +454,18 @@
                 "use_en_prompt": {
                   "hidden": true
                 },
+                "edit_size": {
+                  "hidden": false
+                },
+                "snapback": {
+                  "hidden": false
+                },
                 "num_inference_steps": {
                   "hidden": false,
                   "default": 12
                 }
-              }
+              },
+              "maxOutputPixels": 16777216
             }
           },
           "prompt": {
@@ -466,10 +473,136 @@
             "display": "textarea",
             "type": "text",
             "default": "",
-            "value": "Take the vessel shape and framing from the first image. Apply the palette and surface pattern from the second image to that vessel. Keep its rim and handle geometry. Use a seamless warm-grey background and one soft light from the left.",
             "fieldOptions": {
+              "captionGuide": {
+                "title": "Direct the edit",
+                "fields": [
+                  {
+                    "key": "instruction_caption",
+                    "label": "Refer to each source by number, starting with image 1",
+                    "kind": "group",
+                    "fields": [
+                      {
+                        "key": "high_level_instruction",
+                        "label": "Edit instruction",
+                        "kind": "text"
+                      },
+                      {
+                        "key": "content_change_instructions",
+                        "label": "Change",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "object_reference:object_modify": "Change an object",
+                              "object_reference:object_move": "Move an object",
+                              "object_add": "Add an object",
+                              "character_reference:character_modify": "Change a person or character",
+                              "character_reference:character_move": "Move a person or character",
+                              "character_add": "Add a character",
+                              "text_reference:text_modify": "Replace or restyle text",
+                              "text_reference:text_move": "Move text",
+                              "text_add": "Add text",
+                              "style_reference": "Match a style",
+                              "perspective_shift": "Change perspective",
+                              "spot_change": "Change a small detail",
+                              "background_variation": "Change the background",
+                              "color_palette": "Change colours",
+                              "layout_reference": "Match a layout",
+                              "background_removal": "Remove the background",
+                              "ui_change": "Edit a user interface",
+                              "inpainting": "Fill a described area",
+                              "upscale": "Refine detail",
+                              "resolution_changes": "Adapt to a new resolution",
+                              "aspect_ratio_changes": "Reframe",
+                              "general_edits": "Other edit"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "content_that_stay_the_same",
+                        "label": "Keep",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "object_reference:object_same": "Object",
+                              "character_reference:character_same": "Character",
+                              "text_reference:text_same": "Text",
+                              "background_reference": "Background",
+                              "layout_reference": "Layout",
+                              "style_reference": "Style"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "style_change_instructions",
+                        "label": "Change the style",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "style_reference": "Reference style",
+                              "color_palette": "Palette or lighting",
+                              "style_transfer": "Transfer style"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "style_that_stay_the_same",
+                        "label": "Preserve the style",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "style_reference": "Reference style",
+                              "color_palette": "Palette or lighting"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
               "exampleAttribution": "MoDiff task example"
-            }
+            },
+            "value": "Take the vessel shape and framing from the first image. Apply the palette and surface pattern from the second image to that vessel. Keep its rim and handle geometry. Use a seamless warm-grey background and one soft light from the left."
           },
           "negative_prompt": {
             "label": "Negative Prompt",
@@ -483,7 +616,7 @@
             "type": "int",
             "default": 1024,
             "min": 256,
-            "max": 2048,
+            "max": 8192,
             "step": 16,
             "hidden": false,
             "value": 1024
@@ -493,7 +626,7 @@
             "type": "int",
             "default": 1024,
             "min": 256,
-            "max": 2048,
+            "max": 8192,
             "step": 16,
             "hidden": false,
             "value": 1024
@@ -717,6 +850,39 @@
             "label": "Height",
             "display": "output",
             "type": "int"
+          },
+          "edit_size": {
+            "label": "Output size",
+            "type": "string",
+            "display": "select",
+            "hidden": false,
+            "options": [
+              {
+                "schemaVersion": 1,
+                "value": "Custom",
+                "label": "Custom",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "Match first image",
+                "label": "Match first image",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            ],
+            "default": "Custom",
+            "description": "Match the first reference exactly or set a new width and height."
+          },
+          "snapback": {
+            "label": "Restore unchanged areas",
+            "type": "bool",
+            "default": true,
+            "hidden": false,
+            "description": "Copy unchanged pixels from the first reference when it matches the output size. Turn off for a full restyle."
           },
           "image": {
             "label": "Image or references",
@@ -1840,6 +2006,46 @@
                 }
               },
               {
+                "name": "edit_size",
+                "semanticName": "edit_size",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "snapback",
+                "semanticName": "snapback",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
                 "name": "image",
                 "semanticName": "image",
                 "direction": "input",
@@ -1892,14 +2098,16 @@
             "height": 1024,
             "seed": 0,
             "num_inference_steps": 12,
-            "output_type": "pil"
+            "output_type": "pil",
+            "edit_size": "Custom",
+            "snapback": true
           },
           "retained": []
         }
       }
     },
     {
-      "id": "node-ml-u6Nm40nkngH-dzMnLe",
+      "id": "node-_tWGWbMTcO5qk8CfxcYeV",
       "type": "custom",
       "position": {
         "x": 1050,
@@ -1999,7 +2207,7 @@
       }
     },
     {
-      "id": "node-LTnfM-fKnWLVFv8Fb3XZz",
+      "id": "node-jBXIejG_Q-YgJW7U9ytif",
       "type": "custom",
       "position": {
         "x": 40,
@@ -2173,7 +2381,7 @@
       }
     },
     {
-      "id": "visual-KwXyuoFJGWk3kLQD-5V3I",
+      "id": "visual-2zARUyVg5nuYrL0E7EPmT",
       "type": "block",
       "position": {
         "x": 40,
@@ -2195,14 +2403,14 @@
         "resizable": true,
         "blockInstanceV2": {
           "schemaVersion": 2,
-          "instanceId": "visual-KwXyuoFJGWk3kLQD-5V3I",
+          "instanceId": "visual-2zARUyVg5nuYrL0E7EPmT",
           "definitionRef": {
-            "definitionId": "definition-visual-KwXyuoFJGWk3kLQD-5V3I",
-            "contentHash": "block-definition-v2-290e4b8c"
+            "definitionId": "definition-visual-2zARUyVg5nuYrL0E7EPmT",
+            "contentHash": "block-definition-v2-c1829da4"
           },
           "definitionSnapshot": {
             "schemaVersion": 2,
-            "definitionId": "definition-visual-KwXyuoFJGWk3kLQD-5V3I",
+            "definitionId": "definition-visual-2zARUyVg5nuYrL0E7EPmT",
             "displayName": "Model Setup",
             "source": {
               "kind": "user",
@@ -2211,7 +2419,7 @@
             "graph": {
               "nodes": [
                 {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "nodeType": "custom",
                   "data": {
                     "module": "modules.DiffusersImage",
@@ -2258,13 +2466,13 @@
                               "width": {
                                 "hidden": false,
                                 "min": 256,
-                                "max": 2048,
+                                "max": 8192,
                                 "step": 16
                               },
                               "height": {
                                 "hidden": false,
                                 "min": 256,
-                                "max": 2048,
+                                "max": 8192,
                                 "step": 16
                               },
                               "guidance_scale": {
@@ -2312,11 +2520,18 @@
                               "use_en_prompt": {
                                 "hidden": true
                               },
+                              "edit_size": {
+                                "hidden": false
+                              },
+                              "snapback": {
+                                "hidden": false
+                              },
                               "num_inference_steps": {
                                 "hidden": false,
                                 "default": 12
                               }
-                            }
+                            },
+                            "maxOutputPixels": 16777216
                           }
                         }
                       },
@@ -2606,19 +2821,22 @@
                         "display": "input",
                         "type": "any",
                         "required": false,
-                        "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly."
+                        "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly.",
+                        "hidden": true
                       },
                       "image_prompt_adapter": {
                         "label": "Image Prompt Adapter",
                         "display": "input",
                         "type": "diffusers_image_prompt_adapter",
-                        "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only."
+                        "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only.",
+                        "hidden": true
                       },
                       "control_components": {
                         "label": "Control Components",
                         "display": "input",
                         "type": "diffusers_control_components",
-                        "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components."
+                        "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components.",
+                        "hidden": true
                       },
                       "device_map": {
                         "label": "Device Map",
@@ -3039,7 +3257,7 @@
                               "any"
                             ],
                             "required": false,
-                            "hidden": false,
+                            "hidden": true,
                             "semantics": {
                               "kind": "opaque",
                               "scope": "Ideogram46Pipeline",
@@ -3059,7 +3277,7 @@
                               "diffusers_image_prompt_adapter"
                             ],
                             "required": false,
-                            "hidden": false,
+                            "hidden": true,
                             "semantics": {
                               "kind": "opaque",
                               "scope": "Ideogram46Pipeline",
@@ -3079,7 +3297,7 @@
                               "diffusers_control_components"
                             ],
                             "required": false,
-                            "hidden": false,
+                            "hidden": true,
                             "semantics": {
                               "kind": "opaque",
                               "scope": "Ideogram46Pipeline",
@@ -3262,70 +3480,40 @@
                 }
               ],
               "edges": [],
-              "graphHash": "block-graph-v2-5018c203"
+              "graphHash": "block-graph-v2-ddc62c48"
             },
             "boundary": {
               "mode": "explicit",
               "inputs": [
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:execution_recipe",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:execution_recipe",
                   "label": "Execution Recipe",
                   "valueType": "diffusers_execution_recipe",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "execution_recipe"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:prequantized_transformer",
-                  "label": "Pre-quantized Transformer",
-                  "valueType": "any",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "prequantized_transformer"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:image_prompt_adapter",
-                  "label": "Image Prompt Adapter",
-                  "valueType": "diffusers_image_prompt_adapter",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "image_prompt_adapter"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:control_components",
-                  "label": "Control Components",
-                  "valueType": "diffusers_control_components",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "control_components"
                   }
                 }
               ],
               "outputs": [
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:pipeline",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
                   "label": "Pipeline",
                   "valueType": "image_diffusion_pipeline",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "pipeline"
                   }
                 },
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:resolved_artifact",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:resolved_artifact",
                   "label": "Resolved Artifact",
                   "valueType": "string",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "resolved_artifact"
                   }
                 }
@@ -3333,12 +3521,12 @@
             },
             "controls": [
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:model_id",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:model_id",
                 "label": "Model",
                 "valueType": "string",
                 "order": 0,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "model_id"
                 },
                 "defaultValue": {
@@ -3348,132 +3536,132 @@
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:pipeline_class",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline_class",
                 "label": "Pipeline Class",
                 "valueType": "string",
                 "order": 1,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "pipeline_class"
                 },
                 "defaultValue": "Ideogram46Pipeline",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:mode",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:mode",
                 "label": "Mode",
                 "valueType": "string",
                 "order": 2,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "mode"
                 },
                 "defaultValue": "multi_image_reference_edit",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:revision",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:revision",
                 "label": "Revision",
                 "valueType": "string",
                 "order": 3,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "revision"
                 },
                 "defaultValue": "3293483fef40536b15b2edbb9696ecb870432493",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:dtype",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:dtype",
                 "label": "DType",
                 "valueType": "string",
                 "order": 4,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "dtype"
                 },
                 "defaultValue": "bfloat16",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:device",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device",
                 "label": "Device",
                 "valueType": "string",
                 "order": 5,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "device"
                 },
                 "defaultValue": "cpu:0",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:device_map",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device_map",
                 "label": "Device Map",
                 "valueType": "string",
                 "order": 6,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "device_map"
                 },
                 "defaultValue": "none",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:auto_offload",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:auto_offload",
                 "label": "Auto offload",
                 "valueType": "bool",
                 "order": 7,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "auto_offload"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:offload_mode",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:offload_mode",
                 "label": "Offload Mode",
                 "valueType": "string",
                 "order": 8,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "offload_mode"
                 },
                 "defaultValue": "model_cpu",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:enable_vae_slicing",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_slicing",
                 "label": "VAE slicing",
                 "valueType": "bool",
                 "order": 9,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "enable_vae_slicing"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:enable_vae_tiling",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_tiling",
                 "label": "VAE tiling",
                 "valueType": "bool",
                 "order": 10,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "enable_vae_tiling"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:low_cpu_mem_usage",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:low_cpu_mem_usage",
                 "label": "Low CPU memory",
                 "valueType": "bool",
                 "order": 11,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "low_cpu_mem_usage"
                 },
                 "defaultValue": true,
@@ -3485,12 +3673,12 @@
               "kind": "user",
               "definitionMutable": true
             },
-            "contentHash": "block-definition-v2-290e4b8c"
+            "contentHash": "block-definition-v2-c1829da4"
           },
           "effectiveGraph": {
             "nodes": [
               {
-                "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                 "nodeType": "custom",
                 "data": {
                   "module": "modules.DiffusersImage",
@@ -3537,13 +3725,13 @@
                             "width": {
                               "hidden": false,
                               "min": 256,
-                              "max": 2048,
+                              "max": 8192,
                               "step": 16
                             },
                             "height": {
                               "hidden": false,
                               "min": 256,
-                              "max": 2048,
+                              "max": 8192,
                               "step": 16
                             },
                             "guidance_scale": {
@@ -3591,11 +3779,18 @@
                             "use_en_prompt": {
                               "hidden": true
                             },
+                            "edit_size": {
+                              "hidden": false
+                            },
+                            "snapback": {
+                              "hidden": false
+                            },
                             "num_inference_steps": {
                               "hidden": false,
                               "default": 12
                             }
-                          }
+                          },
+                          "maxOutputPixels": 16777216
                         }
                       }
                     },
@@ -3885,19 +4080,22 @@
                       "display": "input",
                       "type": "any",
                       "required": false,
-                      "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly."
+                      "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly.",
+                      "hidden": true
                     },
                     "image_prompt_adapter": {
                       "label": "Image Prompt Adapter",
                       "display": "input",
                       "type": "diffusers_image_prompt_adapter",
-                      "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only."
+                      "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only.",
+                      "hidden": true
                     },
                     "control_components": {
                       "label": "Control Components",
                       "display": "input",
                       "type": "diffusers_control_components",
-                      "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components."
+                      "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components.",
+                      "hidden": true
                     },
                     "device_map": {
                       "label": "Device Map",
@@ -4318,7 +4516,7 @@
                             "any"
                           ],
                           "required": false,
-                          "hidden": false,
+                          "hidden": true,
                           "semantics": {
                             "kind": "opaque",
                             "scope": "Ideogram46Pipeline",
@@ -4338,7 +4536,7 @@
                             "diffusers_image_prompt_adapter"
                           ],
                           "required": false,
-                          "hidden": false,
+                          "hidden": true,
                           "semantics": {
                             "kind": "opaque",
                             "scope": "Ideogram46Pipeline",
@@ -4358,7 +4556,7 @@
                             "diffusers_control_components"
                           ],
                           "required": false,
-                          "hidden": false,
+                          "hidden": true,
                           "semantics": {
                             "kind": "opaque",
                             "scope": "Ideogram46Pipeline",
@@ -4541,71 +4739,41 @@
               }
             ],
             "edges": [],
-            "graphHash": "block-graph-v2-5018c203"
+            "graphHash": "block-graph-v2-ddc62c48"
           },
           "effectiveInterface": {
             "boundary": {
               "mode": "explicit",
               "inputs": [
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:execution_recipe",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:execution_recipe",
                   "label": "Execution Recipe",
                   "valueType": "diffusers_execution_recipe",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "execution_recipe"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:prequantized_transformer",
-                  "label": "Pre-quantized Transformer",
-                  "valueType": "any",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "prequantized_transformer"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:image_prompt_adapter",
-                  "label": "Image Prompt Adapter",
-                  "valueType": "diffusers_image_prompt_adapter",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "image_prompt_adapter"
-                  }
-                },
-                {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:control_components",
-                  "label": "Control Components",
-                  "valueType": "diffusers_control_components",
-                  "required": false,
-                  "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
-                    "fieldOrPortId": "control_components"
                   }
                 }
               ],
               "outputs": [
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:pipeline",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
                   "label": "Pipeline",
                   "valueType": "image_diffusion_pipeline",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "pipeline"
                   }
                 },
                 {
-                  "portId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:resolved_artifact",
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:resolved_artifact",
                   "label": "Resolved Artifact",
                   "valueType": "string",
                   "required": false,
                   "binding": {
-                    "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                     "fieldOrPortId": "resolved_artifact"
                   }
                 }
@@ -4613,12 +4781,12 @@
             },
             "controls": [
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:model_id",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:model_id",
                 "label": "Model",
                 "valueType": "string",
                 "order": 0,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "model_id"
                 },
                 "defaultValue": {
@@ -4628,146 +4796,146 @@
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:pipeline_class",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline_class",
                 "label": "Pipeline Class",
                 "valueType": "string",
                 "order": 1,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "pipeline_class"
                 },
                 "defaultValue": "Ideogram46Pipeline",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:mode",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:mode",
                 "label": "Mode",
                 "valueType": "string",
                 "order": 2,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "mode"
                 },
                 "defaultValue": "multi_image_reference_edit",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:revision",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:revision",
                 "label": "Revision",
                 "valueType": "string",
                 "order": 3,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "revision"
                 },
                 "defaultValue": "3293483fef40536b15b2edbb9696ecb870432493",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:dtype",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:dtype",
                 "label": "DType",
                 "valueType": "string",
                 "order": 4,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "dtype"
                 },
                 "defaultValue": "bfloat16",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:device",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device",
                 "label": "Device",
                 "valueType": "string",
                 "order": 5,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "device"
                 },
                 "defaultValue": "cpu:0",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:device_map",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device_map",
                 "label": "Device Map",
                 "valueType": "string",
                 "order": 6,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "device_map"
                 },
                 "defaultValue": "none",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:auto_offload",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:auto_offload",
                 "label": "Auto offload",
                 "valueType": "bool",
                 "order": 7,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "auto_offload"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:offload_mode",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:offload_mode",
                 "label": "Offload Mode",
                 "valueType": "string",
                 "order": 8,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "offload_mode"
                 },
                 "defaultValue": "model_cpu",
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:enable_vae_slicing",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_slicing",
                 "label": "VAE slicing",
                 "valueType": "bool",
                 "order": 9,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "enable_vae_slicing"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:enable_vae_tiling",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_tiling",
                 "label": "VAE tiling",
                 "valueType": "bool",
                 "order": 10,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "enable_vae_tiling"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               },
               {
-                "controlId": "stage-node-EiBPnAZOAwXKYMCPjQGwP:low_cpu_mem_usage",
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:low_cpu_mem_usage",
                 "label": "Low CPU memory",
                 "valueType": "bool",
                 "order": 11,
                 "binding": {
-                  "nodeId": "stage-node-EiBPnAZOAwXKYMCPjQGwP",
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
                   "fieldId": "low_cpu_mem_usage"
                 },
                 "defaultValue": true,
                 "group": "Load Models"
               }
             ],
-            "baseInterfaceHash": "block-interface-v2-6e9da643",
-            "effectiveInterfaceHash": "block-interface-v2-6e9da643"
+            "baseInterfaceHash": "block-interface-v2-b36e7912",
+            "effectiveInterfaceHash": "block-interface-v2-b36e7912"
           },
           "values": {},
           "customization": {
             "state": "unchanged",
-            "baseGraphHash": "block-graph-v2-5018c203",
-            "effectiveGraphHash": "block-graph-v2-5018c203"
+            "baseGraphHash": "block-graph-v2-ddc62c48",
+            "effectiveGraphHash": "block-graph-v2-ddc62c48"
           },
           "presentation": {
             "expanded": false,
@@ -4780,7 +4948,7 @@
               "height": 420
             },
             "internalLayout": {
-              "stage-node-EiBPnAZOAwXKYMCPjQGwP": {
+              "stage-node-TgSM21O0jFAq2DL9JKIz_": {
                 "x": 28,
                 "y": 110,
                 "width": 360,
@@ -4796,26 +4964,26 @@
   ],
   "edges": [
     {
-      "source": "visual-KwXyuoFJGWk3kLQD-5V3I",
-      "sourceHandle": "stage-node-EiBPnAZOAwXKYMCPjQGwP:pipeline",
-      "target": "node-yRNUQ9_CRQJbWf2AqVQzR",
+      "source": "visual-2zARUyVg5nuYrL0E7EPmT",
+      "sourceHandle": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
+      "target": "node-4nFXqmrTXo7Gel-87c5fc",
       "targetHandle": "pipeline",
-      "id": "edge-UdwFFwSTGjJQBpw16ZaAM",
+      "id": "edge-q_mjvCwWOYmrcrjC6CvlS",
       "type": "default"
     },
     {
       "id": "preview-image",
-      "source": "node-yRNUQ9_CRQJbWf2AqVQzR",
+      "source": "node-4nFXqmrTXo7Gel-87c5fc",
       "sourceHandle": "images",
-      "target": "node-ml-u6Nm40nkngH-dzMnLe",
+      "target": "node-_tWGWbMTcO5qk8CfxcYeV",
       "targetHandle": "image",
       "type": "default"
     },
     {
       "id": "source-image",
-      "source": "node-LTnfM-fKnWLVFv8Fb3XZz",
+      "source": "node-jBXIejG_Q-YgJW7U9ytif",
       "sourceHandle": "image",
-      "target": "node-yRNUQ9_CRQJbWf2AqVQzR",
+      "target": "node-4nFXqmrTXo7Gel-87c5fc",
       "targetHandle": "image",
       "type": "default"
     }

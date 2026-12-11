@@ -223,9 +223,9 @@ def _standard_schema(contract, modules):
 
             fields, values = image_text_operation_schema(pipeline, task, action)
     params = deepcopy(modules[module][action]["params"])
-    if (module, action) == ('modules.DiffusersImage', 'EncodeInputs'):
-        from modules.DiffusersImage.main import image_stage_encode_params
-        params = image_stage_encode_params(params, pipeline)
+    if module == 'modules.DiffusersImage':
+        from modules.DiffusersImage.main import image_action_params
+        params = image_action_params(params, pipeline, action)
     if action == "LoadPipeline":
         from modiff.model_artifact_catalog import catalog_revision
 

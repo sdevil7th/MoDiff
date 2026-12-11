@@ -1047,6 +1047,8 @@ class DiffusersImageRegistryTests(unittest.TestCase):
                         set(image_pipeline_contract(adapter, mode)["fieldParams"]),
                         expected_fields | ({"guidance_scale_2", "use_guidance_scale_2"}
                                            if adapter.secondary_guidance_parameter else set())
+                        | ({"edit_size", "snapback"} if adapter.supports_reference_snapback
+                           and mode in {"edit_image", "multi_image_reference_edit"} else set())
                         | set(PIPELINE_CALL_INPUTS.get(adapter.load_pipeline_class, ()))
                         | ({"num_inference_steps"} if adapter.checkpoint_sample_sigmas or adapter.recommended_inference_steps else set())
                         | ({'output_type', 'latents_out'} if adapter.load_pipeline_class in PIPELINE_CALL_INPUTS

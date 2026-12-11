@@ -19838,6 +19838,7 @@ def _execution_spec_role_params(
     if node_key.startswith("modules.DiffusersImage."):
         from modules.DiffusersImage.main import (
             IMAGE_PIPELINE_ADAPTERS, image_pipeline_contract, image_loader_field_params, image_action_field_params,
+            image_action_params,
         )
 
         image_adapter = IMAGE_PIPELINE_ADAPTERS.get(public["pipelineClass"])
@@ -19854,6 +19855,8 @@ def _execution_spec_role_params(
                     if field in params:
                         params[field].update(deepcopy(overlay))
             action = node_key.rsplit('.', 1)[-1]
+            if action != "EncodeInputs":
+                params = image_action_params(params, public["pipelineClass"], action)
             if image_adapter.stage_adapter is not None and action in {'EncodeInputs', 'Denoise', 'DecodeLatents'}:
                 # Compile the same selected stage sockets/requirements as the
                 # ordinary operation publisher. Raw static Decode controls stay

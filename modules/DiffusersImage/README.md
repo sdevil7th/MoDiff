@@ -1,5 +1,26 @@
 # Ordinary Diffusers image nodes
 
+## Structured captions and reference edits
+
+An adapter can expose a data-only `captionGuide` on the existing prompt field.
+The generic editor preserves a single string through import, save and execution.
+The scene route can append MoDiff target regions. The adapter converts XYXY
+fractions into top, left, bottom and right coordinates on the caption grid.
+Reference edits keep their original file ordering. Explicit sizing remains
+the default for old graphs. When matching the first image, omit both custom
+dimensions from the Diffusers call so it can restore non-aligned sizes.
+Snapback uses the pipeline's own OpenCV postprocessing.
+
+Filter inherited optional fields before publishing an operation or compiling
+a Block. An inactive field can still change the Block hash. New profile-specific
+fields must be tested against other Generate, Edit, Inpaint and Control routes.
+For packed reference attention on ROCm, check masked SDPA eligibility before
+attempting a score allocation estimated to exceed free device memory.
+The small eligibility query cannot predict every runtime allocation.
+See the [private 4K examples](../../examples/image/ideogram-4.6/README.md).
+
+## Pipeline contract
+
 `LoadPipeline` and the generic image actions execute reviewed ordinary Diffusers
 pipelines. An ordinary catalog Block contains these real nodes and media loaders /
 preview. It is not an upstream Modular Diffusers hierarchy. Native Modular routes

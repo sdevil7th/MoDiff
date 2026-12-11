@@ -7,13 +7,38 @@ These importable MoDiff examples use the existing Model Setup, Generate Image, E
 | [Letterpress at Dawn](letterpress-at-dawn.workflow.json) | Text | Two lines spelling “DAWN MARKET” in a two-colour poster. |
 | [Porcelain in Cobalt](porcelain-in-cobalt.workflow.json) | A photograph of a ceramic object | The glaze changes to cobalt blue while the rim, lighting and background are preserved. |
 | [Two References, One Still Life](two-references-one-still-life.workflow.json) | Two images selected in order | The first image supplies the shape and framing. The second supplies the palette and pattern. |
+| [First Light on the Lake 4K](first-light-on-the-lake-4k.workflow.json) | A structured scene at 3840 × 2160 | A red wooden rowboat, a jetty and a boathouse have individual placement boxes. The morning light, camera and palette are editable. |
+| [Golden Hull 4K](golden-hull-4k.workflow.json) | The full-size PNG from First Light | Repaint the red hull and its reflection yellow. Compare the seats, mooring line, trees and mountain detail with the source. |
 
 1. Start MoDiff's separate evaluation environment with the verified `ideogram46-7db8167` profile. [Runtime setup](../../../docs/accelerator-installation.md#explicit-diffusers-source-evaluation)
 2. Open a workflow JSON in the editor. To build one from scratch, choose **Custom memory** and select **Ideogram 4.6 dev** in the model picker. Choose text-to-image, edit or multi-image reference edit.
 3. Select an available device in Model Setup. Use the model manager to request the pinned BF16 checkpoint. The selected files total 35,032,708,689 bytes. Review their terms and the model's use requirements before running.
-4. For edits, open the image source card and select your own image or ordered reference files. Edit the instruction, set the output width and height, then run. The examples use 1024 × 1024, 12 steps and seed 173. Edit uses Diffusers' reference conditioning and OpenCV alignment. The base checkpoint uses one transformer pass per step.
+4. The first three examples use 1024 × 1024. All five use 12 steps and seed 173. The 4K pair uses model CPU offload and tiled VAE processing. For the paired edit, save the full-resolution preview as PNG. Open Golden Hull and attach that PNG in **Source image**. A compressed screenshot changes the source and may change its size.
 
-These are private Expert examples. All three routes ran with small randomly initialized weights on Windows CUDA, EVO ROCm and Mac mini Metal. The three files also passed graph import/export checks and reopened in the packaged Windows app. Full-checkpoint quality, hardware fit and public showcase eligibility still need separate review. Local Magic Prompt requires a separately reviewed encoder, processor, adapter and Hub implementation. The templates use the supplied prompt directly. [Upstream pipeline and prompt guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/ideogram4_6.md)
+## Direct a scene or edit
+
+In **Generate Image**, type an ordinary prompt or choose **Compose the scene**. Describe the setting and add objects or lettering. For exact words, choose **Text**. Add a position and drag on the canvas, or enter the four edges in thousandths of the image height and width. Add colours for the whole picture or individual elements. **Additional region boxes** can append object descriptions from the existing layout tool. Avoid describing a subject in both places unless you intend two subjects.
+
+In **Edit Image**, choose **Direct the edit**. State the goal in one sentence. Under **Change**, add one task per change, then list what to **Keep**. For a recolour, describe the object change and the transition from the old colour to the new one under **Change the style**. Select the source files in order and identify them as image 1, image 2 and so on. The first image anchors the composition.
+
+| Task group | Choices |
+| --- | --- |
+| Objects, characters and lettering | Change, move, add or remove. Removal of an object, character or lettering requires a single reference. |
+| Style and viewpoint | Match a style or layout, change colours or perspective, vary or remove the background. |
+| Local corrections | Change a detail, edit a UI or describe an area to fill. |
+| Output framing | Refine detail, change resolution, reframe or give another instruction. Set the actual dimensions separately. |
+
+**Match first image** lets Diffusers align references internally and restore the original dimensions. **Custom** uses the saved width and height. **Restore unchanged areas** uses OpenCV alignment when the output and first reference have matching dimensions. Turn it off for broad restyling. Changes become part of the prompt only on **Apply prompt**. **Cancel** discards the draft. **View JSON** exposes the exact structured input for inspection.
+
+Placement and editing instructions are guidance. They cannot guarantee a hard pixel boundary, alpha cutout, exact wording or a fixed upscaling factor. This model has no separate negative prompt, CFG, mask or ControlNet path. Use a compatible inpaint or control workflow when the mask or guide must be a separate input. [Publisher prompting guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md) · [Diffusers pipeline](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/ideogram4_6.md)
+
+## Limits and verification
+
+Custom dimensions use multiples of 16, from 256 to 8192 per edge, at most 4096² pixels and a maximum aspect ratio of 6:1. Use up to eight ordered references within MoDiff's combined 16-megapixel input budget (16,777,216 pixels). Diffusers aligns each reference down to a multiple of 32. Check the aspect ratio after alignment.
+
+These private Expert recipes require the explicit evaluation profile. They do not unlock Auto or publish media to the Gallery. The three modes ran on a trained BF16 checkpoint on Linux and on small random test weights on CUDA, ROCm and Metal. The latter tests exercise loading, wiring and output dimensions. They cannot establish trained image quality or 4K fit. Magic Prompt requires an additional reviewed processor, adapter, language head and publisher code. The examples send the supplied prompt directly.
+
+At 4K, offload and VAE tiling alone may be insufficient. The Linux test used a Radeon 8060S with memory-efficient masked attention enabled in an isolated ROCm process. On this build that required `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`. MoDiff does not enable that experimental setting by default. If the runtime reports an oversized attention allocation, start smaller or use a verified memory-efficient runtime.
 
 ## Reproduce the development wheel
 

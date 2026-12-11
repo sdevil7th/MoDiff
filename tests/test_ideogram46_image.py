@@ -7,15 +7,108 @@ from PIL import Image
 
 from modules.DiffusersImage.main import (
     IMAGE_PIPELINE_ADAPTERS, IMAGE_PIPELINE_CLASSES, Edit, Generate, LoadPipeline,
+    preflight_image_action, image_action_params, _check_packed_attention,
     image_loader_field_params, image_pipeline_contract, prepare_reference_images, resolve_image_model_selection,
 )
 from modiff.model_artifact_catalog import require_catalog_revision
+from modules.DiffusersImage.captions import caption_guide, scene_with_regions
 
 
 PIPELINE = "Ideogram46Pipeline"
 REPO = "ideogram-ai/Ideogram-4.6-dev"
 PROFILE = "ideogram-46-dev:direct"
 ADAPTER = IMAGE_PIPELINE_ADAPTERS[PIPELINE]
+
+
+def test_caption_coordinates_keep_existing_content_and_reference_order():
+    region = dict(id="boat", description="Red boat", targetBox=[0.1, 0.6, 0.36, 0.85])
+    boxes = dict(schemaVersion=1, coordinateSpace="normalized_xyxy", regions=[region])
+    prompt = '{"compositional_deconstruction":{"background":"Dawn","elements":[{"type":"text","text":"LAKE","desc":"Blue"}]}}'
+    for text in ("Dawn", prompt):
+        scene = json.loads(scene_with_regions(text, boxes))["compositional_deconstruction"]
+        assert scene["background"] == "Dawn"
+        assert len(scene["elements"]) == (2 if text == prompt else 1)
+        assert scene["elements"][-1] == dict(type="obj", bbox=[600, 100, 850, 360], desc="Red boat")
+    assert scene_with_regions(prompt, None) == prompt
+    for text in ("{}", '{"compositional_deconstruction":{"elements":1}}', "{", ""):
+        with pytest.raises(ValueError):
+            scene_with_regions(text, boxes)
+    for item in [dict(region, source=dict(referenceIndex=1, box=region["targetBox"])),
+                 dict(region, targetBox=[0, 0, 0.0001, 1])]:
+        with pytest.raises(ValueError):
+            scene_with_regions("Dawn", dict(boxes, regions=[item]))
+    for mode in ("edit_image", "multi_image_reference_edit"):
+        changes = caption_guide(mode)["fields"][0]["fields"][1]["fields"][0]["choices"]
+        assert ("object_remove" in changes) == (mode == "edit_image")
+        assert "text_reference:text_modify" in changes
+
+
+def test_native_image_canvas_limits_and_edit_controls(monkeypatch):
+    monkeypatch.setattr("modules.DiffusersImage.main.validate_image_action", lambda *_: ADAPTER)
+    for mode in ADAPTER.modes:
+        contract = image_pipeline_contract(ADAPTER, mode)
+        assert contract["maxOutputPixels"] == 4096**2
+        assert contract["fieldParams"]["width"]["max"] == 8192
+        for key in ("edit_size", "snapback"):
+            assert (key in contract["fieldParams"]) == (mode != "text_to_image")
+    for width, height in ((3840, 2160), (4096, 4096), (8192, 2048)):
+        _, values = preflight_image_action(object(), "Generate", dict(prompt="Dusk", width=width, height=height))
+        assert (values["width"], values["height"]) == (width, height)
+    for width, height in ((4096, 4112), (8192, 256), (2048, 513)):
+        with pytest.raises(ValueError):
+            preflight_image_action(object(), "Generate", dict(prompt="Dusk", width=width, height=height))
+
+
+def test_edit_preservation_and_matching_non_aligned_first_reference(monkeypatch):
+    monkeypatch.setattr("modules.DiffusersImage.main.validate_image_action", lambda *_: ADAPTER)
+    class Sampler:
+        def __call__(self, width=None, height=None, snapback=True):
+            pass
+    pipeline = Sampler()
+    refs = [Image.new("RGB", (323, 259)), Image.new("RGB", (256, 256))]
+    inputs = dict(prompt="Recolour", image=refs, width=512, height=512)
+    for size in ("Custom", "Match first image"):
+        _, values = preflight_image_action(pipeline, "Edit", dict(inputs, edit_size=size, snapback=False))
+        call = {}
+        ADAPTER.apply_generation_parameters(pipeline, values, call)
+        assert call["snapback"] is False
+        assert ("width" in call, "height" in call) == (size == "Custom",) * 2
+    _, matched = preflight_image_action(pipeline, "Edit", dict(inputs, width=53, edit_size="Match first image"))
+    assert (matched["width"], matched["height"]) == refs[0].size
+    for change in (dict(edit_size="bad"), dict(snapback="False"), dict(image=Image.new("RGB", (230, 260)))):
+        with pytest.raises(ValueError):
+            preflight_image_action(pipeline, "Edit", {**inputs, **change})
+
+
+def test_inherited_controls_do_not_change_other_image_contracts():
+    params = {"layout_conditioning": {}, "snapback": {}, "edit_size": {}, "prompt": {}}
+    for action in ("Generate", "Edit", "Inpaint", "ControlGenerate", "ControlEdit", "ControlInpaint"):
+        assert image_action_params(params, "StableDiffusionXLPipeline", action) == {"prompt": {}}
+    assert set(image_action_params(params, PIPELINE, "Generate")) == {"layout_conditioning", "prompt"}
+    assert set(image_action_params(params, PIPELINE, "Edit")) == {"edit_size", "snapback", "prompt"}
+    assert len(params) == 4
+
+
+def test_packed_rocm_checks_masked_attention_without_allocating_full_canvas():
+    from types import SimpleNamespace as NS
+
+    config = NS(num_attention_heads=18, attention_head_dim=256)
+    pipeline = NS(transformer=NS(config=config, dtype="bf16"), vae_scale_factor=8,
+                  patch_size=2, reference_patch_size=4)
+    values = dict(prompt="An alpine lake", width=3840, height=2160)
+    sizes = []
+    sdp = NS(SDPAParams=lambda *args: args, can_use_efficient_attention=lambda p: False,
+             can_use_flash_attention=lambda p: False)
+    torch = NS(version=NS(hip="7"), cuda=NS(mem_get_info=lambda device: (98 * 2**30,)),
+               empty=lambda shape, **kw: sizes.append(shape), bool=bool, backends=NS(cuda=sdp))
+    _check_packed_attention(pipeline, values, "cpu", torch)
+    _check_packed_attention(pipeline, dict(values, width=1024, height=1024), "cuda:0", torch)
+    assert not sizes
+    with pytest.raises(ValueError, match="Masked attention"):
+        _check_packed_attention(pipeline, values, "cuda:0", torch)
+    assert sizes == [(1, 1, 128, 256), (1, 1, 128, 128)]
+    sdp.can_use_efficient_attention = lambda p: True
+    _check_packed_attention(pipeline, dict(values, image=Image.new("RGB", (512, 512))), "cuda:0", torch)
 
 
 def test_stable_runtime_does_not_offer_or_load_a_development_pipeline(monkeypatch):
@@ -44,6 +137,8 @@ def test_reference_order_control_contract_and_exact_download():
     assert loader["pipeline_class"]["options"] == [PIPELINE]
     assert loader["model_id"]["fieldOptions"]["sources"] == ["hub"]
     assert loader["quantization_mode"]["options"] == ["none"]
+    for field in ("prequantized_transformer", "control_components", "image_prompt_adapter"):
+        assert loader[field]["hidden"] is True
     for mode in ADAPTER.modes:
         fields = image_pipeline_contract(ADAPTER, mode)["fieldParams"]
         assert fields["num_inference_steps"]["default"] == 12
@@ -60,6 +155,8 @@ def test_reference_order_control_contract_and_exact_download():
     ("letterpress-at-dawn", "text_to_image", "Generate"),
     ("porcelain-in-cobalt", "edit_image", "Edit"),
     ("two-references-one-still-life", "multi_image_reference_edit", "Edit"),
+    ("first-light-on-the-lake-4k", "text_to_image", "Generate"),
+    ("golden-hull-4k", "edit_image", "Edit"),
 ])
 def test_shipped_recipe_wires_the_pinned_loader_sources_and_preview(name, mode, action):
     directory = Path(__file__).resolve().parents[1] / "examples/image/ideogram-4.6"
@@ -77,6 +174,12 @@ def test_shipped_recipe_wires_the_pinned_loader_sources_and_preview(name, mode, 
     generator = nodes[action]
     assert generator["data"]["params"]["num_inference_steps"]["value"] == 12
     assert generator["data"]["params"]["prompt"]["value"].strip()
+    if name.endswith("-4k"):
+        fields = generator["data"]["params"]
+        assert (fields["width"]["value"], fields["height"]["value"]) == (3840, 2160)
+        assert fields["prompt"]["fieldOptions"]["captionGuide"] == caption_guide(mode)
+        if action == "Edit":
+            assert fields["snapback"]["value"] and fields["edit_size"]["value"] == "Match first image"
     edges = {(e["source"], e["sourceHandle"], e["target"], e["targetHandle"]) for e in graph["edges"]}
     expected = {
         (nodes["BlockV2"]["id"], loader["nodeId"] + ":pipeline", generator["id"], "pipeline"),
@@ -151,4 +254,19 @@ def test_real_evaluation_pipeline_generates_and_edits_ordered_references(tmp_pat
         assert output.size == (256, 256)
         assert np.asarray(output).std() > 0
         results.append(output.tobytes())
+        if mode == "edit_image":
+            original = Image.new("RGB", (289, 261), "turquoise")
+            for restore in (True, False):
+                edited = node("edit-size").execute(
+                    pipeline=loaded, image=original, edit_size="Match first image", snapback=restore, **inputs,
+                )
+                assert edited["images"][0].size == (289, 261)
+                assert (edited["width_out"], edited["height_out"]) == (289, 261)
+        if mode == "text_to_image":
+            guided = node("scene").execute(pipeline=loaded, **inputs, layout_conditioning={
+                "schemaVersion": 1, "coordinateSpace": "normalized_xyxy",
+                "regions": [{"id": "r", "description": "boat", "targetBox": [.25, .5, .5, .75]}],
+            })
+            assert guided["images"][0].size == (256, 256)
+            assert guided["images"][0].tobytes() != results[0]
     assert len(set(results)) == 3

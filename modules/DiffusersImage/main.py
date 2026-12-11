@@ -14,6 +14,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 from modiff.attention_observation import sample_pipeline
 from modiff.NodeBase import NodeBase
+from modules.DiffusersImage.captions import caption_guide, scene_with_regions
 from modules.DiffusersImage.call_inputs import (
     CALL_INPUT_ADDITIONS, CALL_INPUT_DEFAULTS, CALL_INPUT_PARAMS, PIPELINE_CALL_INPUTS, apply_call_inputs, normalize_call_inputs,
     direct_image_accounting_fields, record_image_call_inputs,
@@ -161,6 +162,10 @@ class ImagePipelineAdapter:
     max_output_side: int = 2048
     output_side_step: int = 16
     max_output_pixels: int = _MAX_IMAGE_OUTPUT_PIXELS
+    max_output_aspect_ratio: int | None = None
+    supports_structured_captions: bool = False
+    supports_reference_snapback: bool = False
+    packed_reference_attention: bool = False
     fixed_guidance_scale: float | None = None
     checkpoint_sample_sigmas: tuple[float, ...] = ()
     maximum_guidance_scale: float = 20.0
@@ -223,15 +228,15 @@ class ImagePipelineAdapter:
             raise ValueError("The checkpoint sampling schedule must match the reviewed step count.")
         if type(self.two_step_intermediate_timestep) is not bool:
             raise ValueError("Intermediate-timestep policy must be an exact boolean.")
-        if not 16 <= self.min_output_side <= self.max_output_side <= 4096:
-            raise ValueError("Image adapters must bound output sides between 16 and 4096.")
+        if not 16 <= self.min_output_side <= self.max_output_side <= _MAX_IMAGE_INPUT_DIMENSION:
+            raise ValueError("Image adapters must bound output sides between 16 and 8192.")
         if self.output_side_step not in {16, 32, 64}:
             raise ValueError("Image adapter output-side increments must be 16, 32, or 64 pixels.")
         if self.min_output_side % self.output_side_step or (
             self.max_output_side - self.min_output_side
         ) % self.output_side_step:
             raise ValueError("Image adapter output-side bounds must align to their declared increment.")
-        if not self.min_output_side**2 <= self.max_output_pixels <= 5 * 1024 * 1024:
+        if not self.min_output_side**2 <= self.max_output_pixels <= _MAX_IMAGE_INPUT_PIXELS:
             raise ValueError("Image adapters must declare a bounded output-pixel ceiling covering the minimum size.")
         if not 0.0 <= self.maximum_guidance_scale <= 50.0:
             raise ValueError("The maximum text guidance scale must be between 0 and 50.")
@@ -423,6 +428,10 @@ class ImagePipelineAdapter:
             "control_guidance_end": "control_guidance_end",
         }
         for source, destination in aliases.items():
+            if self.supports_reference_snapback and values.get("edit_size") == "Match first image" and source in ("width", "height"):
+                # Passing either dimension disables the native round trip to
+                # the source's exact size, including non-grid-aligned images.
+                continue
             if source in self.ignored_generation_parameters:
                 continue
             value = values.get(source)
@@ -434,6 +443,8 @@ class ImagePipelineAdapter:
                 continue
             if supports_arg(pipeline, destination) and value is not None:
                 target[destination] = value
+        if self.supports_reference_snapback and "snapback" in values:
+            target["snapback"] = values["snapback"]
         if (
             self.guidance_parameter
             and supports_arg(pipeline, self.guidance_parameter)
@@ -667,6 +678,12 @@ IMAGE_PIPELINE_ADAPTERS = {
         max_reference_aspect_ratio=6,
         min_reference_aspect_ratio=1 / 6,
         min_output_side=256,
+        max_output_side=8192,
+        max_output_pixels=4096**2,
+        max_output_aspect_ratio=6,
+        supports_structured_captions=True,
+        supports_reference_snapback=True,
+        packed_reference_attention=True,
     ),
     "DDPMPipeline": ImagePipelineAdapter(
         "DDPMPipeline",
@@ -2580,6 +2597,10 @@ def image_loader_field_params(adapter: ImagePipelineAdapter) -> dict[str, dict[s
             "quantized_components": {"hidden": True},
             "offload_mode": {"options": [OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU]},
         })
+        # No external component overrides have been reviewed for the
+        # evaluation profile. Reference images go straight to Edit Image.
+        for key in ("prequantized_transformer", "control_components", "image_prompt_adapter"):
+            profile_options[key] = {"hidden": True}
     return {
         **profile_options,
         "mode": {"options": list(adapter.mode_options), "default": adapter.mode_options[0]},
@@ -2633,6 +2654,8 @@ def _image_or_latent_result(result: Any, values: dict[str, Any]) -> dict[str, An
 def image_pipeline_contract(adapter: ImagePipelineAdapter, mode: str) -> dict[str, Any]:
     field_contract = get_image_mode_field_contract(adapter, mode)
     field_params = field_contract.field_param_overlay()
+    if adapter.supports_reference_snapback and mode in ("edit_image", "multi_image_reference_edit"):
+        field_params.update(edit_size={"hidden": False}, snapback={"hidden": False})
     if adapter.recommended_inference_steps is not None:
         field_params["num_inference_steps"] = {"hidden": False, "default": adapter.recommended_inference_steps}
     for key in PIPELINE_CALL_INPUTS.get(adapter.load_pipeline_class, ()):
@@ -2760,6 +2783,24 @@ def image_stage_encode_params(params: dict[str, Any], pipeline_class: str) -> di
     return result
 
 
+def image_action_params(params: dict, pipeline_class: str, action: str) -> dict:
+    """Keep private caption fields out of unrelated operation and Block schemas."""
+    if action == "EncodeInputs":
+        return image_stage_encode_params(params, pipeline_class)
+    # Inpaint and Control also inherit Edit.params. Exposing an unused
+    # hidden field there would change existing Block definition hashes.
+    if not {"layout_conditioning", "edit_size", "snapback"}.intersection(params):
+        return params
+    adapter = get_image_pipeline_adapter(pipeline_class)
+    selected = dict(params)
+    if action != "Generate" or not adapter.supports_structured_captions:
+        selected.pop("layout_conditioning", None)
+    if action != "Edit" or not adapter.supports_reference_snapback:
+        selected.pop("edit_size", None)
+        selected.pop("snapback", None)
+    return selected
+
+
 def image_action_field_params(contract: dict[str, Any], action: str) -> dict:
     """The same task overlay for dynamic nodes and read-only operation discovery."""
     if action == "UnconditionalGenerate":
@@ -2789,6 +2830,10 @@ def image_action_field_params(contract: dict[str, Any], action: str) -> dict:
         for field in ("use_guidance_scale_2", "guidance_scale_2", "latents_out", *CALL_INPUT_PARAMS)
     }
     adapter = get_image_pipeline_adapter(contract["pipelineClass"])
+    if action in {"Generate", "Edit"} and adapter.supports_structured_captions:
+        fields["prompt"] = {"fieldOptions": {"captionGuide": caption_guide(contract["mode"])}}
+        if action == "Generate":
+            fields["layout_conditioning"] = {"hidden": False}
     return {
         **fields,
         **contract["fieldParams"],
@@ -2825,13 +2870,13 @@ def get_image_operation_contracts(modules) -> list[dict]:
                     actions.append((action, operation, image_action_field_params(contract, action)))
             for action, operation, fields in actions:
                 selected_modules = modules
-                if action == 'EncodeInputs':
+                if action != 'LoadPipeline':
                     declaration = modules.get('modules.DiffusersImage', {}).get(action)
                     if declaration is None:
                         continue
                     selected_modules = {**modules, 'modules.DiffusersImage': {
                         **modules['modules.DiffusersImage'], action: {**declaration,
-                            'params': image_stage_encode_params(declaration['params'], pipeline_class)}}}
+                            'params': image_action_params(declaration['params'], pipeline_class, action)}}}
                 record = build_pipeline_operation_contract(
                     selected_modules, pipeline_class=pipeline_class, task=mode, operation_id=operation,
                     node_key=f"modules.DiffusersImage.{action}", field_overrides=fields,
@@ -2871,6 +2916,15 @@ def _compatible_image_contract(signal: Any, expected: dict[str, Any]) -> bool:
     if signal == expected:
         return True
     pair = (expected['pipelineClass'], expected['mode'])
+    if pair[0] == "Ideogram46Pipeline":
+        # Only the original 2K presentation. Keep mode, fields and wiring exact.
+        old = {key: value for key, value in expected.items() if key != "maxOutputPixels"}
+        old["fieldParams"] = {
+            key: {**params, "max": 2048} if key in ("width", "height") else params
+            for key, params in expected["fieldParams"].items() if key not in ("edit_size", "snapback")
+        }
+        if signal == old:
+            return True
     previous_bounds = {}
     if pair in _LEGACY_FIXED_IMAGE_SIZE_CONTRACTS:
         previous_bounds = {field: {'min': 1024, 'max': 1024} for field in ('width', 'height')}
@@ -3339,6 +3393,19 @@ def preflight_image_action(
             field="guidance_scale_2", default=adapter.secondary_guidance_default, minimum=0.0, maximum=20.0)
     values["pipeline"] = pipeline
     values["prompt"] = _normalized_image_prompt(values.get("prompt"), field="prompt")
+    if adapter.supports_reference_snapback and action == "Edit":
+        values["edit_size"] = values.get("edit_size", "Custom")
+        if values["edit_size"] not in ("Custom", "Match first image"):
+            raise ValueError("Edit size must be Custom or Match first image.")
+        values["snapback"] = _exact_image_bool(values.get("snapback"), field="snapback", default=True)
+        if values["edit_size"] == "Match first image":
+            # The custom canvas remains in the saved graph. Its inactive
+            # fields do not decide the output or invalidate this run.
+            values.pop("width", None)
+            values.pop("height", None)
+    else:
+        values.pop("edit_size", None)
+        values.pop("snapback", None)
     values["negative_prompt"] = _normalized_image_prompt(
         values.get("negative_prompt"),
         field="negative_prompt",
@@ -3360,12 +3427,17 @@ def preflight_image_action(
         step=adapter.output_side_step,
     )
     output_pixels = values["width"] * values["height"]
+    if adapter.max_output_aspect_ratio and max(values["width"], values["height"]) > (
+        adapter.max_output_aspect_ratio * min(values["width"], values["height"])
+    ):
+        raise ValueError(f"Output aspect ratio cannot exceed {adapter.max_output_aspect_ratio}:1.")
     if output_pixels > adapter.max_output_pixels:
         raise ValueError(
             f"{adapter.pipeline_class} output cannot exceed {adapter.max_output_pixels} pixels; "
             f"received {values['width']}x{values['height']} ({output_pixels} pixels)."
         )
-    if "num_images_per_prompt" in optional_inputs or "prompt_embeds" in optional_inputs:
+    if (adapter.supports_structured_captions or "num_images_per_prompt" in optional_inputs
+            or "prompt_embeds" in optional_inputs):
         prompt_batch = len(values["prompt"]) if isinstance(values["prompt"], list) else 1
         if "prompt_embeds" in optional_inputs:
             prompt_batch = optional_inputs["prompt_embeds"].shape[0]
@@ -3513,6 +3585,16 @@ def preflight_image_action(
             min_aspect_ratio=adapter.min_reference_aspect_ratio,
             max_aspect_ratio=adapter.max_reference_aspect_ratio,
         )
+        if adapter.supports_reference_snapback:
+            images = values["image"]
+            sources = images if isinstance(images, (tuple, list)) else [images]
+            for source in sources:
+                # The reference encoder rounds both sides down to a 32-pixel grid.
+                short, long = sorted(side // 32 * 32 for side in source.size)
+                if short < adapter.min_output_side or long > short * adapter.max_reference_aspect_ratio:
+                    raise ValueError("Each reference needs sides of at least 256 pixels and aspect ratio up to 6:1 after alignment.")
+            if values["edit_size"] == "Match first image":
+                values["width"], values["height"] = sources[0].size
     elif action == "ControlEdit":
         _validate_image_media(
             values.get("image"),
@@ -4697,6 +4779,9 @@ class LoadPipeline(NodeBase):
 
         for field, overlay in image_loader_field_params(adapter).items():
             self.set_field_params(field, overlay)
+        if signal_origin == "pipeline_class" and not adapter.evaluation_profile_id:
+            for key in ("prequantized_transformer", "control_components", "image_prompt_adapter"):
+                self.set_field_params(key, {"hidden": False})
         has_conditioning = adapter.conditioning_kind is not None
         # Only an explicit class selection may seed a different auxiliary. A
         # prompt/size/mode change must not reset the user's component or pin.
@@ -5433,6 +5518,12 @@ class Generate(NodeBase):
             "hidden": True,
         },
         "prompt": {"label": "Prompt", "display": "textarea", "type": "text", "default": ""},
+        "layout_conditioning": {
+            "label": "Additional region boxes", "type": "layout_conditioning", "display": "layout",
+            "default": None, "hidden": True,
+            "description": "Place subjects using boxes from Media Input or draw them here. These guide composition without masking pixels.",
+            "fieldOptions": {"layoutConditioning": {"schemaVersion": 1, "sourceRegions": False}},
+        },
         "negative_prompt": {"label": "Negative Prompt", "display": "textarea", "type": "text", "default": ""},
         "width": {"label": "Width", "type": "int", "default": 1024, "min": 16, "max": 2048, "step": 16},
         "height": {"label": "Height", "type": "int", "default": 1024, "min": 16, "max": 2048, "step": 16},
@@ -5620,6 +5711,14 @@ class Generate(NodeBase):
 
         if 'output_type' not in expected_signal['fieldParams']:
             self.set_field_params('output_type', {'options': _image_output_options(adapter, self.class_name)})
+        if not adapter.supports_structured_captions:
+            if "layout_conditioning" in self.__class__.params:
+                self.set_field_params("layout_conditioning", {"hidden": True})
+            self.set_field_params("prompt", {"fieldOptions": {"captionGuide": None}})
+        if not adapter.supports_reference_snapback:
+            for key in ("edit_size", "snapback"):
+                if key in self.__class__.params:
+                    self.set_field_params(key, {"hidden": True})
         for field, params in image_action_field_params(expected_signal, self.class_name).items():
             if field in self.__class__.params:
                 if field == "num_inference_steps":
@@ -5631,10 +5730,16 @@ class Generate(NodeBase):
     def execute(self, **kwargs):
         pipeline = kwargs.get("pipeline")
         adapter, values = preflight_image_action(pipeline, "Generate", kwargs)
+        if values.get("layout_conditioning") is not None:
+            if not adapter.supports_structured_captions:
+                raise ValueError("This model does not support scene regions. Disconnect the layout or choose a compatible model.")
+            values["prompt"] = scene_with_regions(values["prompt"], values["layout_conditioning"])
 
         import torch
 
         device = getattr(pipeline, "_execution_device", None) or getattr(pipeline, "device", None) or "cpu"
+        if adapter.packed_reference_attention:
+            _check_packed_attention(pipeline, values, device, torch)
         try:
             generator = torch.Generator(device=device).manual_seed(values["seed"])
         except Exception:
@@ -5666,6 +5771,41 @@ class Generate(NodeBase):
         return _image_or_latent_result(result, {**values, 'width': call_kwargs['width'], 'height': call_kwargs['height']})
 
 
+def _check_packed_attention(pipeline, values, device, torch):
+    """Catch a known ROCm math fallback before allocating a full score matrix.
+
+    Ideogram packs output and reference patches together. The native segmented
+    mask rules out unmasked flash. Probe a small mask on this actual device
+    without opting the user into experimental kernels or allocating the canvas.
+    """
+    if not getattr(torch.version, "hip", None) or not str(device).startswith("cuda"):
+        return
+    config = pipeline.transformer.config
+    images = values.get("image")
+    refs = images if isinstance(images, (list, tuple)) else [images] if images is not None else []
+    grid = pipeline.vae_scale_factor * pipeline.patch_size
+    ref_grid = pipeline.vae_scale_factor * pipeline.reference_patch_size
+    patches = (values["width"] // grid) * (values["height"] // grid)
+    patches += sum((im.width // ref_grid) * (im.height // ref_grid) for im in refs)
+    if isinstance(values["prompt"], list):
+        patches *= len(values["prompt"])
+    # Math SDPA uses fp32 logits and softmax buffers for bf16 inputs. This
+    # excludes text tokens, model weights, and other concurrent allocations.
+    needed = 2 * 4 * config.num_attention_heads * patches**2
+    if needed < torch.cuda.mem_get_info(device)[0]:
+        return
+    sdp = torch.backends.cuda
+    q = torch.empty((1, 1, 128, config.attention_head_dim), device=device, dtype=pipeline.transformer.dtype)
+    mask = torch.empty((1, 1, 128, 128), device=device, dtype=torch.bool)
+    params = sdp.SDPAParams(q, q, q, mask, 0.0, False, False)
+    if not (sdp.can_use_efficient_attention(params) or sdp.can_use_flash_attention(params)):
+        raise ValueError(
+            f"Masked attention at this size would need about {needed / 2**30:.1f} GiB for scores alone "
+            "on this ROCm runtime. Reduce the canvas or references, or use a runtime with "
+            "memory-efficient masked attention. Weight offload does not shrink the attention scores."
+        )
+
+
 def _vae_source_pixels(pipeline, image):
     """Keep pixel sources distinct from four-channel latent inputs to an RGB VAE."""
     processor = getattr(getattr(pipeline, "image_processor", None), "config", None)
@@ -5685,6 +5825,15 @@ class Edit(Generate):
     category = "Diffusers Image"
     params = {
         **Generate.params,
+        "edit_size": {
+            "label": "Output size", "type": "string", "display": "select", "hidden": True,
+            "options": ["Custom", "Match first image"], "default": "Custom",
+            "description": "Match the first reference exactly or set a new width and height.",
+        },
+        "snapback": {
+            "label": "Restore unchanged areas", "type": "bool", "default": True, "hidden": True,
+            "description": "Copy unchanged pixels from the first reference when it matches the output size. Turn off for a full restyle.",
+        },
         "image": {
             "label": "Image or references",
             "display": "input",
@@ -5717,6 +5866,8 @@ class Edit(Generate):
         import torch
 
         device = getattr(pipeline, "_execution_device", None) or getattr(pipeline, "device", None) or "cpu"
+        if adapter.packed_reference_attention:
+            _check_packed_attention(pipeline, values, device, torch)
         try:
             generator = torch.Generator(device=device).manual_seed(values["seed"])
         except Exception:

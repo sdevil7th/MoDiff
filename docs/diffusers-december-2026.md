@@ -4,7 +4,7 @@ MoDiff's ordinary installation pins Diffusers 0.43.0. There are 75 commits from 
 
 | Change | MoDiff surface | Verification or remaining work |
 | --- | --- | --- |
-| Ideogram 4.6 BF16 | Model Setup, Generate Image and Edit Image | Three private Expert routes and importable workflows. The generic loader executed all three routes with a small local test checkpoint on Windows CUDA, EVO ROCm and Mac mini Metal. All three workflow files also reopened in the packaged Windows app. Trained-checkpoint image quality and hardware qualification remain open. [Workflows and setup](../examples/image/ideogram-4.6/README.md) |
+| Ideogram 4.6 BF16 | Model Setup, Generate Image and Edit Image | Three private Expert routes, five importable workflows, scene layout, ordered edit instructions and matching the first reference size. All three routes ran with the trained checkpoint on Linux and with a small local test checkpoint on Windows CUDA, EVO ROCm and Mac mini Metal. The 4K examples remain private review candidates. [Workflows and setup](../examples/image/ideogram-4.6/README.md) |
 | Ideogram local Magic Prompt | Existing prompt-enhancement stage | The publisher supplies a separately gated executable block and LM head. Review the pinned Python and adapter, then test a text rewrite and a reference-aware rewrite with the adapter disabled again during sampling. [Publisher's implementation](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer/tree/5ef6adc5cf13499b92611e100b57c53d76f53838) |
 | LTX-2.5 keyframe-aware decoding and LTX-2 split-device placement | Existing video stages | The official small-component decoder and transformer tests cover frame-index forwarding and keyframe embeddings. MoDiff's staged LTX route still needs a matching checkpoint and frame-position comparison before making a new quality claim. [Keyframes](https://github.com/huggingface/diffusers/pull/15244) · [Split devices](https://github.com/huggingface/diffusers/pull/15420) |
 | MiniMax H3 and Kandinsky 6 CPU offload fixes | Existing Model Setup and prompt encoding | Small Qwen3-VL and Qwen2.5-VL encoders moved from CPU to CUDA and back through the real MiniMax text-encoding and Kandinsky image-conditioned prompt paths. Full-model memory and image quality need separate verification. [MiniMax](https://github.com/huggingface/diffusers/pull/15395) · [Kandinsky](https://github.com/huggingface/diffusers/pull/15504) |
@@ -26,3 +26,31 @@ MiniMax H3 Image and Pika H3 Flex have existing MoDiff routes. Three other 0.43.
 | P-Image-OSS | Reuse Generate Image and Edit Image. Verify both direct prompts and the model's optional prompt upsampler, followed by ordered reference editing. [Upstream guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/p_image_oss.md) |
 | Kandinsky S2V | Connect a source portrait and speech recording to Generate Video. Verify speech duration, chunk continuity and that the export carries the source audio. The model generates the video frames. [Upstream guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/kandinsky_s2v.md) |
 | PAN 2 | Reuse text-to-video and image-to-video stages. Integrate the publisher's required prompt and output-video guardrails and test their refusal paths. [Upstream guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/pan2.md) |
+
+## Comfy quantized checkpoints
+
+The reviewed development version of Diffusers supports prequantized components
+through `from_single_file` and `ComfyQuantizationConfig`. The checkpoint supplies
+the per-layer storage format and scales. The model class also needs an exact
+single-file converter. This path reads weights and has no graph importer.
+[Diffusers quantization guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/quantization/comfy.md)
+and [converter registry](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/src/diffusers/loaders/single_file_model.py).
+
+In an isolated Windows evaluation with Comfy Kitchen 0.2.43 the upstream
+quantization suite passed 28 tests on the CUDA PyTorch build. In a separate
+CPU build, 24 passed and four NVFP4/MXFP8 cases failed on unsupported CPU
+swizzle. The suite alone does not establish accelerated kernel dispatch.
+On an RTX 4080, small synthetic Z-Image safetensors in INT8 and INT8 ConvRot
+loaded through the official converter. Each kept twelve quantized linear
+layers and finished a finite forward pass. This does not qualify a trained
+checkpoint or prove a speedup.
+
+The [Ideogram Comfy distribution](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)
+uses separate quantized diffusion and Qwen3-VL weights. The reviewed Diffusers
+converter registry lacks the Ideogram transformer. The publisher's separate
+[FP8 and NF4 variants](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev#model-zoo)
+also lack a supported Diffusers path. Keep the existing BF16 profile. Before
+exposing a quantized component on another profile, review its package and
+artifact pins, loader and base compatibility, layer placement, offload and
+reload, and compare a trained image with the baseline. No Comfy dependency
+is installed by the ordinary MoDiff setup.
