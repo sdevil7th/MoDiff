@@ -23,6 +23,8 @@ First Light uses muted steel blues and pale silver reflections. Change the water
 
 Private previews are optional. A local reviewer can keep the original PNGs as `inputs/expert-templates/first-light-on-the-lake-4k.png` and `inputs/expert-templates/golden-hull-4k.png` beneath MoDiff's configured work directory. Only matching files populate the cards. A matching First Light file also fills Golden Hull's editable source. No image or private storage path travels with the bundled graph.
 
+For a faster template browser over SSH, the matching 640 × 360 card previews can be placed in the same folder with the suffix `-preview.png` in place of `.png`. Each preview is verified independently. If the original First Light PNG is absent, Golden Hull asks for a source even when the card preview is present.
+
 ## Direct a scene or edit
 
 In **Generate Image**, type an ordinary prompt or choose **Compose the scene**. Describe the setting and add objects or lettering. For exact words, choose **Text**. Add a position and drag on the canvas, or enter the four edges in thousandths of the image height and width. Add colours for the whole picture or individual elements. **Additional region boxes** can append object descriptions from the existing layout tool. Avoid describing a subject in both places unless you intend two subjects.

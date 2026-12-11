@@ -28,6 +28,8 @@ RECIPES = (
 PREVIEW_HASHES = {
     "first-light-on-the-lake-4k": "6a1580bf000ff0b1fc602074e3a8939c185b5ae3f6cb4c2045664ecb21baf9ee",
     "golden-hull-4k": "a0761f6947b037061447794d4c2420d76f1c52bf16f88566c765a522d9118cec",
+    "first-light-on-the-lake-4k-preview": "52e338a12c305864a410b84c9ec6cf30d6e7ae38311f2fd77e7ea828b2bf1a8a",
+    "golden-hull-4k-preview": "7ed4bae97859aa1a4a1d8957460b0191716f24299246bc9190df7511d758b7c6",
 }
 
 
@@ -80,6 +82,8 @@ def expert_templates(work_dir, key=None):
                            and n["data"]["action"] == "Load")
                 reader["params"]["file"]["value"] = [source]
             return graph
+        # Only the card can use a smaller preview. The edit always needs the exact full-size original.
+        preview = local_image(f"{slug}-preview") or local_image(slug)
         cards.append(dict(id=slug, title=title, mode=mode, description=description, profileId=PROFILE,
-                          repo=REPOSITORY, revision=REVISION, preview=local_image(slug), source=source))
+                          repo=REPOSITORY, revision=REVISION, preview=preview, source=source))
     return cards if key is None else None

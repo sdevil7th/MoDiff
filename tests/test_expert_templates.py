@@ -56,6 +56,28 @@ def test_only_verified_local_source_is_bound(tmp_path, active, monkeypatch):
     assert not load_file()
 
 
+def test_small_card_preview_never_supplies_edit_pixels(tmp_path, active, monkeypatch):
+    slug = "first-light-on-the-lake-4k"
+    folder = tmp_path / "inputs" / "expert-templates"
+    folder.mkdir(parents=True)
+    preview = folder / f"{slug}-preview.png"
+    original = folder / f"{slug}.png"
+    monkeypatch.setitem(templates.PREVIEW_HASHES, slug + "-preview", sha256(b"small").hexdigest())
+    monkeypatch.setitem(templates.PREVIEW_HASHES, slug, sha256(b"large").hexdigest())
+    preview.write_bytes(b"small")
+    first, edit = templates.expert_templates(tmp_path)
+    assert first["preview"] == preview.relative_to(tmp_path).as_posix()
+    assert edit["source"] is None
+    original.write_bytes(b"large")
+    first, edit = templates.expert_templates(tmp_path)
+    assert first["preview"] != edit["source"] == original.relative_to(tmp_path).as_posix()
+    graph = templates.expert_templates(tmp_path, edit["id"])
+    reader, = (n["data"] for n in graph["nodes"] if n["data"]["action"] == "Load")
+    assert reader["params"]["file"]["value"] == [edit["source"]]
+    preview.write_bytes(b"unrelated")
+    assert templates.expert_templates(tmp_path)[0]["preview"] == edit["source"]
+
+
 def test_path_boundary_and_graph_integrity(tmp_path, active, monkeypatch):
     root = tmp_path / "examples"
     root.mkdir()
