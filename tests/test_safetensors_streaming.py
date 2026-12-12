@@ -24,6 +24,9 @@ def checkpoint(tmp_path):
     return snapshot, reference
 
 
+# Hosted Windows can terminate inside the resident BF16 Linear before
+# streaming starts. Compare both paths with the same portable CPU kernels.
+@pytest.mark.usefixtures("portable_cpu_bfloat16_math")
 def test_real_sharded_diffusers_stream_matches_resident_on_repeat(checkpoint):
     snapshot, reference = checkpoint
     model = load_streamed_component(
@@ -64,6 +67,7 @@ def test_streaming_rejects_shards_that_require_a_precision_conversion(checkpoint
     )
 
 
+@pytest.mark.usefixtures("portable_cpu_bfloat16_math")
 def test_hub_aliases_and_tied_transformers_parameters_survive_repeat(tmp_path):
     repo = tmp_path / "models--fixture--text"
     snapshot = repo / "snapshots" / ("2" * 40)
