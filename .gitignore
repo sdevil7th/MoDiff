@@ -50,6 +50,7 @@ data/*
 !data/diffusers-flux3-source-build.v1.json
 !data/diffusers-video-source-build.v1.json
 !data/diffusers-h3-image-source-build.v1.json
+!data/diffusers-ideogram46-source-build.v1.json
 !data/minimax-h3-image-modular-source.v1.json
 !data/minimax-h3-image-catalog-gate-review.v1.json
 !data/pika-h3-flex-workflow-contract.v1.json

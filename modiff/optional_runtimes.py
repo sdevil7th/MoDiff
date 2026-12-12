@@ -26,6 +26,7 @@ QUALIFICATION_WORKLOAD_CUDA_NF4 = "cuda-nf4-v1"
 DIFFUSERS_FLUX3_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1"
 DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID = "huggingface-diffusers-video-d0b9b1b"
 DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID = "huggingface-diffusers-h3-image-875373a"
+DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID = "huggingface-diffusers-ideogram46-7db8167"
 DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1-bitsandbytes-0.50.0"
 TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-peft-5.14.1-0.20.0"
 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0"
@@ -1778,8 +1779,9 @@ _DIFFUSERS_FLUX3_PROFILE = OptionalRuntimeProfile(
 )
 
 
-def _modular_diffusers_source_profile(profile_id, label, build_name, pipelines, components):
-    """Declare a pinned, separately qualified Modular Diffusers source distribution."""
+def _diffusers_source_profile(profile_id, label, build_name, pipelines, components, *,
+                              methods=(("load_components", ("names", "workflow")), ("__call__", ("state", "output")))):
+    """Declare the exact component classes and pipeline API a source provider must pass."""
     build_path = Path(__file__).resolve().parents[1] / "data" / build_name
     source_build = json.loads(build_path.read_text(encoding="utf-8"))
     symbols = (*pipelines, *components, "ModularPipeline", "ComponentsManager", "ComponentSpec")
@@ -1796,7 +1798,7 @@ def _modular_diffusers_source_profile(profile_id, label, build_name, pipelines, 
         required_diffusers_symbols=symbols,
         require_peft_backend=True,
         pipeline_adapter_symbols=pipelines,
-        pipeline_adapter_methods=(("load_components", ("names", "workflow")), ("__call__", ("state", "output"))),
+        pipeline_adapter_methods=methods,
         source_builds=(source_build,),
         excluded_qualification_symbols=("add_weighted_adapter",),
         provides_diffusers=True,
@@ -1807,19 +1809,31 @@ def _modular_diffusers_source_profile(profile_id, label, build_name, pipelines, 
     )
 
 
-_DIFFUSERS_VIDEO_PROFILE = _modular_diffusers_source_profile(
+_DIFFUSERS_VIDEO_PROFILE = _diffusers_source_profile(
     DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID,
     "Official Diffusers joint video source runtime",
     "diffusers-video-source-build.v1.json",
     ("MiniMaxH3ModularPipeline", "PikaH3FlexModularPipeline"),
     ("MiniMaxH3Scheduler", "MiniMaxH3Transformer3DModel", "AutoencoderKLMiniMaxH3", "AutoencoderKLMiniMaxH3Audio"),
 )
-_DIFFUSERS_H3_IMAGE_PROFILE = _modular_diffusers_source_profile(
+_DIFFUSERS_H3_IMAGE_PROFILE = _diffusers_source_profile(
     DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID,
     "Official Diffusers MiniMax H3 Image source runtime",
     "diffusers-h3-image-source-build.v1.json",
     ("MiniMaxH3ImageModularPipeline",),
     ("MiniMaxH3ImageBlocks", "MiniMaxH3Scheduler", "MiniMaxH3ImageTransformer2DModel", "AutoencoderKLMiniMaxH3Image"),
+)
+_DIFFUSERS_IDEOGRAM46_PROFILE = _diffusers_source_profile(
+    DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID,
+    "Official Diffusers Ideogram 4.6 source runtime",
+    "diffusers-ideogram46-source-build.v1.json",
+    ("Ideogram46Pipeline",),
+    ("Ideogram46Transformer2DModel", "AutoencoderKLFlux2", "FlowMatchEulerDiscreteScheduler"),
+    methods=(
+        ("encode_prompt", ("prompt", "reference_images", "grid_h", "grid_w")),
+        ("__call__", ("prompt", "reference_images", "height", "width", "num_inference_steps",
+                      "generator", "guidance_scale", "snapback", "callback_on_step_end")),
+    ),
 )
 
 
@@ -1837,6 +1851,7 @@ OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyTy
         _DIFFUSERS_FLUX3_PROFILE.id: _DIFFUSERS_FLUX3_PROFILE,
         _DIFFUSERS_VIDEO_PROFILE.id: _DIFFUSERS_VIDEO_PROFILE,
         _DIFFUSERS_H3_IMAGE_PROFILE.id: _DIFFUSERS_H3_IMAGE_PROFILE,
+        _DIFFUSERS_IDEOGRAM46_PROFILE.id: _DIFFUSERS_IDEOGRAM46_PROFILE,
     }
 )
 
