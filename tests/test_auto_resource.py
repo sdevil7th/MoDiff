@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 import json
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +44,7 @@ from modiff.diffusers_profiles import (  # noqa: E402
     WAN_T2V_1_3B_REPO,
 )
 from modiff.auto_resource import FLUX_DEV_FP8_REPO  # noqa: E402
+from modiff.optional_runtimes import TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID  # noqa: E402
 
 
 GIB = 1024**3
@@ -51,9 +53,16 @@ GIB = 1024**3
 class AutoResourcePlanTests(unittest.TestCase):
     def test_batch_optional_runtime_inspection_is_shared_but_not_cached_across_requests(self):
         payload = {"forms": [self._qwen_payload()["form"]] * 3, "hardwareOverride": self._hardware()}
+        auxiliary_profile = replace(
+            DIFFUSERS_EXECUTION_PROFILES["qwen-image:modular"],
+            optional_runtime_profiles=(TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID,),
+            optional_runtime_delivery="optional_overlay",
+            optional_runtime_platform_deliveries=(),
+        )
         with (
             tempfile.TemporaryDirectory() as directory,
             patch("modiff.diffusers_profiles.optional_runtime_target", return_value=("linux", "x86_64")),
+            patch("modiff.optional_runtime_execution.execution_profiles_for_execution", return_value=(auxiliary_profile,)),
             patch("modiff.optional_runtime_execution.public_optional_runtime_catalog", return_value={}) as catalog,
         ):
             first = build_auto_resource_plans(payload, runtime_fingerprint=self._runtime(), local_models=[], data_dir=directory)
@@ -64,11 +73,90 @@ class AutoResourcePlanTests(unittest.TestCase):
             build_auto_resource_plans(payload, runtime_fingerprint=self._runtime(), local_models=[], data_dir=directory)
             self.assertEqual(catalog.call_count, 2)
 
+    def test_base_workflow_does_not_inspect_optional_runtime_catalog(self):
+        payload = {"forms": [self._qwen_payload()["form"]] * 3, "hardwareOverride": self._hardware()}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("modiff.optional_runtime_execution.public_optional_runtime_catalog") as catalog,
+        ):
+            result = build_auto_resource_plans(payload, runtime_fingerprint=self._runtime(), local_models=[], data_dir=directory)
+        catalog.assert_not_called()
+        self.assertTrue(all(plan["optionalRuntimeRequirement"]["state"] == "base_satisfied" for plan in result["plans"]))
+
     def test_resource_history_uses_stable_resource_fingerprint(self):
         self.assertEqual(
             _runtime_key({"fingerprint": "execution", "resourceFingerprint": "resource"}),
             "resource",
         )
+
+    def test_ddpm_auto_uses_cached_resident_fp32_on_metal_only(self):
+        form = {"modelType": "DDPMPipeline", "mode": "unconditional_image"}
+        repo = "google/ddpm-cifar10-32"
+        mac = self._hardware(vram_gib=16, free_gib=10, system_ram_gib=16, platform="darwin")
+        mac["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=16 * GIB)
+        from modiff.model_artifact_catalog import require_catalog_revision
+        revision = require_catalog_revision(repo, model_type=form["modelType"])
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "hf-cache"
+            self._write_complete_snapshot(cache, repo, revision="f" * 40)
+            def inspect():
+                return self._plan({"form": form}, repos=[repo], hardware=mac, data_dir=directory)
+
+            self.assertFalse(inspect()["canAutoRun"])
+            self._write_complete_snapshot(cache, repo, revision=revision)
+            plan = inspect()
+            self.assertFalse(self._plan({"form": form}, repos=[repo], hardware=self._hardware(),
+                                        data_dir=directory)["canAutoRun"])
+        self.assertTrue(plan["canAutoRun"], plan.get("blockingReason"))
+        candidate = plan["selectedCandidate"]
+        self.assertEqual((candidate["dtype"], candidate["offloadMode"], candidate["quantizationMode"]),
+                         ("float32", "none", "none"))
+        self.assertNotIn("bf16", candidate["id"])
+        self.assertEqual(candidate["artifactStatus"]["revision"], revision)
+        self.assertEqual(candidate["requirements"]["minimum"]["systemRamBytes"], 16 * GIB)
+        self.assertGreater(candidate["requirements"]["minimum"]["vramBytes"], 0)
+        self.assertGreater(candidate["workingMemoryRequirements"]["systemRamBytes"], 0)
+        self.assertFalse(self._plan({"form": form}, hardware=mac)["canAutoRun"])
+        for other in ("DDIMPipeline", "ConsistencyModelPipeline"):
+            self.assertFalse(self._plan({"form": {**form, "modelType": other}}, repos=[repo], hardware=mac)["canAutoRun"])
+
+    def test_ddpm_workflow_admission_checks_shared_free_memory(self):
+        from modiff.model_artifact_catalog import require_catalog_revision
+        from modiff.workflow_auto_resource import build_workflow_auto_plan
+
+        repo = "google/ddpm-cifar10-32"
+        revision = require_catalog_revision(repo, model_type="DDPMPipeline")
+        settings = {"model_id": {"source": "hub", "value": repo}, "pipeline_class": "DDPMPipeline",
+                    "execution_profile_id": "ddpm-cifar10:direct", "revision": revision, "mode": "unconditional_image",
+                    "device": "mps:0", "dtype": "float32", "offload_mode": "none", "quantization_mode": "none"}
+        graph = {"paths": [["load", "sample"]], "nodes": {
+            "load": {"module": "modules.DiffusersImage", "action": "LoadPipeline",
+                     "params": {key: {"value": value} for key, value in settings.items()}},
+            "sample": {"module": "modules.DiffusersImage", "action": "UnconditionalGenerate",
+                       "params": {"pipeline": {"sourceId": "load", "sourceKey": "pipeline"},
+                                  "num_inference_steps": {"value": 1000}, "batch_size": {"value": 1}}},
+        }}
+        mac = self._hardware(vram_gib=16, free_gib=10, system_ram_gib=16, platform="darwin")
+        mac["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=16 * GIB)
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "hf-cache"
+            records = self._local_models(cache, repo)
+            self._write_complete_snapshot(cache, repo, revision=revision)
+
+            def plan():
+                return build_workflow_auto_plan(
+                    graph, runtime_fingerprint=self._runtime(), hardware=mac, local_models=records, data_dir=directory,
+                    plan_recipe=lambda payload, **kwargs: build_auto_resource_plan(
+                        {**payload, "hardwareOverride": mac}, **kwargs),
+                )
+
+            ready = plan()
+            self.assertTrue(ready["canAutoRun"], ready["issues"])
+            self.assertEqual(ready["loaders"][0]["settings"]["revision"], revision)
+            mac["systemMemory"]["availableBytes"] = GIB
+            held = plan()
+            self.assertFalse(held["canAutoRun"])
+            self.assertIn("Combined System RAM", " ".join(held["issues"]))
 
     def _qwen_payload(self):
         return {
@@ -262,6 +350,20 @@ class AutoResourcePlanTests(unittest.TestCase):
         self.assertEqual(status["missingFiles"], [])
         self.assertIn("direct weight files", status["reason"])
 
+    def test_metadata_only_snapshots_are_distinct_from_active_or_complete_downloads(self):
+        repo = "unit/inventory"
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as cache_dir:
+            snapshot = self._repo_cache_path(cache_dir, repo) / "snapshots" / revision
+            snapshot.mkdir(parents=True)
+            (snapshot / "model_index.json").write_text("{}", encoding="utf-8")
+            record = [{"id": repo, "cache_dir": cache_dir, "revisions": [{"hash": revision}]}]
+            self.assertTrue(artifact_cache_status(repo, record)["metadataOnly"])
+            self._write_active_download_marker(cache_dir, repo)
+            self.assertFalse(artifact_cache_status(repo, record)["metadataOnly"])
+            self._write_complete_snapshot(cache_dir, repo, revision)
+            self.assertTrue(artifact_cache_status(repo, record)["complete"])
+
     def test_artifact_cache_status_exposes_the_installed_revision_and_file_selection(self):
         repo = "unit/exact-selection"
         revision = "a" * 40
@@ -398,6 +500,22 @@ class AutoResourcePlanTests(unittest.TestCase):
                 active_download_repos=active_download_repos,
                 data_dir=temp_data_dir,
             )
+
+    def test_saved_optimization_cannot_reenable_fp8_disk_group(self):
+        def previously_selected(candidates, hardware):
+            for item in candidates:
+                item.update(quantizationMode="quanto_float8", quantizedComponents=["transformer"],
+                            offloadMode="group_disk", canAutoRun=True,
+                            proof={"status": "passed"})
+            return candidates
+
+        with patch("modiff.auto_resource._apply_catalog_hardware_support", side_effect=previously_selected):
+            plan = self._plan(self._qwen_payload(), hardware=self._hardware())
+        self.assertIsNone(plan["selectedCandidate"])
+        self.assertTrue(plan["candidates"])
+        for candidate in plan["candidates"]:
+            self.assertFalse(candidate["canAutoRun"])
+            self.assertIn("Quanto FP8", candidate["skipReason"])
 
     def test_qwen_on_constrained_cuda_prefers_prequantized_diffusers_artifact(self):
         plan = self._plan(
@@ -724,7 +842,7 @@ class AutoResourcePlanTests(unittest.TestCase):
                 {
                     "schemaVersion": 1,
                     "id": "qwen-image-edit:edit-image:v1",
-                    "contentHash": "studio-spec-v1-3bb31293",
+                    "contentHash": "studio-spec-v1-816ef0a1",
                     "executionProfileId": "qwen-edit:modular",
                 },
             )
@@ -799,7 +917,7 @@ class AutoResourcePlanTests(unittest.TestCase):
         self.assertEqual(plan["hardware"]["accelerator"]["kind"], "mps")
         self.assertIsNone(plan["hardware"]["accelerator"]["totalBytes"])
 
-    def test_z_image_auto_uses_intel_xpu_without_cuda_offload_hooks(self):
+    def test_z_image_on_xpu_keeps_cuda_only_residency_and_skips_cuda_offload_hooks(self):
         hardware = self._hardware(vram_gib=12, free_gib=10, system_ram_gib=32, platform="windows")
         hardware["accelerator"].update(
             {
@@ -816,10 +934,10 @@ class AutoResourcePlanTests(unittest.TestCase):
             hardware=hardware,
         )
 
-        self.assertEqual(plan["status"], "ready")
-        self.assertEqual(plan["compatibility"]["state"], "ready")
-        self.assertNotIn("Not suitable", plan["compatibility"]["summary"])
-        selected = plan["selectedCandidate"]
+        self.assertFalse(plan["canAutoRun"])
+        self.assertIsNone(plan["selectedCandidate"])
+        selected = plan["candidates"][0]
+        self.assertIn("CUDA accelerator required", selected["requirementsMissing"])
         self.assertEqual(selected["offloadMode"], "none")
         self.assertFalse(selected["autoOffload"])
         self.assertIsNone(selected["deviceMap"])
@@ -836,6 +954,35 @@ class AutoResourcePlanTests(unittest.TestCase):
                 "executionProfileId": "z-image:auto",
             },
         )
+
+    def test_mps_family_readiness_honors_the_same_full_residency_tier_as_the_graph(self):
+        from modiff.workflow_auto_resource import select_memory_requirement
+
+        family = "StableDiffusionXLModularPipeline"
+        for mode in ("text_to_image", "edit_image", "inpaint"):
+            envelope = _auto_requirements_for_pair(family, mode)
+            tier = select_memory_requirement(envelope, "none")
+            for gib in (16, 64):
+                with self.subTest(mode=mode, unified_gib=gib):
+                    hardware = self._hardware(vram_gib=gib, free_gib=gib-4, system_ram_gib=gib, platform="darwin")
+                    hardware["accelerator"].update(kind="mps", memoryKind="unified", accessibleTotalBytes=gib * GIB)
+                    plan = self._plan({"form": {"modelType": family, "mode": mode}},
+                                      repos=[envelope["defaultRepo"]], hardware=hardware)
+                    missing = _requirements_missing_for_dict(hardware, tier, offload_mode="none")
+                    candidate = next(item for item in plan["candidates"] if item["offloadMode"] == "none")
+                    self.assertEqual(candidate["requirementsMissing"], missing)
+                    self.assertEqual(plan["canAutoRun"], not missing)
+                    self.assertEqual(plan["canAutoRun"], gib == 64)
+
+    def test_empty_placement_tier_cannot_override_declared_full_residency(self):
+        from modiff.workflow_auto_resource import select_memory_requirement
+
+        minimum, native, override = ({"vramBytes": value} for value in (0, 32 * GIB, 24 * GIB))
+        envelope = {"minimum": minimum, "fullResidency": native, "offloadRequirements": {"none": {}}}
+        self.assertEqual(select_memory_requirement(envelope, "none"), native)
+        self.assertEqual(select_memory_requirement(envelope, "model_cpu"), minimum)
+        envelope["offloadRequirements"]["none"] = override
+        self.assertEqual(select_memory_requirement(envelope, "none"), override)
 
     def test_qwen_official_bf16_is_not_auto_ready_on_constrained_cuda_without_prequantized_artifact(self):
         plan = self._plan(
@@ -955,6 +1102,96 @@ class AutoResourcePlanTests(unittest.TestCase):
             self.assertEqual(selected["offloadMode"], "none")
             self.assertEqual(selected["deviceMap"], "cuda")
             self.assertEqual(selected["studioExecutionSpecContract"]["executionProfileId"], "qwen-edit-plus:modular")
+
+    def test_cached_full_residency_does_not_require_unselected_offload_disk_space(self):
+        cases = (
+            ("QwenImageEditPlusModularPipeline", "edit_image"),
+            ("QwenImageEditPlusModularPipeline", "multi_image_reference_edit"),
+            ("QwenImageLayeredModularPipeline", "layer_decomposition"),
+        )
+        for model_type, mode in cases:
+            with self.subTest(model_type=model_type, mode=mode):
+                requirements = AUTO_MODEL_REQUIREMENTS[model_type]
+                self.assertGreater(requirements["minimum"]["diskFreeBytes"], GIB)
+                self.assertNotIn("diskFreeBytes", requirements["fullResidency"])
+                plan = self._plan(
+                    {"form": {"modelType": model_type, "mode": mode}},
+                    runtime=self._runtime(vram_gib=192, free_gib=180),
+                    repos=[requirements["defaultRepo"]],
+                    hardware=self._hardware(
+                        vram_gib=192, free_gib=180, system_ram_gib=240, disk_free_gib=1,
+                    ),
+                )
+
+                self.assertEqual(plan["status"], "ready")
+                selected = plan["selectedCandidate"]
+                self.assertEqual(selected["offloadMode"], "none")
+                self.assertEqual(selected["requirementsMissing"], [])
+                self.assertTrue(selected["artifactStatus"]["complete"])
+
+    def test_full_residency_keeps_explicit_none_offload_disk_requirement(self):
+        model_type = "QwenImageEditPlusModularPipeline"
+        requirements = AUTO_MODEL_REQUIREMENTS[model_type]
+        declared = {
+            **requirements,
+            "offloadRequirements": {
+                "none": {**requirements["fullResidency"], "diskFreeBytes": 2 * GIB},
+            },
+        }
+        with patch.dict(AUTO_MODEL_REQUIREMENTS, {model_type: declared}):
+            plan = self._plan(
+                {"form": {"modelType": model_type, "mode": "edit_image"}},
+                runtime=self._runtime(vram_gib=192, free_gib=180),
+                repos=[requirements["defaultRepo"]],
+                hardware=self._hardware(
+                    vram_gib=192, free_gib=180, system_ram_gib=240, disk_free_gib=1,
+                ),
+            )
+
+        self.assertNotEqual(plan["status"], "ready")
+        candidate = plan["candidates"][0]
+        self.assertEqual(candidate["offloadMode"], "none")
+        self.assertIn("Offload disk requires at least 2 GiB free", candidate["requirementsMissing"])
+
+    def test_disk_offload_still_requires_free_space_for_installed_weights(self):
+        model_type = "QwenImageEditPlusModularPipeline"
+        requirements = AUTO_MODEL_REQUIREMENTS[model_type]
+        declared = {**requirements, "supportedOffloadModes": ["none", "group_disk"]}
+        with patch.dict(AUTO_MODEL_REQUIREMENTS, {model_type: declared}):
+            plan = self._plan(
+                {"form": {"modelType": model_type, "mode": "edit_image"}},
+                runtime=self._runtime(vram_gib=24, free_gib=22),
+                repos=[requirements["defaultRepo"]],
+                hardware=self._hardware(
+                    vram_gib=24, free_gib=22, system_ram_gib=96, disk_free_gib=1,
+                ),
+            )
+
+        self.assertNotEqual(plan["status"], "ready")
+        candidate = plan["candidates"][0]
+        self.assertEqual(candidate["offloadMode"], "group_disk")
+        self.assertIn("Offload disk requires at least 35 GiB free", candidate["requirementsMissing"])
+
+    def test_full_residency_with_low_disk_does_not_make_missing_artifacts_runnable(self):
+        model_type = "QwenImageEditPlusModularPipeline"
+        repo = AUTO_MODEL_REQUIREMENTS[model_type]["defaultRepo"]
+        for incomplete in (False, True):
+            with self.subTest(incomplete_cached_snapshot=incomplete):
+                plan = self._plan(
+                    {"form": {"modelType": model_type, "mode": "edit_image"}},
+                    runtime=self._runtime(vram_gib=192, free_gib=180),
+                    repos=[repo] if incomplete else [],
+                    incomplete_repos=[repo] if incomplete else [],
+                    hardware=self._hardware(
+                        vram_gib=192, free_gib=180, system_ram_gib=240, disk_free_gib=1,
+                    ),
+                )
+
+                self.assertNotEqual(plan["status"], "ready")
+                self.assertIsNone(plan["selectedCandidate"])
+                candidate = plan["candidates"][0]
+                self.assertEqual(candidate["offloadMode"], "none")
+                self.assertFalse(candidate["artifactStatus"]["complete"])
 
     def test_qwen_control_uses_native_residency_on_98_gib(self):
         plan = self._plan(
@@ -1133,7 +1370,8 @@ class AutoResourcePlanTests(unittest.TestCase):
                     )
             checked.append(key)
 
-        self.assertEqual(set(checked), set(AUTO_MODEL_REQUIREMENTS))
+        self.assertEqual(set(checked), set(AUTO_MODEL_REQUIREMENTS) - {"DDPMPipeline"})
+        self.assertEqual(AUTO_MODEL_REQUIREMENTS["DDPMPipeline"]["supportedOffloadModes"], ["none"])
 
     def test_exact_local_success_can_override_a_stale_static_vram_floor_when_observed_peaks_fit(self):
         with tempfile.TemporaryDirectory() as data_dir:
@@ -1867,6 +2105,7 @@ class AutoResourcePlanTests(unittest.TestCase):
 
     def test_each_current_studio_model_has_requirements_metadata(self):
         expected = {
+            "DDPMPipeline",
             "ZImageModularPipeline",
             "ZImageModularPipeline:modular_text_to_image",
             "ZImageModularPipeline:modular_image_to_image",
@@ -1904,6 +2143,10 @@ class AutoResourcePlanTests(unittest.TestCase):
             "FluxCannyPipeline",
             "FluxReduxPipeline",
             "StableDiffusionXLModularPipeline",
+            "Flux3ModularPipeline:text_to_image",
+            "Flux3ModularPipeline:edit_image",
+            "Flux3DistilledModularPipeline:text_to_image",
+            "Flux3DistilledModularPipeline:edit_image",
         }
         self.assertEqual(expected, set(AUTO_MODEL_REQUIREMENTS))
         for key in expected:
@@ -1938,6 +2181,8 @@ class AutoResourcePlanTests(unittest.TestCase):
                         for profile in DIFFUSERS_EXECUTION_PROFILES.values()
                         if not profile.operation_recipe
                         and profile.model_type == model_type and mode in profile.modes
+                        and (requirements.get('declaredExecutionProfileIds') is None
+                             or profile.id in requirements['declaredExecutionProfileIds'])
                     ]
                     self.assertEqual(len(profiles), 1)
                     profile = profiles[0]
@@ -2127,6 +2372,120 @@ class AutoResourcePlanTests(unittest.TestCase):
                         self.assertTrue(plan["candidates"])
                         self.assertEqual(plan["hardware"]["platform"], platform_name)
                         self.assertTrue(all(candidate["quantizationMode"] == "none" for candidate in plan["candidates"]))
+
+    def test_windows_bq4_auto_refuses_all_placements_despite_installed_runtime(self):
+        runtime = self._runtime(vram_gib=16, free_gib=15)
+        runtime["packages"]["bitsandbytes"] = "0.50.0"
+        runtime["capabilities"] = {"bitsandbytes": {"availableForExecution": True}}
+        hardware = self._hardware(vram_gib=16, free_gib=15, system_ram_gib=32, platform="windows")
+        plan = self._plan(self._qwen_payload(), runtime=runtime,
+                          repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO], hardware=hardware)
+        candidates = [item for item in plan["candidates"]
+                      if item["resolvedArtifact"] == QWEN_IMAGE_2512_PREQUANTIZED_REPO]
+        self.assertEqual(len(candidates), 3)
+        self.assertEqual({item["offloadMode"] for item in candidates},
+                         {"model_cpu", "sequential_cpu", "group_disk"})
+        self.assertIsNone(plan["selectedCandidate"])
+        for item in candidates:
+            with self.subTest(candidate=item["id"]):
+                self.assertFalse(item["canAutoRun"])
+                self.assertEqual(item["proof"]["status"], "known_bad")
+                self.assertIn("Artifact does not support windows", item["requirementsMissing"])
+
+    def test_windows_bq4_platform_refusal_survives_history_and_placement_override(self):
+        runtime = self._runtime(vram_gib=16, free_gib=15)
+        runtime["packages"]["bitsandbytes"] = "0.50.0"
+        hardware = self._hardware(vram_gib=16, free_gib=15, system_ram_gib=32, platform="windows")
+        with tempfile.TemporaryDirectory() as directory:
+            first = self._plan(self._qwen_payload(), runtime=runtime,
+                               repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO],
+                               hardware=hardware, data_dir=directory)
+            for item in first["candidates"]:
+                if item["resolvedArtifact"] == QWEN_IMAGE_2512_PREQUANTIZED_REPO:
+                    self.assertIsNotNone(record_auto_resource_success(
+                        directory, runtime_fingerprint={"resourceFingerprint": hardware["runtimeFingerprint"]},
+                        runtime_hints={"resourceMode": "auto", "autoResourcePlan": item},
+                        measurement={"peakAllocatedBytes": GIB, "processRssBytes": GIB}))
+            with patch("modiff.auto_resource.qualified_auto_overrides",
+                       return_value={"offloadMode": "model_cpu", "attentionBackend": "sdpa"}):
+                replay = self._plan(self._qwen_payload(), runtime=runtime,
+                                    repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO],
+                                    hardware=hardware, data_dir=directory)
+        for item in replay["candidates"]:
+            if item["resolvedArtifact"] == QWEN_IMAGE_2512_PREQUANTIZED_REPO:
+                with self.subTest(candidate=item["id"]):
+                    self.assertIsNotNone(item["successHistory"])
+                    self.assertFalse(item["canAutoRun"])
+                    self.assertEqual(item["proof"]["status"], "known_bad")
+                    self.assertIn("Artifact does not support windows", item["requirementsMissing"])
+
+    def test_bq4_linux_reference_behavior_and_expert_pin_are_preserved(self):
+        from modiff.model_artifact_catalog import catalog_repository_pin
+        plan = self._plan(self._qwen_payload(),
+                          repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO],
+                          hardware=self._hardware(vram_gib=16, free_gib=15, platform="linux"))
+        candidates = [item for item in plan["candidates"]
+                      if item["resolvedArtifact"] == QWEN_IMAGE_2512_PREQUANTIZED_REPO]
+        self.assertEqual(len(candidates), 3)
+        self.assertTrue(all(item["canAutoRun"] for item in candidates))
+        self.assertEqual(plan["selectedCandidate"]["resolvedArtifact"], QWEN_IMAGE_2512_PREQUANTIZED_REPO)
+        pin = catalog_repository_pin(QWEN_IMAGE_2512_PREQUANTIZED_REPO)
+        self.assertEqual(pin["revision"], "f50b8c24fe21e9265509b15113b7cca82d0a4443")
+        self.assertEqual(pin["format"], "diffusers-bnb")
+
+    def test_windows_bq4_stored_optimization_cannot_overwrite_platform_governance(self):
+        with patch("modiff.auto_resource.qualified_auto_overrides", return_value={
+                "offloadMode": "group_disk", "requirementsMissing": [],
+                "canAutoRun": True, "readiness": "ready", "healthBadge": "Ran here",
+                "proof": {"status": "live_proven", "source": "stored-selection"},
+                "artifact": Z_IMAGE_REPO, "modelType": "ZImageModularPipeline"}):
+            plan = self._plan(self._qwen_payload(),
+                              repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO],
+                              hardware=self._hardware(vram_gib=16, free_gib=15, platform="windows"))
+        for item in plan["candidates"]:
+            if item["resolvedArtifact"] == QWEN_IMAGE_2512_PREQUANTIZED_REPO:
+                with self.subTest(candidate=item["id"]):
+                    self.assertFalse(item["canAutoRun"])
+                    self.assertEqual(item["proof"]["status"], "known_bad")
+                    self.assertIn("Artifact does not support windows", item["requirementsMissing"])
+
+    def test_windows_platform_declaration_does_not_change_native_z_admission(self):
+        from copy import deepcopy
+        from modiff.auto_resource import _apply_catalog_hardware_support
+        candidate = {"modelType": "ZImageModularPipeline", "artifact": Z_IMAGE_REPO,
+                     "exactPairDeclared": True, "canAutoRun": True,
+                     "proof": {"status": "declared_safe"}, "requirementsMissing": []}
+        self.assertEqual(_apply_catalog_hardware_support([deepcopy(candidate)],
+                         self._hardware(platform="windows")), [candidate])
+
+    def test_windows_bq4_other_bnb_routes_are_not_new_auto_grants(self):
+        runtime = self._runtime(vram_gib=16, free_gib=15)
+        runtime["packages"]["bitsandbytes"] = "0.50.0"
+        hardware = self._hardware(vram_gib=16, free_gib=15, system_ram_gib=32, platform="windows")
+        plan = self._plan(self._qwen_payload(), runtime=runtime,
+                          repos=[QWEN_IMAGE_2512_REPO], hardware=hardware)
+        manual = next(item for item in plan["candidates"]
+                      if item["id"] == "qwen-t2i-official-transformer-bnb4-manual")
+        self.assertFalse(manual["canAutoRun"])
+        self.assertEqual(manual["proof"]["status"], "manual_only")
+        edit = self._plan({"form": {"modelType": "QwenImageEditModularPipeline",
+                                   "mode": "edit_image",
+                                   "confirmedCommunityArtifact": QWEN_IMAGE_EDIT_PREQUANTIZED_REPO}},
+                          runtime=runtime, repos=[QWEN_IMAGE_EDIT_PREQUANTIZED_REPO], hardware=hardware)
+        community = next(item for item in edit["candidates"]
+                         if item["resolvedArtifact"] == QWEN_IMAGE_EDIT_PREQUANTIZED_REPO)
+        self.assertFalse(community["profileArtifactCompatible"])
+        self.assertFalse(community["canAutoRun"])
+        self.assertEqual(community["proof"]["status"], "manual_only")
+
+    def test_windows_bq4_existing_admitted_tuning_is_preserved(self):
+        with patch("modiff.auto_resource.qualified_auto_overrides",
+                   return_value={"attentionBackend": "sdpa", "regionalCompile": True}):
+            plan = self._plan(self._qwen_payload(), repos=[QWEN_IMAGE_2512_PREQUANTIZED_REPO],
+                              hardware=self._hardware(vram_gib=16, free_gib=15, platform="linux"))
+        self.assertEqual(plan["selectedCandidate"]["attentionBackend"], "sdpa")
+        self.assertIs(plan["selectedCandidate"]["regionalCompile"], True)
+        self.assertTrue(plan["selectedCandidate"]["canAutoRun"])
 
 
 if __name__ == "__main__":

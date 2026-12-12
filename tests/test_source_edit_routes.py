@@ -1,0 +1,109 @@
+"""Exercise the editor over HTTP with work and data on separate managed roots."""
+
+import asyncio
+import base64
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+from modiff.server import WebServer
+
+
+class SourceEditRoutes(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        work = Path(tmp) / "work"
+        self.data = Path(tmp) / "data"
+        work.mkdir()
+        self.data.mkdir()
+        server = WebServer(modules={}, work_dir=str(work), data_dir=str(self.data))
+        self.http = await self.enterAsyncContext(TestClient(TestServer(server.app)))
+
+    async def test_preview_apply_reopen_and_read_without_the_editor(self):
+        img = Image.new("RGB", (73, 29), "#b68a4e")
+        img.save(self.data / "scene.png")
+        body = {"source": "@data/scene.png", "recipe": {"kind": "image", "version": 1, "guide": "outline"}}
+        preview = await self.http.post("/media/source-preview", json=body)
+        self.assertEqual(preview.status, 200)
+        data = await preview.json()
+        thumbnail = Image.open(io.BytesIO(base64.b64decode(data["views"]["image"].split(",")[1])))
+        self.assertEqual(thumbnail.size, (73, 29))
+        self.assertFalse((self.data / "source-edits").exists())
+        apply = await self.http.post("/media/source-edit", json=body)
+        self.assertEqual(apply.status, 200)
+        rev = await apply.json()
+        reopen = await self.http.get("/media/source-edit", params={"file": rev["file"]})
+        self.assertEqual((await reopen.json())["revision"], rev)
+        backup = await self.http.get("/media/source-backup", params={"file": rev["file"]})
+        self.assertEqual(backup.status, 200)
+        self.assertIn("attachment", backup.headers["Content-Disposition"])
+        restored = await self.http.post("/media/source-restore?kinds=image", data=await backup.read())
+        self.assertEqual(restored.status, 200)
+        self.assertEqual(await restored.json(), {"file": rev["file"]})
+        media = await self.http.get("/file", params={"file": rev["file"]})
+        with Image.open(io.BytesIO(await media.read())) as pixels:
+            self.assertEqual(pixels.getpixel((72, 28)), (182, 138, 78, 255))
+
+    async def test_invalid_requests_leave_no_edit(self):
+        denied = await self.http.get("/media/timeline", params={"file": "@data/../invalid.wav"})
+        self.assertEqual(denied.status, 403)
+        malformed = await self.http.post("/media/source-edit", json={"recipe": []})
+        self.assertEqual(malformed.status, 422)
+        large = await self.http.post("/media/source-edit", data=b" " * 2_000_001)
+        self.assertEqual(large.status, 413)
+        self.assertFalse((self.data / "source-edits").exists())
+
+    async def test_disconnect_stops_the_codec_and_discards_the_incomplete_revision(self):
+        from modiff.source_edit_worker import run_source_codec
+
+        (self.data / "test.wav").write_bytes(b"test source")
+        started = threading.Event()
+        finished = threading.Event()
+        children = []
+        popen = subprocess.Popen
+
+        def capture(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            children.append(child)
+            started.set()
+            return child
+
+        def slow_edit(*args):
+            try:
+                run_source_codec([sys.executable, "-c", "import time; time.sleep(30)"], timeout=35)
+            finally:
+                finished.set()
+
+        # Go through the real HTTP transport; aborting it is how closing the
+        # dialog signals a cancellation, even while its response is pending.
+        with (
+            patch("modiff.source_edits._timed_output", slow_edit),
+            patch("modiff.source_edit_worker.subprocess.Popen", side_effect=capture),
+        ):
+            _, writer = await asyncio.open_connection(self.http.server.host, self.http.server.port)
+            try:
+                body = json.dumps({"source": "@data/test.wav", "recipe": {"version": 1, "kind": "audio"}}).encode()
+                writer.write(
+                    f"POST /media/source-edit HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                await writer.drain()
+                self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            self.assertTrue(await asyncio.to_thread(finished.wait, 5))
+        self.assertIsNotNone(children[0].poll())
+        async with asyncio.timeout(5):
+            while list((self.data / "source-edits").iterdir()):
+                await asyncio.sleep(0.01)
+        self.assertFalse(any((self.data / "source-originals").iterdir()))

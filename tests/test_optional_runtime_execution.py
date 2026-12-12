@@ -16,6 +16,7 @@ from modiff.diffusers_profiles import (
     FLUX_KONTEXT_NVFP4_REPO,
     OPTIONAL_RUNTIME_DELIVERY_BASE,
     OPTIONAL_RUNTIME_DELIVERY_OVERLAY,
+    OPTIONAL_RUNTIME_PLATFORM_DELIVERIES,
     execution_profiles_for_execution,
     optional_runtime_requirement_for_profiles as declarative_requirement,
     resolve_execution_profiles_for_loader,
@@ -36,6 +37,7 @@ from modiff.optional_runtimes import (
     public_optional_runtime_profiles,
     optional_runtime_target,
 )
+from modiff.cosmos_safety_contract import COSMOS_SAFETY_RUNTIME_PROFILE_ID
 from modiff.server import WebServer
 
 
@@ -120,6 +122,8 @@ def runtime_catalog(
                 "overlayStatus": overlay_status,
                 "contractState": "qualified" if qualified else "candidate_unqualified",
                 "cutoverReady": qualified,
+                # This helper explicitly models historical optional delivery.
+                "baseIncluded": False,
             }
         ],
         "overlay": {"processLoadStatus": process_status},
@@ -129,6 +133,8 @@ def runtime_catalog(
 @contextmanager
 def overlay_delivery(profile_id=EXECUTION_PROFILE_ID, **changes):
     original = DIFFUSERS_EXECUTION_PROFILES[profile_id]
+    changes.setdefault("optional_runtime_profiles", original.optional_runtime_profiles or (TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID,))
+    changes.setdefault("optional_runtime_platform_deliveries", OPTIONAL_RUNTIME_PLATFORM_DELIVERIES)
     updated = replace(
         original,
         optional_runtime_delivery=OPTIONAL_RUNTIME_DELIVERY_OVERLAY,
@@ -170,6 +176,28 @@ def isolate_linux_runtime_fixture(test_case):
         patcher = mock.patch(f"{module}.optional_runtime_target", side_effect=target)
         patcher.start()
         test_case.addCleanup(patcher.stop)
+    # Overlay protocol/security tests explicitly model the historical core
+    # overlay as an opt-in fixture. Actual production model profiles remain
+    # base-delivered; the production policy and atomic registry cases below
+    # exercise those declarations without this fixture.
+    if test_case._testMethodName not in {
+        "test_every_current_profile_has_explicit_platform_scoped_delivery",
+        "test_exact_pair_registry_has_atomic_optional_delivery",
+    }:
+        fixtures = {
+            key: replace(profile, optional_runtime_profiles=(TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID,),
+                         optional_runtime_delivery=OPTIONAL_RUNTIME_DELIVERY_OVERLAY,
+                         optional_runtime_platform_deliveries=OPTIONAL_RUNTIME_PLATFORM_DELIVERIES)
+            for key, profile in DIFFUSERS_EXECUTION_PROFILES.items()
+            if profile.optional_runtime_delivery == OPTIONAL_RUNTIME_DELIVERY_BASE
+            and profile.execution_path not in {
+                "builtin-audio-operation", "builtin-data-operation", "builtin-image-operation", "builtin-video-operation",
+                "spandrel-video-upscale", "spandrel-image-upscale",
+            }
+        }
+        patcher = mock.patch.dict(DIFFUSERS_EXECUTION_PROFILES, fixtures)
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
 
 
 class OptionalRuntimeRequirementTests(unittest.TestCase):
@@ -196,17 +224,6 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
         for profile in DIFFUSERS_EXECUTION_PROFILES.values():
             with self.subTest(profile=profile.id):
                 if profile.optional_runtime_delivery == OPTIONAL_RUNTIME_DELIVERY_BASE:
-                    self.assertIn(
-                        profile.id,
-                        {
-                            BUILTIN_AUDIO_PROFILE_ID,
-                            BUILTIN_DATA_PROFILE_ID,
-                            BUILTIN_IMAGE_PROFILE_ID,
-                            BUILTIN_VIDEO_PROFILE_ID,
-                            SPANDREL_IMAGE_UPSCALE_PROFILE_ID,
-                            SPANDREL_VIDEO_UPSCALE_PROFILE_ID,
-                        },
-                    )
                     self.assertEqual(profile.optional_runtime_profiles, ())
                     self.assertEqual(profile.optional_runtime_platform_deliveries, ())
                     requirement = profile.to_public_dict()["optionalRuntimeRequirement"]
@@ -233,6 +250,37 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
                         self.assertEqual(targeted, requirement)
                     continue
                 self.assertEqual(profile.optional_runtime_delivery, OPTIONAL_RUNTIME_DELIVERY_OVERLAY)
+                if profile.required_diffusers_provider is not None:
+                    self.assertEqual(len(profile.optional_runtime_platform_deliveries), 6)
+                    for platform_name, machine, _delivery in OPTIONAL_RUNTIME_PLATFORM_DELIVERIES:
+                        targeted = declarative_requirement(
+                            (profile,), platform_name=platform_name, machine=machine)
+                        self.assertEqual(set(targeted), expected_keys)
+                        self.assertEqual(targeted["delivery"], "optional_overlay")
+                        self.assertTrue(targeted["requiredNow"])
+                        self.assertEqual(targeted["profileIds"], [profile.required_diffusers_provider])
+                        self.assertEqual(targeted["executionProfileIds"], [profile.id])
+                        self.assertEqual(targeted["state"], "unavailable")
+                        self.assertEqual(targeted["reason"], "optional_runtime_status_required")
+                    continue
+                if profile.optional_runtime_profiles == (COSMOS_SAFETY_RUNTIME_PROFILE_ID,):
+                    self.assertEqual(len(profile.optional_runtime_platform_deliveries), 6)
+                    for platform_name, machine in (
+                        ("linux", "x86_64"), ("windows", "x86_64"),
+                        ("linux", "arm64"), ("windows", "arm64"),
+                        ("macos", "x86_64"), ("macos", "arm64"),
+                    ):
+                        targeted = declarative_requirement(
+                            (profile,), platform_name=platform_name, machine=machine,
+                        )
+                        self.assertEqual(set(targeted), expected_keys)
+                        self.assertEqual(targeted["delivery"], "optional_overlay")
+                        self.assertTrue(targeted["requiredNow"])
+                        self.assertEqual(targeted["profileIds"], [COSMOS_SAFETY_RUNTIME_PROFILE_ID])
+                        self.assertEqual(targeted["executionProfileIds"], [profile.id])
+                        self.assertEqual(targeted["state"], "unavailable")
+                        self.assertEqual(targeted["reason"], "optional_runtime_status_required")
+                    continue
                 if profile.id == "qwen-image-21:direct":
                     self.assertEqual(profile.optional_runtime_platform_deliveries, ())
                     for platform_name in ("linux", "windows", "macos"):
@@ -339,8 +387,20 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
         resolver.assert_not_called()
 
     def test_exact_pair_registry_has_atomic_optional_delivery(self):
+        from modiff.studio_execution_specs import studio_public_authoring_replacements
+        replaced = studio_public_authoring_replacements()
         pairs = {}
         for profile in DIFFUSERS_EXECUTION_PROFILES.values():
+            if profile.id in replaced:
+                # Explicit persisted identities keep their original contract;
+                # implicit pair selection uses the declared public replacement.
+                selected, reason = resolve_execution_profiles_for_loader(
+                    profile.loader_module, profile.loader_action,
+                    {"execution_profile_id": profile.id, "model_type": profile.model_type,
+                     "repo_id": {"source": "hub", "value": profile.default_repo}})
+                self.assertIsNone(reason)
+                self.assertEqual(selected, (profile,))
+                continue
             if profile.operation_recipe:
                 # Recipes carry their own atomic dependency declaration, but
                 # are not additional legacy Auto model/task owners.
@@ -819,95 +879,26 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
         self.assertEqual(requirement["state"], "active")
         self.assertEqual(requirement["executionProfileIds"], ["wav2vec2-base-960h:ctc-direct"])
 
-    def test_gallery_media_nodes_require_the_exact_app_owned_codec_overlay(self):
-        for action in ("EdgePreprocessor", "ObjectMaskPropagate"):
-            graph = {
-                "nodes": {
-                    "media": {
-                        "module": "modules.VideoConditioning",
-                        "action": action,
-                        "params": {},
-                    }
-                },
-                "paths": [["media"]],
-            }
-            with self.subTest(action=action):
-                requirement = graph_optional_runtime_requirement(
-                    graph,
-                    catalog_resolver=lambda: runtime_catalog(
-                        profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-                    ),
-                )
-                self.assertTrue(requirement["requiredNow"])
-                self.assertEqual(requirement["state"], "missing")
-                self.assertEqual(
-                    requirement["profileIds"],
-                    [GALLERY_MEDIA_RUNTIME_PROFILE_ID],
-                )
-                self.assertEqual(
-                    requirement["executionProfileIds"],
-                    ["video-conditioning:gallery-media"],
-                )
+    def test_base_media_operations_do_not_request_an_overlay(self):
+        cases = [
+            ("modules.VideoConditioning", action, {})
+            for action in ("EdgePreprocessor", "ClipEdgePreprocessor", "ObjectMaskPropagate")
+        ] + [
+            ("modules.DiffusersVideo", action, {"mode": {"value": mode}})
+            for action in ("GenerateVideoAudio", "GenerateLTX2")
+            for mode in ("image_to_video", "reference_to_video", "text_to_video")
+        ]
+        for module, action, params in cases:
+            with self.subTest(module=module, action=action, params=params):
+                catalog = mock.Mock(side_effect=AssertionError("Core media must work on a fresh install"))
+                graph = {"nodes": {"media": {"module": module, "action": action, "params": params}},
+                         "paths": [["media"]]}
+                requirement = graph_optional_runtime_requirement(graph, catalog_resolver=catalog)
+                self.assertFalse(requirement["requiredNow"])
+                self.assertEqual(requirement["state"], "base_satisfied")
+                catalog.assert_not_called()
 
-    def test_ltx2_image_conditioning_requires_pyav_but_text_generation_does_not(self):
-        def graph_for(mode):
-            return {
-                "nodes": {
-                    "generate": {
-                        "module": "modules.DiffusersVideo",
-                        "action": "GenerateVideoAudio",
-                        "params": {"mode": {"value": mode}},
-                    }
-                },
-                "paths": [["generate"]],
-            }
-
-        image_requirement = graph_optional_runtime_requirement(
-            graph_for("image_to_video"),
-            catalog_resolver=lambda: runtime_catalog(
-                profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-            ),
-        )
-        reference_requirement = graph_optional_runtime_requirement(
-            graph_for("reference_to_video"),
-            catalog_resolver=lambda: runtime_catalog(
-                profile_id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-            ),
-        )
-        text_requirement = graph_optional_runtime_requirement(
-            graph_for("text_to_video"),
-            catalog_resolver=mock.Mock(side_effect=AssertionError("text generation must not require PyAV")),
-        )
-
-        for requirement in (image_requirement, reference_requirement):
-            self.assertTrue(requirement["requiredNow"])
-            self.assertEqual(requirement["state"], "missing")
-            self.assertEqual(requirement["profileIds"], [GALLERY_MEDIA_RUNTIME_PROFILE_ID])
-            self.assertEqual(requirement["executionProfileIds"], ["ltx2:image-conditioning-media"])
-        self.assertFalse(text_requirement["requiredNow"])
-        self.assertEqual(text_requirement["state"], "base_satisfied")
-
-    def test_gallery_media_worker_check_rejects_wrong_active_overlay(self):
-        with mock.patch.dict(
-            os.environ,
-            {"MODIFF_RUNTIME_OVERLAY_STATUS": "active"},
-        ):
-            requirement = loader_optional_runtime_requirement(
-                "modules.VideoConditioning",
-                "EdgePreprocessor",
-                {},
-                catalog_resolver=lambda: runtime_catalog(
-                    "present_unqualified",
-                    process_status="active",
-                    overlay_status="active",
-                    qualified=True,
-                    profile_id=TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
-                ),
-            )
-        self.assertEqual(requirement["state"], "unavailable")
-        self.assertEqual(requirement["reason"], "optional_runtime_profile_unknown")
-
-    def test_composite_gallery_overlay_satisfies_loader_and_media_checks(self):
+    def test_legacy_composite_overlay_still_satisfies_the_loader_with_base_media(self):
         gallery_contract = OPTIONAL_RUNTIME_PROFILES[
             GALLERY_MEDIA_RUNTIME_PROFILE_ID
         ]
@@ -951,7 +942,6 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
             requirement["profileIds"],
             [
                 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
-                GALLERY_MEDIA_RUNTIME_PROFILE_ID,
             ],
         )
 
@@ -1651,6 +1641,14 @@ class OptionalRuntimeExecutionServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("C:\\private", serialized)
 
     async def test_model_capabilities_enrich_nested_active_state_with_one_catalog_snapshot(self):
+        from modules import MODULE_MAP
+        # Conditional authoring requires genuine registered loader/adapter schemas,
+        # even when this fixture isolates optional-runtime observations.
+        registry = {module: {action: MODULE_MAP[module][action]} for module, action in (
+            ("modules.ModularDiffusers", "ModelsLoader"), ("modules.DiffusersImage", "LoadPipeline"),
+            ("modules.DiffusersAudio", "LoadAdapter"),
+        )}
+        self.server.modules = registry
         active = runtime_catalog(
             "present_unqualified",
             process_status="active",
@@ -1693,6 +1691,23 @@ class OptionalRuntimeExecutionServerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(root_profile["optionalRuntimeRequirement"]["state"], "active")
         catalog.assert_called_once_with()
+
+    async def test_listgraphs_missing_optional_directory_is_an_empty_library(self):
+        graph_dir = Path(self.temporary.name) / "graphs"
+        self.assertFalse(graph_dir.exists())
+        with mock.patch.object(server_module, "public_optional_runtime_catalog") as catalog:
+            missing = await self.server.listgraphs(object())
+            graph_dir.mkdir()
+            empty = await self.server.listgraphs(object())
+        self.assertEqual(missing.status, 200)
+        self.assertEqual(response_json(missing), [])
+        self.assertEqual(response_json(empty), response_json(missing))
+        catalog.assert_not_called()
+
+    async def test_listgraphs_does_not_hide_unreadable_optional_directory(self):
+        with mock.patch.object(Path, "stat", side_effect=PermissionError("unreadable graphs")):
+            with self.assertRaises(PermissionError):
+                await self.server.listgraphs(object())
 
     async def test_listgraphs_snapshots_catalog_once_and_keeps_no_contract_shape_valid(self):
         data_dir = Path(self.temporary.name)
@@ -1994,6 +2009,11 @@ class FieldActionOptionalRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return_value={},
             ),
             mock.patch.object(
+                server_module,
+                "public_optional_runtime_catalog",
+                return_value=runtime_catalog(qualified=True),
+            ),
+            mock.patch.object(
                 self.server,
                 "_schedule_optional_runtime_restart",
                 return_value=False,
@@ -2011,8 +2031,18 @@ class FieldActionOptionalRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 ) as backend:
                     os.environ["MODIFF_RUNTIME_OVERLAY_STATUS"] = "base"
                     response = await getattr(self.server, method_name)(JsonRequest(body))
-                    self.assertEqual(response.status, 200)
-                    self.assertFalse(response_json(response)["restarting"])
+                    if method_name == "runtime_optional_runtime_activate":
+                        self.assertEqual(response.status, 202)
+                        job_id = response_json(response)["job"]["id"]
+                        for _ in range(100):
+                            if self.server.optimization_jobs[job_id]["status"] not in {"queued", "running"}:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertEqual(self.server.optimization_jobs[job_id]["status"], "restarting")
+                        self.assertEqual(self.server.optimization_jobs[job_id]["progress"]["phase"], "restart_required")
+                    else:
+                        self.assertEqual(response.status, 200)
+                        self.assertFalse(response_json(response)["restarting"])
                     self.assertEqual(
                         os.environ["MODIFF_RUNTIME_OVERLAY_STATUS"],
                         "restart_required",

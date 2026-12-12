@@ -1,5 +1,26 @@
 # Ordinary Diffusers image nodes
 
+## Structured captions and reference edits
+
+An adapter can expose a data-only `captionGuide` on the existing prompt field.
+The generic editor preserves a single string through import, save and execution.
+The scene route can append MoDiff target regions. The adapter converts XYXY
+fractions into top, left, bottom and right coordinates on the caption grid.
+Reference edits keep their original file ordering. Explicit sizing remains
+the default for old graphs. When matching the first image, omit both custom
+dimensions from the Diffusers call so it can restore non-aligned sizes.
+Snapback uses the pipeline's own OpenCV postprocessing.
+
+Filter inherited optional fields before publishing an operation or compiling
+a Block. An inactive field can still change the Block hash. New profile-specific
+fields must be tested against other Generate, Edit, Inpaint and Control routes.
+For packed reference attention on ROCm, check masked SDPA eligibility before
+attempting a score allocation estimated to exceed free device memory.
+The small eligibility query cannot predict every runtime allocation.
+See the [private 4K examples](../../examples/image/ideogram-4.6/README.md).
+
+## Pipeline contract
+
 `LoadPipeline` and the generic image actions execute reviewed ordinary Diffusers
 pipelines. An ordinary catalog Block contains these real nodes and media loaders /
 preview. It is not an upstream Modular Diffusers hierarchy. Native Modular routes
@@ -9,6 +30,10 @@ The Pre-quantized Transformer loader socket is an optional override. Leave it
 disconnected for ordinary pipeline loading; graph repair must not supply an
 unrelated value for it. Connected overrides still require the reviewed component
 contract and exact base-pipeline identity.
+
+## Generic image stages
+
+Selected Fill, Control and Redux image tasks use `LoadPipeline → EncodeInputs → Denoise → DecodeLatents`. The frontend groups these as Model Setup, Encode Inputs, Denoise and Image Output; source images and masks stay connected. See [Image pipeline stages](../../docs/image-pipeline-stages.md) for the actual encoding boundaries, saved-workflow compatibility and LoRA loading restrictions.
 
 ## Unconditional image starters
 
@@ -49,9 +74,10 @@ catalog revisions. Optional-runtime, resource, trust and local-file boundaries
 are unchanged. No downloads occur merely from catalog discovery.
 
 Component quantization constructs each config through its owning library.
-Diffusers-only transformer quantization does not import the optional Transformers
-package. Text-encoder quantization requires the reviewed, explicitly activated
-Transformers + PEFT runtime and reports that action when it is absent.
+Diffusers-only transformer quantization keeps Transformers imports lazy.
+Text-encoder quantization uses Transformers and PEFT from the required base
+installation. Additional quantization backends retain their separate verified
+dependency contracts.
 
 ## Optional typed call inputs
 
@@ -112,6 +138,12 @@ Update execution specifications, selected `image_contract` fields, dependency pi
 composite admissions and paired compiled V2 identities together. Existing saved
 definitions and instance values are not silently rewritten. New backend-defined
 routes use their compiled defaults when no explicit legacy Studio profile exists.
+
+For reviewed Stable Diffusion 1.5 and SDXL inpaint snapshots, private run
+evidence can bind the separate decoded source and mask to the actual pipeline
+call. The verifier checks both original file uploads and the exact model and
+recipe. This evidence records execution and media identity. Template approval
+and redistribution use their own records.
 
 Tests distinguish contract fixtures, tiny real components and full-weight frontend
 generation. `test_flux_controlnet_runtime.py` uses actual small ControlNet/transformer/
@@ -262,6 +294,10 @@ silently reshape incompatible inputs or execute arbitrary Python callbacks.
 
 Existing saved outpaint strength values are not silently replaced with 1.
 Change an old instance explicitly if blank border regeneration is intended.
+The bundled Z-Image Outpaint starts at strength 1 so the expanded margins
+are regenerated. Use Seam overlap and Mask feather to tune the transition.
+Seam overlap extends into the source only along edges adjoining new canvas
+space. Feathering softens the resulting mask at those seams.
 Do not copy a base model's step count onto a distilled model, or vice versa.
 Model/resource changes, reduced steps and quantization must remain explicit.
 Model installation uses the app's Hugging Face Hub path and pinned revisions.

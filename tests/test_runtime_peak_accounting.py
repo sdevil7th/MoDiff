@@ -92,3 +92,60 @@ def test_resource_history_preserves_the_accounting_version():
     assert _normalized_measurement({"peakMeasurementVersion": 2, "peakAllocatedBytes": 300}) == {
         "peakMeasurementVersion": 2, "peakAllocatedBytes": 300,
     }
+
+
+def test_mps_samples_capture_an_allocation_freed_before_the_end_without_claiming_allocator_peaks():
+    from threading import Event
+
+    server = object.__new__(WebServer)
+    seen = Event()
+    memory = [0, 4]
+
+    def driver_bytes():
+        value = memory[1]
+        if value == 350:
+            seen.set()
+        return value
+
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        mps=SimpleNamespace(current_allocated_memory=lambda: memory[0], driver_allocated_memory=driver_bytes),
+    )
+    with patch('modiff.server.import_module', return_value=torch):
+        server._reset_runtime_measurement()
+        try:
+            memory[:] = [300, 350]
+            assert seen.wait(timeout=2)
+            memory[:] = [0, 10]
+        finally:
+            sampled = server._finish_mps_memory_sampling()
+        result = {**server._runtime_measurement(elapsed_seconds=1), **sampled}
+        assert result['allocatedBytes'] == 0
+        assert result['sampledPeakAllocatedBytes'] == 300
+        assert result['sampledPeakDriverAllocatedBytes'] == 350
+        assert result['memorySampleCount'] >= 3
+        assert result['memorySampleIntervalMs'] > 0
+        assert result['memoryPeakMethod'] == 'mps-periodic-samples-v1'
+        assert 'peakAllocatedBytes' not in result and 'peakReservedBytes' not in result
+        assert _normalized_measurement(result)['sampledPeakAllocatedBytes'] == 300
+        assert server._finish_mps_memory_sampling() == {}
+        server._reset_runtime_measurement()
+        assert server._finish_mps_memory_sampling()['sampledPeakAllocatedBytes'] == 0
+
+
+def test_mps_sample_read_failure_omits_high_water_without_failing_the_graph():
+    def unavailable():
+        raise RuntimeError('MPS driver unavailable')
+
+    server = object.__new__(WebServer)
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        mps=SimpleNamespace(current_allocated_memory=lambda: 99, driver_allocated_memory=unavailable),
+    )
+    with patch('modiff.server.import_module', return_value=torch):
+        server._reset_runtime_measurement()
+        result = server._finish_mps_memory_sampling()
+    assert 'MPS driver unavailable' in result['memorySampleError']
+    assert 'sampledPeakAllocatedBytes' not in result

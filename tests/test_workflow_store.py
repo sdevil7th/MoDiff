@@ -36,6 +36,23 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    def test_generated_output_is_durable_when_ordinary_graph_omits_runtime_hints(self):
+        server = WebServer(modules={}, work_dir=self.directory.name, data_dir=self.directory.name)
+        for hints in (None, [], "unknown"):
+            with self.subTest(hints=hints):
+                server.current_task = {"task_id": "ordinary", "runtimeHints": hints}
+                server.task_graphs["ordinary"] = {"runtimeHints": hints}
+                output_id, persisted = server._persist_generated_output_update(
+                    {"task_id": "ordinary", "node": "preview", "key": "output", "value": "Completed text"},
+                    display="ui_text",
+                )
+                self.assertTrue(persisted)
+                state = server._read_studio_output_state()
+                saved = next(output for output in state["outputs"] if output["id"] == output_id)
+                self.assertEqual(saved["value"], "Completed text")
+                self.assertEqual(saved["taskId"], "ordinary")
+                self.assertEqual(saved["provenance"]["source"], "backend-record")
+
     def test_atomic_saved_workflow_revisions_and_delete(self):
         first = save_workflow(self.directory.name, "workflow-1", {"title": "One", "snapshot": {"nodes": []}})
         second = save_workflow(self.directory.name, "workflow-1", {"title": "Two", "snapshot": {"nodes": [1]}})
@@ -632,6 +649,8 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
                     "mode": "text_to_image",
                     "modelType": "QwenImageModularPipeline",
                     "prompt": "Preserve this output",
+                    "width": 1024,
+                    "height": 1024,
                     "modelRepo": "Qwen/Qwen-Image-2512",
                 },
             },
@@ -663,6 +682,7 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
                 "key": "images",
                 "data_type": "image",
                 "value": [one_pixel_png],
+                "artifacts": [{"width": 1, "height": 1}],
             },
             display="ui_image",
         )
@@ -679,6 +699,8 @@ class WorkflowStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output["clientRunId"], "disconnected-client")
         self.assertEqual(output["workflowTabId"], "disconnected-workflow")
         self.assertTrue(output["url"].startswith("/file?file="))
+        self.assertEqual((output["width"], output["height"]), (1, 1))
+        self.assertEqual(output["formSnapshot"]["width"], 1024)
         self.assertEqual(output["displayType"], "image")
         self.assertEqual(output["repo"], "Qwen/Qwen-Image-2512")
         self.assertNotIn("modelRepo", runtime_hints)

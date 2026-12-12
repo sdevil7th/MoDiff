@@ -448,9 +448,17 @@ class ModularImageOutputTests(unittest.TestCase):
 
         self.assertEqual(flatten_pil_image_collection([[first], (second,)]), [first, second])
         self.assertEqual(
-            Preview.execute(object(), image=[[first], (second,)], export="", vae=None, device="cpu"),
+            Preview().execute(image=[[first], (second,)], export="", vae=None, device="cpu"),
             {"output": [first, second], "filtered": [first, second]},
         )
+
+    def test_preview_selects_images_by_zero_based_index_in_the_specified_order(self):
+        images = [Image.new("RGB", (2, 2), color) for color in ("red", "green", "blue")]
+        for indices, selection in ((Preview.params["export"]["default"], images[0]),
+                                   ("2, 0", [images[2], images[0]]), ("", images)):
+            with self.subTest(indices=indices):
+                result = Preview().execute(image=images, export=indices)
+                self.assertEqual(result, {"output": images, "filtered": selection})
 
     def test_preview_does_not_relabel_mixed_nested_values_as_images(self):
         self.assertIsNone(flatten_pil_image_collection([[Image.new("RGB", (8, 8))], object()]))
