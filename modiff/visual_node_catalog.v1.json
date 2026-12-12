@@ -9,7 +9,7 @@
       "tier": "browse",
       "summary": "Choose a model, task and loading configuration.",
       "modes": [
-        {"node":"modules.DiffusersImage.LoadPipeline","label":"Image model","terms":["load checkpoint","CheckpointLoaderSimple","Checkpoint Loader Simple","select image model"]},
+        {"node":"modules.DiffusersImage.LoadPipeline","label":"Image model","terms":["load checkpoint","CheckpointLoaderSimple","Checkpoint Loader Simple","select image model","flash attention","flash_attn","attention backend","runtime settings"]},
         {"node":"modules.ModularDiffusers.ModelsLoader","label":"Shared modular components","terms":["Load Models","Load Modular Components","checkpoint loader"]},
         {"node":"modules.DiffusersVideo.LoadPipeline","label":"Video model","terms":["Load Diffusers Video Pipeline","load video model"]},
         {"node":"modules.DiffusersAudio.LoadPipeline","label":"Audio model","terms":["Load Diffusers Audio Pipeline","load music model"]},
@@ -52,7 +52,7 @@
         {"node":"modules.MediaSource.WebMedia","label":"Web Media"},
         {"node":"modules.MediaSource.YouTubeMedia","label":"YouTube Media"},
         {"node":"modules.Audio.Load","label":"Load Audio","terms":["open WAV","LoadAudio","record microphone","waveform","silence range","place sound layer","timing cues"]},
-        {"node":"modules.Video.Load","label":"Load Video","terms":["open clip","LoadVideo","clip range","opening frame","closing frame","object region","mask keyframe","outline video"]}
+        {"node":"modules.Video.Load","label":"Load Video","terms":["open clip","LoadVideo","clip range","opening frame","closing frame","object region","mask keyframe","outline video","track a region","motion tracking"]}
       ],
       "members": ["modules.VideoConditioning.Normalize"]
     },

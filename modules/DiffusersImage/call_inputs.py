@@ -233,6 +233,28 @@ def direct_image_accounting_fields(action, adapter, pipeline):
     return frozenset()
 
 
+def restoration_inputs(values):
+    """Report the effective pipeline + postprocessor, including mask-only defaults."""
+    from modiff.builtin_media_evidence import media_identity
+
+    actual = {key: values[key] for key in ("edit_size", "snapback")}
+    if not actual["snapback"]:
+        return actual
+    advanced = bool(values.get("restoration_advanced"))
+    actual["restoration_advanced"] = advanced
+    mask = values.get("restoration_mask")
+    if advanced or mask is not None:
+        for key in ("restoration_threshold", "restoration_blur", "restoration_feather", "restoration_shading"):
+            actual[key] = values[key]
+    if mask is not None:
+        try:
+            actual["restoration_mask_sha256"] = media_identity(mask)["sha256"]
+        except (MemoryError, TypeError, ValueError, OSError):
+            # Never substitute an authored path or fail inference for optional evidence.
+            actual["restoration_mask_sha256"] = None
+    return actual
+
+
 def record_image_call_inputs(node, values, call_kwargs, adapter, encoded_inputs=None, *, requested_inputs=None):
     """Capture effective bounded controls without claiming opaque RNG state.
 
@@ -274,6 +296,12 @@ def record_image_call_inputs(node, values, call_kwargs, adapter, encoded_inputs=
     # being presented as the final consumer's effective controls.
     for key in values.keys() & FIELD_NAMES.keys():
         effective.setdefault(key, None)
+    if node.class_name == 'Generate' and values.get('_applied_layout') and effective.get('prompt'):
+        effective['layout_sha256'] = values['_applied_layout']
+        source_fields['layout_sha256'] = 'layout_conditioning'
+    if node.class_name == 'Edit' and adapter.supports_reference_snapback and 'snapback' in call_kwargs:
+        effective.update(restoration_inputs(values))
+        source_fields['restoration_mask_sha256'] = 'restoration_mask'
     node.record_generation_inputs(effective)
     node._execution_input_source_fields = source_fields
     if node.class_name == 'UnconditionalGenerate':

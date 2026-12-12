@@ -363,6 +363,18 @@ SD15_SHARED_DIFFUSERS_FILES = [
     "vae/diffusion_pytorch_model.safetensors",
 ]
 SD15_CONTROLNET_CANNY_REPO = "lllyasviel/control_v11p_sd15_canny"
+
+# Exact, single-purpose checkpoint hints for the existing Control image input.
+# General control models must not acquire a guide role from a name substring.
+SOURCE_CONTROL_KINDS = {
+    FLUX_DEPTH_REPO: "depth",
+    FLUX_CANNY_REPO: "outline",
+    SD15_CONTROLNET_CANNY_REPO: "outline",
+    SDXL_CONTROLNET_CANNY_REPO: "outline",
+    SDXL_T2I_ADAPTER_CANNY_REPO: "outline",
+    HUNYUAN_DIT_CONTROLNET_CANNY_REPO: "outline",
+}
+
 SD15_CONTROLNET_CANNY_FILES = [
     ".gitattributes",
     "README.md",

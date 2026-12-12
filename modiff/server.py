@@ -541,6 +541,7 @@ from modiff.optional_runtime_execution import (
     optional_runtime_requirement_for_execution,
 )
 from modiff.studio_execution_specs import (
+    SOURCE_CONTROL_KINDS,
     ACE_STEP_DIFFUSERS_FILES,
     FLUX_FILL_DIFFUSERS_FILES,
     FLUX_KONTEXT_DIFFUSERS_FILES,
@@ -15350,6 +15351,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "operationContracts": operation_contracts,
             "pipelineSupportSchemaVersion": 1,
             "pipelineSupport": pipeline_support,
+            "sourceControlKinds": dict(SOURCE_CONTROL_KINDS),
             "diffusersExecutionProfiles": published_execution_profiles,
             "studioExecutionSpecs": execution_specs,
             "optionalRuntimeProfiles": public_optional_runtime_profiles(),

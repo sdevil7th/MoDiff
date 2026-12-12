@@ -91,7 +91,7 @@ def caption_guide(mode):
     ])
 
 
-def scene_with_regions(prompt, layout):
+def scene_with_regions(prompt, layout, *, applied=None):
     """Map normalized MoDiff target boxes into caption y,x coordinates once."""
     parsed = parse_layout_conditioning(layout)
     if not parsed or not parsed["regions"]:
@@ -110,6 +110,7 @@ def scene_with_regions(prompt, layout):
         elements = []
         scene = {"high_level_description": prompt,
                  "compositional_deconstruction": {"background": prompt, "elements": elements}}
+    offset = len(elements)
     for region in parsed["regions"]:
         if region.get("source") or region.get("action", "place") != "place":
             raise ValueError("Scene layout accepts target regions only. Use Edit Image for reference changes.")
@@ -117,4 +118,10 @@ def scene_with_regions(prompt, layout):
         if left >= right or top >= bottom:
             raise ValueError("Enlarge the region so it covers at least one caption grid unit.")
         elements.append({"type": "obj", "bbox": [top, left, bottom, right], "desc": region["description"]})
+    if applied is not None:
+        import hashlib
+        # Bind only the elements actually appended after coordinate rounding.
+        encoded = json.dumps(elements[offset:], sort_keys=True, ensure_ascii=False,
+                             allow_nan=False, separators=(",", ":")).encode("utf-8")
+        applied["layout_sha256"] = hashlib.sha256(encoded).hexdigest()
     return json.dumps(scene, ensure_ascii=False, allow_nan=False, separators=(",", ":"))

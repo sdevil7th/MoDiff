@@ -89,3 +89,20 @@ The editor accepts managed local files. Images are limited to 16 megapixels, wav
 | `GET /media/source-edit?file=…` | Read the edit record for a managed primary output before reopening it. |
 | `GET /media/source-backup?file=…` | Download a single editable revision, including its original media. |
 | `POST /media/source-restore?kinds=image,video,audio` | Accept a raw MoDiff source ZIP, verify its contents and restore the revision for one of the specified media types. |
+
+## Choosing a destination
+
+Opening an existing revision restores the selected tool. For a new edit, MoDiff
+uses the source's connections to suggest a tool when the role is unambiguous.
+The backend declares which single-purpose checkpoints consume outlines or depth.
+A typed image socket alone cannot determine that role. Selecting a tool leaves
+the wiring intact. Choose **Apply to** to connect an additional output.
+
+For a compatible direct edit, enable **Restore unchanged areas** and match the
+first reference size. In the source editor, select a region and choose **Keep
+edit mask**. White keeps edited pixels during restoration. Black permits
+automatic change detection. The model can still paint anywhere during sampling.
+A mask already supplied by another source stays connected. Execution records
+include the applied size choice, active restoration settings and mask pixel
+hash when available. Scene layouts record the digest of the normalized caption
+elements actually appended to the prompt.

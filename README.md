@@ -28,7 +28,7 @@ Node.js `24.12.0`, and npm `11.6.2`. uv can provision Python 3.12.
 Use two terminals for the backend and the editable frontend.
 
 Use the current `fix-ui-ux-issues` branch in both repositories for the interim
-Windows candidate. These updates are not released on `main`. If you already
+Windows candidate and the paired Linux and macOS builds. These updates are not released on `main`. If you already
 cloned the branch, update both checkouts before using these commands.
 
 **Terminal 1 — backend:** clone both repositories into the same parent directory,

@@ -76,9 +76,18 @@ NODE_FIELD_NAMES = {
     ('ModularDiffusers', 'ModelsLoader'): {**FIELD_NAMES, 'weight_format': 'weightFormat'},
     ('DiffusersImage', 'LoadPipeline'): {**FIELD_NAMES, 'mode': 'executionMode'},
     **{('DiffusersImage', action): {**FIELD_NAMES, 'executed_task': 'executedTask'}
-       for action in ('Generate', 'Edit', 'Inpaint', 'ControlGenerate', 'ControlEdit', 'ControlInpaint',
+       for action in ('Inpaint', 'ControlGenerate', 'ControlEdit', 'ControlInpaint',
                       'LayerDecompose', 'UnconditionalGenerate', 'PredictMap',
                       'EncodeInputs', 'Denoise', 'DecodeLatents')},
+    ('DiffusersImage', 'Generate'): {
+        **FIELD_NAMES, 'executed_task': 'executedTask', 'layout_sha256': 'layoutSha256',
+    },
+    ('DiffusersImage', 'Edit'): {
+        **FIELD_NAMES, 'executed_task': 'executedTask', 'edit_size': 'editSize', 'snapback': 'snapback',
+        'restoration_advanced': 'restorationAdvanced', 'restoration_threshold': 'restorationThreshold',
+        'restoration_blur': 'restorationBlur', 'restoration_feather': 'restorationFeather',
+        'restoration_shading': 'restorationShading', 'restoration_mask_sha256': 'restorationMaskSha256',
+    },
     ('DiffusersVideo', 'EncodeInputs'): {
         **FIELD_NAMES, 'executed_task': 'executedTask',
         'video_source_sha256': 'videoSourceSha256', 'video_source_frames': 'videoSourceFrames',

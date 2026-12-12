@@ -29,6 +29,12 @@ def test_caption_coordinates_keep_existing_content_and_reference_order():
         assert scene["background"] == "Dawn"
         assert len(scene["elements"]) == (2 if text == prompt else 1)
         assert scene["elements"][-1] == dict(type="obj", bbox=[600, 100, 850, 360], desc="Red boat")
+    applied = {}
+    scene_with_regions(prompt, boxes, applied=applied)
+    assert list(applied) == ["layout_sha256"] and len(applied["layout_sha256"]) == 64
+    changed = {}
+    scene_with_regions(prompt, dict(boxes, regions=[dict(region, description="Blue boat")]), applied=changed)
+    assert changed != applied and "boat" not in str(applied)
     assert scene_with_regions(prompt, None) == prompt
     for text in ("{}", '{"compositional_deconstruction":{"elements":1}}', "{", ""):
         with pytest.raises(ValueError):
@@ -109,6 +115,25 @@ def test_restoration_validates_active_controls_and_preserves_disabled_fallbacks(
     assert inactive["restoration_feather"] == 60 and inactive["restoration_mask"] is mask
     tuned = check(restoration_threshold=0, restoration_shading=False)
     assert tuned["restoration_threshold"] == 0 and tuned["restoration_shading"] is False
+
+    from modules.DiffusersImage.call_inputs import restoration_inputs
+    from modiff.execution_input_provenance import capture_generation_inputs, bind_generation_input_origins
+
+    disabled = restoration_inputs(check(snapback=False, restoration_mask=mask))
+    assert disabled == {"edit_size": "Match first image", "snapback": False}
+    assert restoration_inputs(tuned)["restoration_threshold"] == 0
+    values = restoration_inputs(inactive)
+    assert values["restoration_feather"] == 60 and values["restoration_advanced"] is False
+    assert "restoration_mask" not in values
+    mask.putpixel((1, 2), 255)
+    assert restoration_inputs(inactive)["restoration_mask_sha256"] != values["restoration_mask_sha256"]
+    node = {"module": "modules.DiffusersImage", "action": "Edit",
+            "params": {"restoration_mask": {"sourceId": "source", "sourceKey": "edit_mask"}}}
+    receipt = capture_generation_inputs("edit", node, values)
+    bound = bind_generation_input_origins("edit", node, receipt,
+                                          source_fields={"restoration_mask_sha256": "restoration_mask"})
+    assert bound["fields"]["restoration_mask_sha256"]["sourcePortId"] == "edit_mask"
+    assert set(bound["fields"]) == set(values)
 
 
 def test_packed_rocm_checks_masked_attention_without_allocating_full_canvas():

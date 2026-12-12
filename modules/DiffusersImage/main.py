@@ -5764,7 +5764,10 @@ class Generate(NodeBase):
         if values.get("layout_conditioning") is not None:
             if not adapter.supports_structured_captions:
                 raise ValueError("This model does not support scene regions. Disconnect the layout or choose a compatible model.")
-            values["prompt"] = scene_with_regions(values["prompt"], values["layout_conditioning"])
+            # Only this invocation may supply evidence of an applied layout.
+            applied = {}
+            values["prompt"] = scene_with_regions(values["prompt"], values["layout_conditioning"], applied=applied)
+            values["_applied_layout"] = applied.get("layout_sha256")
 
         import torch
 
