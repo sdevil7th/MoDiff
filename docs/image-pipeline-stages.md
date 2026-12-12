@@ -40,6 +40,24 @@ text is explicitly omitted under the existing bounded provenance rules; it is
 not replaced with invented `null` values. Inputs supplied as embeddings can have
 an actual unused prompt value of `null`.
 
+## Continue editing a saved image
+
+On an image Preview, **Continue editing** lists retained versions of that
+output and images used as sources in earlier edits. Select a version to
+reuse the original file. Each batch item is selectable separately. The
+browser checks the local file before applying the change. History depends
+on the saved outputs remaining available on this machine. Restoring a
+Gallery workflow links its Preview to that result's original history.
+Opening the same template independently starts a separate history.
+
+**Use as source** changes the first file on a single, unambiguous image
+reader feeding that Preview. Extra references, control images, masks and
+model settings stay in place. Undo restores the previous input. If the
+workflow has no independent source or you choose another editor,
+**Open new edit** creates a tab from the selected model's existing task
+starter. Check the new prompt and supply any required masks or guides
+before running. Neither action runs a model or downloads weights.
+
 ## Selected strategies
 
 Fill uses its official text encoding in Encode Inputs. Its source image and mask

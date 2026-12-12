@@ -12,7 +12,7 @@
     "qualificationMetadataMeaning": "exact_manifest_binding_not_candidate_evidence",
     "studioVisible": false
   },
-  "contentHash": "sha256:b5235d002625aa3f221bf91267c22d17a56dcb3c6433c18237a0dea5ad20e64c",
+  "contentHash": "sha256:10dc6a962883cff532541109d12880247bf4d8ac2e7123339cee9cfbd8e13a44",
   "contractKind": "non_public_template_candidate_contract_ledger",
   "contracts": [
     {
@@ -1738,9 +1738,9 @@
       "sha256": "sha256:f278e24ed314a1ab997b5521cc4c8b9576c67cdbbe76e19ffa3ce58a4593dc0e"
     },
     "upstreamCoverage": {
-      "contentHash": "sha256:fed8b1faaa767cf0991ea0af2ecc20b8da79365cc7396fa941c2ee1f10ec67f8",
+      "contentHash": "sha256:6e088be7c5f76802b61e65671179490ac32582da747d75c19749a057a82cf681",
       "path": "data/upstream-coverage.v1.json",
-      "sha256": "sha256:936972be55a2668d175e8864dd1bfbc609632a47ab8766ea92aa11eb32e06389"
+      "sha256": "sha256:499db2ea415f1a19d97adc1f84713b035922842466f113e85d3b1552dd631fda"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",
