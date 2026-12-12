@@ -42,11 +42,31 @@ In **Edit Image**, choose **Direct the edit**. State the goal in one sentence. U
 
 Placement and editing instructions are guidance. They cannot guarantee a hard pixel boundary, alpha cutout, exact wording or a fixed upscaling factor. This model has no separate negative prompt, CFG, mask or ControlNet path. Use a compatible inpaint or control workflow when the mask or guide must be a separate input. [Publisher prompting guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md) · [Diffusers pipeline](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/api/pipelines/ideogram4_6.md)
 
+## Continue editing
+
+Choose **Continue editing** on an image Preview and select a retained version.
+In Golden Hull, **Use as source** replaces the first input with that image.
+Change the instruction before you run again. For a generated image without a
+source reader, choose an editor under **Edit in** and select **Open new edit**.
+To resume a saved result, open **Gallery** and choose **Restore workflow**.
+Reopening the template alone starts a new history.
+
+## Magic Prompt
+
+The five examples send your prompt directly to the image action. A separate
+private test on December 12, 2026 used an explicitly approved custom rewriter
+with the [pinned publisher code and language head](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer/tree/5ef6adc5cf13499b92611e100b57c53d76f53838),
+the base checkpoint's adapter and a pinned Qwen3-VL processor. Both generation
+and editing ran offline on Linux ROCm. The image actions received the exact
+rewritten captions after the worker removed the adapter. The edit used the
+same source image for rewriting and sampling. Opening a template does not
+install or enable this private extension.
+
 ## Limits and verification
 
 Custom dimensions use multiples of 16, from 256 to 8192 per edge, at most 4096² pixels and a maximum aspect ratio of 6:1. Use up to eight ordered references within MoDiff's combined 16-megapixel input budget (16,777,216 pixels). Diffusers aligns each reference down to a multiple of 32. Check the aspect ratio after alignment.
 
-These private Expert recipes require the explicit evaluation profile. They do not unlock Auto or publish media to the Gallery. The three modes ran on a trained BF16 checkpoint on Linux and on small random test weights on CUDA, ROCm and Metal. The latter tests exercise loading, wiring and output dimensions. They cannot establish trained image quality or 4K fit. Magic Prompt requires an additional reviewed processor, adapter, language head and publisher code. The examples send the supplied prompt directly.
+These private Expert recipes require the explicit evaluation profile. They do not unlock Auto or publish media to the Gallery. The three modes ran on a trained BF16 checkpoint on Linux and on small random test weights on CUDA, ROCm and Metal. The latter tests exercise loading, wiring and output dimensions. They cannot establish trained image quality or 4K fit.
 
 At 4K, offload and VAE tiling alone may be insufficient. The Linux test used a Radeon 8060S with memory-efficient masked attention enabled in an isolated ROCm process. On this build that required `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`. MoDiff does not enable that experimental setting by default. If the runtime reports an oversized attention allocation, start smaller or use a verified memory-efficient runtime.
 
