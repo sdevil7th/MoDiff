@@ -1,6 +1,6 @@
 # Ideogram 4.6 image workflows
 
-These importable MoDiff examples use the existing Model Setup, Generate Image, Edit Image, Media Input and Preview stages. They use the BF16 development checkpoint with the official Diffusers source evaluation profile. They require access to the gated model and acceptance of the publisher's terms. [Model card](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) · [Checkpoint license](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL)
+These importable MoDiff examples use the existing Model Setup, Generate Image, Edit Image, Media Input and Preview stages. They use the BF16 development checkpoint with the optional official Diffusers provider. They require access to the gated model and acceptance of the publisher's terms. [Model card](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) · [Checkpoint license](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL)
 
 | Workflow | Input | What to look for |
 | --- | --- | --- |
@@ -10,14 +10,14 @@ These importable MoDiff examples use the existing Model Setup, Generate Image, E
 | [First Light on the Lake 4K](first-light-on-the-lake-4k.workflow.json) | A structured scene at 3840 × 2160 | A red wooden rowboat, a jetty and a boathouse have individual placement boxes. The morning light, camera and palette are editable. |
 | [Golden Hull 4K](golden-hull-4k.workflow.json) | The full-size PNG from First Light | Repaint the red hull and its reflection yellow. Compare the seats, mooring line, trees and mountain detail with the source. |
 
-1. Start MoDiff's separate evaluation environment with the verified `ideogram46-7db8167` profile. [Runtime setup](../../../docs/accelerator-installation.md#explicit-diffusers-source-evaluation)
+1. [Install and activate the official Ideogram 4.6 runtime](../../../docs/accelerator-installation.md#install-ideogram-46-through-setup) in **Setup**. Restart the worker. The original verified developer evaluation environment also works.
 2. Open a workflow JSON in the editor. To build one from scratch, choose **Custom memory** and select **Ideogram 4.6 dev** in the model picker. Choose text-to-image, edit or multi-image reference edit.
 3. Select an available device in Model Setup. Use the model manager to request the pinned BF16 checkpoint. The selected files total 35,032,708,689 bytes. Review their terms and the model's use requirements before running.
 4. The first three examples use 1024 × 1024. All five use 12 steps and seed 173. The 4K pair uses model CPU offload and tiled VAE processing. For the paired edit, save the full-resolution preview as PNG. Open Golden Hull and attach that PNG in **Source image**. A compressed screenshot changes the source and may change its size.
 
 ## Find the 4K pair in Templates
 
-With the verified evaluation profile running, open **Templates** and search for **Ideogram**. **First Light on the Lake 4K** appears under **Image** and **Golden Hull 4K** under **Edit**. Each opens a new workflow in Custom memory. Opening a template does not start a download or a run.
+With the provider active, open **Templates** and search for **Ideogram**. **First Light on the Lake 4K** appears under **Image** and **Golden Hull 4K** under **Edit**. Each opens a new workflow in Custom memory. Opening a template does not start a download or a run.
 
 First Light uses muted steel blues and pale silver reflections. Change the water under **Compose the scene** in both the background description and the palette. Golden Hull takes its water colour from the source image. If the card says **Choose a source image**, use the full-size First Light PNG or another lake photograph. Change the edit instruction to match your source.
 
@@ -66,7 +66,7 @@ install or enable this private extension.
 
 Custom dimensions use multiples of 16, from 256 to 8192 per edge, at most 4096² pixels and a maximum aspect ratio of 6:1. Use up to eight ordered references within MoDiff's combined 16-megapixel input budget (16,777,216 pixels). Diffusers aligns each reference down to a multiple of 32. Check the aspect ratio after alignment.
 
-These private Expert recipes require the explicit evaluation profile. They do not unlock Auto or publish media to the Gallery. The three modes ran on a trained BF16 checkpoint on Linux and on small random test weights on CUDA, ROCm and Metal. The latter tests exercise loading, wiring and output dimensions. They cannot establish trained image quality or 4K fit.
+These Expert recipes appear only when a verified Ideogram runtime is active. Their media stays local. They do not unlock Auto or publish media to the Gallery. The three modes ran on a trained BF16 checkpoint on Linux and on small random test weights on CUDA, ROCm and Metal. The latter tests exercise loading, wiring and output dimensions. They cannot establish trained image quality or 4K fit.
 
 At 4K, offload and VAE tiling alone may be insufficient. The Linux test used a Radeon 8060S with memory-efficient masked attention enabled in an isolated ROCm process. On this build that required `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`. MoDiff does not enable that experimental setting by default. If the runtime reports an oversized attention allocation, start smaller or use a verified memory-efficient runtime.
 

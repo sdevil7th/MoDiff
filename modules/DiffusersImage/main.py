@@ -4881,7 +4881,10 @@ class LoadPipeline(NodeBase):
         if adapter.evaluation_profile_id:
             from modiff.diffusers_evaluation_runtime import selected_diffusers_evaluation_authoring_profile_ids
             if adapter.evaluation_profile_id not in selected_diffusers_evaluation_authoring_profile_ids():
-                raise ValueError(f"{pipeline_class_name} requires the reviewed Diffusers evaluation runtime.")
+                raise ValueError(
+                    f"{pipeline_class_name} requires the reviewed Diffusers evaluation runtime. "
+                    "Activate its optional Diffusers provider and restart MoDiff."
+                )
         device = execution_recipe.get("device") or kwargs.get("device") or DEFAULT_DEVICE
         require_attention_backend(execution_recipe.get("attention_backend"), device=device, model_type=pipeline_class_name)
         validate_denoiser_cache(execution_recipe.get("denoiser_cache"), adapter.load_pipeline_class)

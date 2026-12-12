@@ -224,6 +224,7 @@ unqualified runtime quantizer or optional kernel merely because it is visible.
 - Diffusers-oriented image, audio, and video nodes, including Qwen Image, Wan VACE, Modular Diffusers, and reusable media/conditioning utilities.
 - Hardware-aware resource planning for NVIDIA CUDA, AMD ROCm, Apple MPS, and CPU fallback.
 - Hugging Face model discovery, download progress, cache diagnostics, and gated-model token setup.
+- [Optional Ideogram 4.6 support](examples/image/ideogram-4.6/README.md) for generation, single-image edits and ordered reference edits in Custom memory.
 - Local Studio output history, reusable blocks, workflow sharing, and a proof-backed template gallery.
 - A prebuilt MoDiff client served by the backend at `http://127.0.0.1:8088`.
 

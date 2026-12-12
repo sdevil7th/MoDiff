@@ -1938,6 +1938,16 @@ def _declared_diffusers_provider_satisfies(provider, expected) -> bool:
     )
 
 
+def exact_diffusers_provider_available(profile_id: str) -> bool:
+    """Only the named sealed provider may expose its own optional Expert routes."""
+    selected = _VERIFIED_DIFFUSERS_PROVIDER
+    return bool(
+        selected is not None
+        and selected["declaration"]["profileId"] == profile_id
+        and required_diffusers_provider_available(profile_id)
+    )
+
+
 def required_diffusers_provider_available(profile_id: str | None) -> bool:
     """Observe sealed execution authority; declarations remain visible without it."""
     if profile_id is None:

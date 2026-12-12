@@ -1930,10 +1930,18 @@ for _platform in ("linux", "windows"):
     _DIFFUSERS_H3_IMAGE_PROFILE = project_optional_runtime_qualification(
         _DIFFUSERS_H3_IMAGE_PROFILE, platform_name=_platform, machine="x86_64",
     )
+# Clean 306bed2f30d5ed2e8906e0f51d4b8a01f9e3fb04 passed isolated source
+# installation, activation, API and CPU checks, and base rollback on these
+# targets. Package qualification does not establish model fit or Auto support.
+for _platform, _machine in (("linux", "x86_64"), ("windows", "x86_64"), ("macos", "arm64")):
+    _DIFFUSERS_IDEOGRAM46_PROFILE = project_optional_runtime_qualification(
+        _DIFFUSERS_IDEOGRAM46_PROFILE, platform_name=_platform, machine=_machine,
+    )
 OPTIONAL_RUNTIME_PROFILES = MappingProxyType({
     **OPTIONAL_RUNTIME_PROFILES,
     _DIFFUSERS_VIDEO_PROFILE.id: _DIFFUSERS_VIDEO_PROFILE,
     _DIFFUSERS_H3_IMAGE_PROFILE.id: _DIFFUSERS_H3_IMAGE_PROFILE,
+    _DIFFUSERS_IDEOGRAM46_PROFILE.id: _DIFFUSERS_IDEOGRAM46_PROFILE,
 })
 
 

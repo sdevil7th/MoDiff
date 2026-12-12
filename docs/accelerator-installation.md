@@ -19,6 +19,25 @@ cache behavior. Runtime readiness checks the actual installed release and APIs.
 Historical catalog audits separately verify their immutable upstream source
 revision; that checkout is not required to install or run the application.
 
+### Install Ideogram 4.6 through Setup
+
+The optional [Ideogram 4.6 provider](../data/diffusers-ideogram46-source-build.v1.json)
+is available for Python 3.12 on Windows x86-64, Linux x86-64 and Apple Silicon.
+The normal installation stays on Diffusers 0.43.0. No separate development
+wheel or source checkout is needed.
+
+1. Save your work and let the queue finish. Open **Setup → Workflow setup checklist → Extra feature packages → Show other runtimes**.
+2. Choose **Official Diffusers Ideogram 4.6 source runtime → Install**. MoDiff verifies the official Hugging Face archive at commit `7db8167bea15e9ee2db2dc23d0436ddfa6f719a8` and assembles a hash-locked wheel without running upstream build scripts.
+3. Choose **Activate**, confirm the worker restart and reconnect. Only one optional environment can be selected at a time. If you manage the worker yourself, restart it with the same managed directory.
+4. In **Templates**, search for **Ideogram**. See the [five workflows and model requirements](../examples/image/ideogram-4.6/README.md). The two Expert cards use local previews when available. Model access, the BF16 download and any prompt rewriter are separate decisions.
+5. To switch back, stop active and queued work, then choose **Rollback** to return to the previous selection or **Reset to base** when offered. Restart the worker. Saved graphs retain their settings and need their provider again to run.
+
+Package installation, activation, the three image operations with small test
+weights and rollback were checked on CUDA, ROCm and Metal. The full trained
+checkpoint was exercised separately on Linux ROCm. Package availability does
+not establish that the full model fits on a particular GPU. Do not combine
+this provider with the separate developer evaluation variables below.
+
 ### Explicit Diffusers source evaluation
 
 The `huggingface-diffusers-h3-image-875373a` provider binds
