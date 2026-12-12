@@ -340,6 +340,28 @@ class DiffusersImageRegistryTests(unittest.TestCase):
             }.issubset(parameters)
         )
 
+    def test_predict_map_accepts_edited_sources_without_mutating_their_alpha(self):
+        received = []
+
+        def call(self, **kwargs):
+            received.append(kwargs["image"])
+            return SimpleNamespace(prediction=np.array([[[[0.0], [1.0]], [[0.0], [1.0]]]]))
+
+        fake_type = type("MarigoldDepthPipeline", (), {"_execution_device": "cpu", "__call__": call})
+        pipeline = tag_test_image_pipeline(fake_type(), "MarigoldDepthPipeline", "depth_estimation")
+        for mode in ("RGBA", "LA", "P", "CMYK", "L"):
+            with self.subTest(mode=mode):
+                source = Image.new(mode, (16, 12), "white")
+                if "A" in source.getbands():
+                    source.putalpha(97)
+                before = source.tobytes()
+                PredictMap("depth-editor").execute(pipeline=pipeline, image=[source])
+                sent = received[-1]
+                self.assertIn(sent.mode, ("L", "RGB"))
+                self.assertEqual(sent.convert("RGB").tobytes(), source.convert("RGB").tobytes())
+                self.assertEqual(source.mode, mode)
+                self.assertEqual(source.tobytes(), before)
+
     def test_predict_map_normalizes_depth_and_passes_only_the_reviewed_upstream_request(self):
         received = {}
 

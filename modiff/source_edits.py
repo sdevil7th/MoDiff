@@ -351,6 +351,11 @@ def save_revision(source, recipe, data_root):
                 if path.name != primary_name
             },
         }
+        # Link an explicit Predict Map handoff to exactly what the reader
+        # decodes. The draft can differ from the original after source edits.
+        if kind == "image" and recipe.get("editorTool") == "depth":
+            with (rendered / primary_name).open("rb") as image_file:
+                record["renderedSha256"] = hashlib.file_digest(image_file, "sha256").hexdigest()
         (rendered / "edit.json").write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
         for item, target in snapshots:
             check_source_edit()

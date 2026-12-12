@@ -2,6 +2,7 @@
 
 from PIL import Image
 import base64
+import hashlib
 from io import BytesIO
 import numpy as np
 import pytest
@@ -38,6 +39,15 @@ def originals(tmp_path, monkeypatch):
     protect.putpixel((15,8),255)
     protect.save(tmp_path / "protect.png")
     return tmp_path
+
+
+def test_depth_handoff_identifies_the_actual_edited_png(originals):
+    source = originals / "source.png"
+    draft = save_revision(source, {**recipe(), "editorTool": "depth"}, originals)
+    rendered = resolve_data_path_identifier(draft["file"], originals)
+    assert draft["renderedSha256"] == hashlib.sha256(rendered.read_bytes()).hexdigest()
+    assert draft["renderedSha256"] != hashlib.sha256(source.read_bytes()).hexdigest()
+    assert Load().execute(file=[draft["file"]])["source_hash"] == draft["renderedSha256"]
 
 
 def test_source_guidance_survives_edit_read_backup_and_reopen(originals):

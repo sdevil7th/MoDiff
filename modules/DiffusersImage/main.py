@@ -5458,8 +5458,14 @@ class PredictMap(NodeBase):
             generator = torch.Generator(device=device).manual_seed(values["seed"])
         except Exception:
             generator = torch.Generator(device="cpu").manual_seed(values["seed"])
+        # Marigold accepts one or three channels. Editor revisions use RGBA,
+        # and palette indices are not luminance. Keep the source and its mask
+        # intact for other consumers and preserve high precision grayscale.
+        image = values["image"]
+        if isinstance(image, Image.Image) and (len(image.getbands()) > 1 or image.mode == "P") and image.mode != "RGB":
+            image = image.convert("RGB")
         call_kwargs = {
-            "image": values["image"],
+            "image": image,
             "num_inference_steps": values["num_inference_steps"],
             "ensemble_size": 1,
             "processing_resolution": values["processing_resolution"],
