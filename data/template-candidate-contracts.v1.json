@@ -12,7 +12,7 @@
     "qualificationMetadataMeaning": "exact_manifest_binding_not_candidate_evidence",
     "studioVisible": false
   },
-  "contentHash": "sha256:09dd0063befa9499de515f1b30992ac39f07176e27370cf73c995e80abf4673a",
+  "contentHash": "sha256:59881c9f91294abe65a36316d687608bff4bf9dbb452337a7c88d85e30aa0cfb",
   "contractKind": "non_public_template_candidate_contract_ledger",
   "contracts": [
     {
@@ -1153,7 +1153,7 @@
         "quality": "not_claimed",
         "runtime": "not_claimed"
       },
-      "graphHash": "721b942535f54b5561742d14581b1c1ef05b7fe3933442100fe43fea13fbee7a",
+      "graphHash": "3aa16e27ff097c805ca41ebed25a49c8e504c66850341f2b6e4a5e64e7a9676d",
       "graphPath": "experimental/flux3-distilled-modular-pipeline/text-to-image.json",
       "graphQualificationStatus": "graph-qualified-execution-pending",
       "mediaKind": "image",
@@ -1425,7 +1425,7 @@
         "quality": "not_claimed",
         "runtime": "not_claimed"
       },
-      "graphHash": "e87317043b0451cf1510acf8184ac43ae207e0f36e617f7ac236e48e1f4807f7",
+      "graphHash": "532d98aca1826c7e2077babba866bb744b64b8a969a1770e387ab88dcf60e795",
       "graphPath": "experimental/flux3-modular-pipeline/text-to-image.json",
       "graphQualificationStatus": "graph-qualified-execution-pending",
       "mediaKind": "image",
@@ -1738,13 +1738,13 @@
       "sha256": "sha256:f278e24ed314a1ab997b5521cc4c8b9576c67cdbbe76e19ffa3ce58a4593dc0e"
     },
     "upstreamCoverage": {
-      "contentHash": "sha256:f5dfb71ea1967f345711a9c0e1d1817c2dce97f7ffbb14564abd848cccb8c9c2",
+      "contentHash": "sha256:e153aa4023470ff13aa7611d2a8ad8eb3ae43b7363d2288bed79e79ebc942c20",
       "path": "data/upstream-coverage.v1.json",
-      "sha256": "sha256:5800c1994f1e8f8b0edcc933480994c4942a13e5299f74c1e477ea2dde26991a"
+      "sha256": "sha256:f44596ad1fbec7a7643cdd406a54d22099056fda6e50e8e3ccf8a2db14fd6c8c"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",
-      "sha256": "sha256:ed00bee200c560415fcd58364d2ab27d51d8347657bb6187f063123985a30f9f"
+      "sha256": "sha256:bd6c4e0d254f621d031c0e08ba64d4b554b453cd68b03da5648134002cc6932d"
     }
   },
   "summary": {

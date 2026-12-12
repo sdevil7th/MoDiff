@@ -765,7 +765,7 @@
             "type": "int",
             "value": {
               "isRandom": false,
-              "value": 481101
+              "value": 481401
             }
           },
           "unet": {
@@ -3384,7 +3384,7 @@
             },
             "label": "Prompt *",
             "type": "string",
-            "value": "Create an original studio product photograph of a compact ceramic field radio on a pale limestone plinth. The body has a warm ivory glaze, two circular brass controls and a dark woven speaker grille. Compose a front three-quarter view with generous negative space, soft daylight from the left, grounded contact shadows and fine believable material texture. Keep the object unbranded, the background quiet and the color palette restrained. No people, logos or readable text."
+            "value": "An original studio product photograph of one compact ceramic field radio on a pale limestone plinth. Its warm ivory glazed body has a flat top and smooth sides. All user controls are on the front: exactly two circular brass knobs arranged vertically in a narrow strip at the far left, beside one dark woven speaker grille. No controls on the top or sides, and no other knobs, buttons, switches, gauges or badges. Show the radio in front three-quarter view with generous negative space, soft daylight from the left, realistic grounded contact shadows and fine ceramic, brass, woven fabric and limestone texture. Unbranded, quiet neutral background and restrained colors. No people, logos or readable text."
           },
           "prompt_input": {
             "description": "Optional connected prompt. When connected, this replaces the inline Prompt value.",

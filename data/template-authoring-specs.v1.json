@@ -14,18 +14,18 @@
     "selectsInputAssets": false,
     "studioVisible": false
   },
-  "contentHash": "sha256:c22cb0cb2a1b8baea822dc1b968d8b6fd183d2a328e9cb4688d085a4c6445cca",
+  "contentHash": "sha256:ee0524c681adc93446d15c11269a580cbd959ad8aa429f4fce8d3b3537ad1fa5",
   "contractKind": "non_public_template_authoring_spec_ledger",
   "schemaVersion": 1,
   "sources": {
     "candidateContracts": {
-      "contentHash": "sha256:09dd0063befa9499de515f1b30992ac39f07176e27370cf73c995e80abf4673a",
+      "contentHash": "sha256:59881c9f91294abe65a36316d687608bff4bf9dbb452337a7c88d85e30aa0cfb",
       "path": "data/template-candidate-contracts.v1.json",
-      "sha256": "sha256:37d35b1e2dd55c8d72675f60a3cba061ec7ccf3243e230a941b672fbab2f18b7"
+      "sha256": "sha256:32aa2001cae5e95d8624c2bdcfcde63ecdb0d828326b53480bf205b7224f7a2a"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",
-      "sha256": "sha256:ed00bee200c560415fcd58364d2ab27d51d8347657bb6187f063123985a30f9f"
+      "sha256": "sha256:bd6c4e0d254f621d031c0e08ba64d4b554b453cd68b03da5648134002cc6932d"
     }
   },
   "specifications": [
@@ -3003,7 +3003,7 @@
       "authoringState": "draft_complete_execution_pending",
       "canonicalGraph": {
         "path": "experimental/flux3-distilled-modular-pipeline/text-to-image.json",
-        "sha256": "721b942535f54b5561742d14581b1c1ef05b7fe3933442100fe43fea13fbee7a"
+        "sha256": "3aa16e27ff097c805ca41ebed25a49c8e504c66850341f2b6e4a5e64e7a9676d"
       },
       "canonicalWorkflowId": "Flux3DistilledModularPipeline:text_to_image",
       "claims": {
@@ -3031,7 +3031,7 @@
             "role": "denoise",
             "value": {
               "isRandom": false,
-              "value": 481001
+              "value": 481402
             }
           },
           {
@@ -3046,7 +3046,7 @@
           }
         ],
         "requiresLockedSeedForGeneration": true,
-        "sourceGraphSha256": "721b942535f54b5561742d14581b1c1ef05b7fe3933442100fe43fea13fbee7a",
+        "sourceGraphSha256": "3aa16e27ff097c805ca41ebed25a49c8e504c66850341f2b6e4a5e64e7a9676d",
         "status": "canonical_defaults_captured_review_pending"
       },
       "generationPlan": {
@@ -3895,7 +3895,7 @@
       "authoringState": "draft_complete_execution_pending",
       "canonicalGraph": {
         "path": "experimental/flux3-modular-pipeline/text-to-image.json",
-        "sha256": "e87317043b0451cf1510acf8184ac43ae207e0f36e617f7ac236e48e1f4807f7"
+        "sha256": "532d98aca1826c7e2077babba866bb744b64b8a969a1770e387ab88dcf60e795"
       },
       "canonicalWorkflowId": "Flux3ModularPipeline:text_to_image",
       "claims": {
@@ -3923,7 +3923,7 @@
             "role": "denoise",
             "value": {
               "isRandom": false,
-              "value": 481101
+              "value": 481401
             }
           },
           {
@@ -3943,7 +3943,7 @@
           }
         ],
         "requiresLockedSeedForGeneration": true,
-        "sourceGraphSha256": "e87317043b0451cf1510acf8184ac43ae207e0f36e617f7ac236e48e1f4807f7",
+        "sourceGraphSha256": "532d98aca1826c7e2077babba866bb744b64b8a969a1770e387ab88dcf60e795",
         "status": "canonical_defaults_captured_review_pending"
       },
       "generationPlan": {

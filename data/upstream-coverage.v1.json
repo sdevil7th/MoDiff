@@ -765,7 +765,7 @@
       "status": "contract-only"
     },
     {
-      "graphHash": "721b942535f54b5561742d14581b1c1ef05b7fe3933442100fe43fea13fbee7a",
+      "graphHash": "3aa16e27ff097c805ca41ebed25a49c8e504c66850341f2b6e4a5e64e7a9676d",
       "graphPath": "experimental/flux3-distilled-modular-pipeline/text-to-image.json",
       "id": "Flux3DistilledModularPipeline:text_to_image",
       "mode": "text_to_image",
@@ -852,7 +852,7 @@
       "status": "contract-only"
     },
     {
-      "graphHash": "e87317043b0451cf1510acf8184ac43ae207e0f36e617f7ac236e48e1f4807f7",
+      "graphHash": "532d98aca1826c7e2077babba866bb744b64b8a969a1770e387ab88dcf60e795",
       "graphPath": "experimental/flux3-modular-pipeline/text-to-image.json",
       "id": "Flux3ModularPipeline:text_to_image",
       "mode": "text_to_image",
@@ -2895,7 +2895,7 @@
       "status": "executable"
     }
   ],
-  "contentHash": "sha256:f5dfb71ea1967f345711a9c0e1d1817c2dce97f7ffbb14564abd848cccb8c9c2",
+  "contentHash": "sha256:e153aa4023470ff13aa7611d2a8ad8eb3ae43b7363d2288bed79e79ebc942c20",
   "diffusersPipelines": [
     {
       "artifactReviews": [],
@@ -12822,7 +12822,7 @@
     },
     "qualificationBoundary": "Executable means source/graph admission only; it does not imply live output, Auto, Gallery, hardware, license, or release qualification.",
     "templateBundle": "web/assets/studio-templates.js",
-    "templateBundleSha256": "7dc7e2edd6dc7b24ca0bdbd6cc51c8059b639d14434b93721dd4f86087e732a9",
+    "templateBundleSha256": "8a21c5c47e1e1a1cdb62d60e34b2f03eaefa1126f896200541fc507463a2f744",
     "transformers": {
       "currentBaseCoverageVerified": false,
       "currentBaseRuntime": {

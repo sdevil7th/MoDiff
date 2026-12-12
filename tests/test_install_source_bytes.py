@@ -48,3 +48,24 @@ def test_reviewed_published_wheel_install_uses_the_dependency_lock(tmp_path):
         "diffusers-0.43.0-py3-none-any.whl#sha256=8afb8ff1b09d693854de0412d8bdc94fc9e6e6e4efefb2386c616f64a4dc9ac6"
     )
     assert run.call_args.kwargs == {}
+
+
+def test_windows_git_children_inherit_an_intentionally_empty_value(monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows native environment regression")
+    from conftest import _restore_empty_git_environment
+
+    key = "MODIFF_TEST_EMPTY_VALUE"
+    monkeypatch.setenv(key, "")
+    with mock.patch.dict(os.environ, {"MODIFF_TEST_SETTING": "temporary"}):
+        pass
+    _restore_empty_git_environment([key])
+    subprocess.run(
+        [sys.executable, "-c", f"import os; assert os.environ[{key!r}] == ''"],
+        check=True,
+    )
