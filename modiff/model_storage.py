@@ -42,6 +42,7 @@ def inspect_model_storage(root: Path, *, max_entries: int = 100_000) -> dict:
     total = 0
     partial = False
     seen = set()
+    indexed = set()
     groups = defaultdict(lambda: defaultdict(set))
     scanned = 0
 
@@ -83,6 +84,7 @@ def inspect_model_storage(root: Path, *, max_entries: int = 100_000) -> dict:
                     visit(Path(entry.path), repo, blobs=False, depth=depth + 1)
             if not stat.S_ISREG(info.st_mode) or entry.name.endswith(".incomplete"):
                 continue
+            indexed.add(repo)
             key = (info.st_dev, info.st_ino) if info.st_ino else entry.path
             if key not in seen:
                 total += info.st_size
@@ -110,6 +112,7 @@ def inspect_model_storage(root: Path, *, max_entries: int = 100_000) -> dict:
                 repos.update(owners)
     return {
         "indexedBytes": total,
+        "indexedRepos": sorted(indexed),
         "possibleDuplicateBytes": duplicate_bytes,
         "possibleDuplicateRepos": sorted(repos),
         "partial": partial,

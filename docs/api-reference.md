@@ -2635,7 +2635,10 @@ Uploads are written under configured data subdirectories and share the configure
 - `GET /model_cache/storage` reports `cacheFreeBytes`, `dataFreeBytes` and
   `sameDrive` (null when unknown). `indexedBytes` counts regular files under
   configured Hub model snapshots and blobs once per file identity, excluding
-  links to other files and unfinished downloads. `possibleDuplicateBytes` and
+  links to other files and unfinished downloads. `indexedRepos` lists model
+  IDs represented in that scan. Intersect this with model entries in the
+  Hub inventory, which may also include datasets and other cache roots.
+  `possibleDuplicateBytes` and
   `possibleDuplicateRepos` estimate repeated, separately stored blobs by ID
   and size. They do not establish byte equality or authorize removal.
   `partial` signals a truncated or unreadable scan. Use `?refresh=true` to

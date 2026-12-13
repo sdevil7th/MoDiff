@@ -26,10 +26,14 @@ def test_estimates_are_not_removal_advice(tmp_path):
     alias = tmp_path / "models--team--alias" / "blobs" / one.name
     alias.parent.mkdir(parents=True)
     os.link(one, alias)
+    dataset = tmp_path / "datasets--team--first" / "blobs" / "sample"
+    dataset.parent.mkdir(parents=True)
+    dataset.write_bytes(b"gallery")
     before = set(tmp_path.rglob("*"))
     with patch.object(Path, "open", side_effect=AssertionError("must not open weight files")):
         result = inspect_model_storage(tmp_path)
     assert result["indexedBytes"] == 21
+    assert result["indexedRepos"] == ["team/alias", "team/different-size", "team/first", "team/second", "team/third"]
     assert result["possibleDuplicateBytes"] == 5
     assert sorted(result["possibleDuplicateRepos"]) == ["team/alias", "team/first", "team/second"]
     assert result["partial"] is False
@@ -76,5 +80,10 @@ def test_read_only_storage_endpoint_uses_configured_cache(tmp_path):
             assert body["dataFreeBytes"] > 0
             assert isinstance(body["sameDrive"], bool)
             assert "path" not in body
+            assert body["indexedRepos"] == ["team/owned"]
+            blob(root, "added")
+            with patch.object(server, "_refresh_model_indexes", side_effect=AssertionError("no global scan")):
+                fresh = await server.model_cache_storage(SimpleNamespace(query={"refresh": "true"}))
+            assert json.loads(fresh.text)["indexedRepos"] == ["team/added", "team/owned"]
 
     asyncio.run(exercise())
