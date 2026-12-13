@@ -53,6 +53,12 @@ def test_scheduler_picker_waits_for_a_source_and_never_runs_unbound(signal):
         publish.assert_called_once()
 
 
+def test_scheduler_picker_distinguishes_ddim_from_ddpm():
+    options = Scheduler.params["scheduler"]["options"]
+    assert options["DDIMScheduler"].lower() == "ddim"
+    assert options["DDPMScheduler"].lower() == "ddpm"
+
+
 def test_scheduler_selection_can_use_the_connected_runtime_model_identity():
     node = object.__new__(Scheduler)
     with patch.object(Scheduler, "get_signal_value", side_effect=AssertionError("browser RPC")):

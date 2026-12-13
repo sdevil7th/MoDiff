@@ -319,7 +319,7 @@ class Scheduler(NodeBase):
             "label": "Scheduler",
             "fieldOptions": {"loading": True},
             "options": {
-                "DDIMScheduler": "dimm",
+                "DDIMScheduler": "ddim",
                 "DDPMScheduler": "ddpm",
                 "DEISMultistepScheduler": "deis",
                 "DPMSolverMultistepScheduler": "dpmpp_2m",
