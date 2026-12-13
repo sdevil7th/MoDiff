@@ -150,9 +150,19 @@ class TaskAuthoringTests(unittest.TestCase):
 
         starter = resolve_operation_starter(MODULE_MAP, self.catalog["operationContracts"],
                                            {"pipelineClass": "ZImageModularPipeline", "task": "text_to_image"})
+        owner = next(node for node in starter["nodes"] if "repo_id" in node["params"])
+        for key in ("revision", "execution_profile_id", "reviewed_variant"):
+            owner["params"].setdefault(key, {}).update(default="stale", value="stale")
+            owner["values"][key] = "stale"
         original = deepcopy(starter)
         unbound = unbind_starter(starter)
         self.assertEqual(starter, original)
+        cleared = next(node for node in unbound["nodes"] if "repo_id" in node["params"])
+        self.assertTrue(cleared["params"]["repo_id"]["required"])
+        for key in ("revision", "execution_profile_id", "reviewed_variant"):
+            self.assertEqual(cleared["params"][key]["default"], "")
+            self.assertEqual(cleared["params"][key]["value"], "")
+            self.assertEqual(cleared["values"][key], "")
         graph = starter_api_graph(unbound)
         self.assertCountEqual(
             [node["action"] for node in graph["nodes"].values()],

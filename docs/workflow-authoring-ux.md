@@ -42,6 +42,33 @@ third followed by the first, or leave the field empty to select the whole batch.
 When the incoming wire carries latents, connect a **VAE** and choose the
 **Decode device**. A wire carrying decoded image pixels needs no decoding.
 
+### Check a draft before running
+
+A fresh task opens on the first missing model, source, or prompt. Use **Workflow stages** in
+Studio to move between visible cards. Pick a card to focus it, or use Fit to see the whole
+graph. Opening a saved tab preserves its own layout. A preview shows a result in the editor.
+Add a connected **Export** stage when you need a media file.
+
+When Run is blocked, open the status in Studio. Each required input appears once even
+when both the file check and the graph check find it. Two inputs with the same name
+can still need two separate files. **Choose model** opens the model picker on a visible
+owner. **Choose source image** and **Choose mask** open the relevant backend file
+picker. Use the upload area on Media Input for a file on this computer. For a nested
+or ambiguous input, use **Inspect node** and expand its Block. Recheck after switching
+tabs or changing the graph. Auto checks memory separately before dispatch.
+
+An unbound draft starts with an empty model, revision, execution profile and checkpoint
+variant. Choose an exact model for the task or connect a compatible supplier. An
+independent **Checkpoint variant** control, when present, refines the selected model.
+Opening the picker never downloads weights or approves terms.
+
+**Templates** keeps the search and filters while you inspect a recipe. In a comparison,
+focus the divider and press Left or Right to move it, or Home and End for a single
+side. **Back to templates** returns to the card. A missing comparison offers a retry.
+In an empty Gallery, **Import media** uploads a file to the connected backend.
+**Browse templates** opens the recipe browser. The toolbar Export menu also offers
+workflow and result packages, graph files and services.
+
 ## Start a workflow
 
 In Developer, search for an action or filter by Image, Audio, Video, 3D, or Text &

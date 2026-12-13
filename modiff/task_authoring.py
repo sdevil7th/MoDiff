@@ -73,7 +73,10 @@ def unbind_starter(starter):
                 result["requiredInputs"].append(required)
             found = True
         elif key in {"revision", "execution_profile_id", "reviewed_variant"}:
+            # A restored draft or a reset must not resurrect the example's pin.
             field["value"] = ""
+            if "default" in field:
+                field["default"] = ""
             loader["values"][key] = ""
     if not found:
         raise ValueError("This task does not yet declare an editable model input.")
