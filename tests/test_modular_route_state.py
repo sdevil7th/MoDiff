@@ -1946,15 +1946,28 @@ class OpaqueRoutePrimitiveTests(unittest.TestCase):
 
 
 class SDXLIPAdapterReceiptTests(unittest.TestCase):
+    def test_both_embedding_lists_follow_execution_device_without_moving_receipt(self):
+        for key in ("ip_adapter_embeds", "negative_ip_adapter_embeds"):
+            with self.subTest(key=key):
+                original = torch.zeros((1, 1, 1280), dtype=torch.float16)
+                embeddings = [original]
+                # A distinct destination even on the CPU-only CI runner.
+                isolated = _isolate_mutated_upstream_input(key, embeddings, device=torch.device("meta"))
+                self.assertEqual(isolated[0].device.type, "meta")
+                self.assertEqual(isolated[0].dtype, original.dtype)
+                self.assertEqual(isolated[0].shape, original.shape)
+                self.assertIs(embeddings[0], original)
+                self.assertEqual(original.device.type, "cpu")
+
     def test_upstream_embedding_list_normalization_is_isolated_from_the_receipt(self):
         embeddings = [torch.zeros((1, 1, 1280))]
-        isolated = _isolate_mutated_upstream_input("ip_adapter_embeds", embeddings)
+        isolated = _isolate_mutated_upstream_input("ip_adapter_embeds", embeddings, device="cpu")
         self.assertIsNot(isolated, embeddings)
         self.assertIs(isolated[0], embeddings[0])
         isolated[0] = torch.cat([isolated[0]], dim=0)
         self.assertIsNot(isolated[0], embeddings[0])
         self.assertIs(
-            _isolate_mutated_upstream_input("prompt_embeds", embeddings),
+            _isolate_mutated_upstream_input("prompt_embeds", embeddings, device="meta"),
             embeddings,
         )
 

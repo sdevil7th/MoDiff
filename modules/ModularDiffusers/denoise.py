@@ -71,17 +71,18 @@ _DENOISE_IMAGE_LATENT_DIMENSIONS = ("height", "width")
 _MUTATED_UPSTREAM_LIST_INPUTS = frozenset({"ip_adapter_embeds", "negative_ip_adapter_embeds"})
 
 
-def _isolate_mutated_upstream_input(name, value):
+def _isolate_mutated_upstream_input(name, value, *, device):
     """Keep upstream list normalization from rewriting a backend receipt.
 
     SDXL's reviewed before-denoise block assigns ``torch.cat`` results back
     into both IP-Adapter embedding lists, including when batch size is one.
-    A shallow list copy lets upstream perform that documented normalization
-    without changing the backend-issued bundle or its tensor provenance.
+    The image encoder can stay on CPU while the UNet runs on an accelerator.
+    Stage only the validated embeddings on the denoiser's execution device.
+    Keep the original list and tensor identities in the backend receipt.
     """
 
     if name in _MUTATED_UPSTREAM_LIST_INPUTS and type(value) is list:
-        return list(value)
+        return [embedding.to(device=device) for embedding in value]
     return value
 
 
@@ -1078,7 +1079,7 @@ class Denoise(NodeBase):
             elif isinstance(value, dict) and name not in blocks.input_names:
                 for k, v in value.items():
                     if k in blocks.input_names:
-                        node_kwargs[k] = _isolate_mutated_upstream_input(k, v)
+                        node_kwargs[k] = _isolate_mutated_upstream_input(k, v, device=device)
                     else:
                         expected_inputs = "\n  - ".join(blocks.input_names)
                         logger.warning(
