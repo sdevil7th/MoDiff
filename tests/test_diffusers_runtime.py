@@ -10,6 +10,7 @@ from modules import MODULE_MAP
 from modules.DiffusersRuntime.main import (
     ATTENTION_BACKENDS,
     ApplyPipelineRuntimeConfig,
+    DiffusersExecutionRecipe,
     LoadPrequantizedDiffusersComponent,
     PipelineQuantizationConfigV2,
     apply_attention_backend,
@@ -100,6 +101,18 @@ class FakePipelineQuantizationConfig:
 
 
 class DiffusersRuntimeTests(unittest.TestCase):
+    def test_recipe_follows_host_device_until_the_user_chooses_a_device(self):
+        from utils.torch_utils import DEFAULT_DEVICE
+
+        self.assertEqual(DiffusersExecutionRecipe.params["device"]["default"], DEFAULT_DEVICE)
+        for host in ("cpu:0", "mps:0", "cuda:0"):
+            with self.subTest(host=host), patch("modules.DiffusersRuntime.main.DEFAULT_DEVICE", host):
+                self.assertEqual(build_execution_recipe()["device"], host)
+                node = DiffusersExecutionRecipe()
+                for values in ({}, {"device": ""}, {"device": "cuda:1"}):
+                    result = node.execute(**values)["execution_recipe"]
+                    self.assertEqual(result["device"], values.get("device") or host)
+
     def test_gguf_loader_pins_cataloged_artifact_and_base_config_independently(self):
         calls = {}
 

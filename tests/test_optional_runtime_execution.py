@@ -718,6 +718,7 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
     def test_reviewed_custom_preview_actions_do_not_probe_or_install_the_runtime(self):
         catalog = mock.Mock(side_effect=AssertionError("preview must not inspect the runtime catalog"))
         cases = (
+            ("modules.ModularDiffusers", "ModelsLoader", "set_filters"),
             ("modules.ModularDiffusers", "ModelsLoader", "refresh_pipeline_identity"),
             ("modules.ModularDiffusers", "DynamicBlockNode", "update_node"),
             ("modules.DiffusersImage", "LoadPipeline", "update_pipeline_contract"),
@@ -748,6 +749,20 @@ class OptionalRuntimeRequirementTests(unittest.TestCase):
                 )
                 self.assertFalse(requirement["requiredNow"])
                 self.assertEqual(requirement["state"], "base_satisfied")
+        catalog.assert_not_called()
+
+    def test_unassigned_model_picker_can_populate_without_authorizing_execution(self):
+        catalog = mock.Mock(side_effect=AssertionError("empty picker must not inspect providers"))
+        loader = ("modules.ModularDiffusers", "ModelsLoader")
+        values = {"model_type": "", "repo_id": {"source": "hub", "value": ""}}
+        preview = field_action_optional_runtime_requirement(*loader, "set_filters", values, catalog_resolver=catalog)
+        self.assertEqual(preview["state"], "base_satisfied")
+        for check in (
+            loader_optional_runtime_requirement(*loader, values, catalog_resolver=catalog),
+            field_action_optional_runtime_requirement(*loader, "execute", values, catalog_resolver=catalog),
+        ):
+            self.assertEqual(check["state"], "unavailable")
+            self.assertTrue(check["requiredNow"])
         catalog.assert_not_called()
 
     def test_local_custom_and_malformed_shared_selectors_fail_closed_after_cutover(self):

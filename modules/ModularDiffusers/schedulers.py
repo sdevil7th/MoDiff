@@ -372,7 +372,12 @@ class Scheduler(NodeBase):
         return scheduler
 
     def updateNode(self, values, ref):
-        value = self._selected_scheduler(values.get("scheduler"))
+        model_type = self.get_signal_value("scheduler_in")
+        # The editor mounts the selector before its source is wired. Publish
+        # no settings until the upstream model supplies its allowed classes.
+        if model_type in (None, "") and isinstance(ref, dict) and ref.get("key") == "scheduler":
+            return
+        value = self._selected_scheduler(values.get("scheduler"), model_type)
 
         params = SCHEDULER_CONFIGS.get(value, {})
         self.send_node_definition(params)

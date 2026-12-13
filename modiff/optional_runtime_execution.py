@@ -368,6 +368,13 @@ def loader_optional_runtime_requirement(
 
 _DECLARATIVE_FIELD_ACTIONS = frozenset(
     {
+        # The picker needs its initial options before a checkpoint exists.
+        # set_filters updates metadata and calls refresh_pipeline_identity.
+        (
+            "modules.ModularDiffusers",
+            "ModelsLoader",
+            "set_filters",
+        ),
         (
             "modules.ModularDiffusers",
             "ModelsLoader",

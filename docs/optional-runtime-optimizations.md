@@ -199,6 +199,16 @@ executable paths; field actions use their authorized module, action, and
 values. Both are rechecked at the worker/pre-import boundary, and client
 `runtimeHints` cannot authorize execution.
 
+Opening **Model Setup → Shared modular components** populates the model
+picker before a checkpoint is selected. Filtering the list and refreshing
+model identity only read metadata. Running the loader still requires a
+valid execution profile and its runtime checks.
+
+New **Runtime Settings → Execution Settings** cards use the same detected
+device as the model loader. On Apple Silicon with Metal available this is
+`mps:0`. A saved device choice stays explicit, so review that field when
+moving a recipe between machines.
+
 A non-active required overlay returns HTTP `409` with a bounded public blocker:
 `error`, `category: optional_runtime`, `error_code`, `message`,
 `recovery_hint`, and the seven-field `optionalRuntimeRequirement`. Worker

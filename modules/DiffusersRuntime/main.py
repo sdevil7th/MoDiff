@@ -21,7 +21,7 @@ from modiff.model_artifact_catalog import (
     resolve_model_revision,
 )
 from modules.DiffusersImage.main import QUANT_COMPONENTS, quant_config_for
-from utils.torch_utils import str_to_dtype
+from utils.torch_utils import DEFAULT_DEVICE, str_to_dtype
 
 
 ATTENTION_BACKENDS = [
@@ -983,7 +983,7 @@ def build_execution_recipe(
     device_map_overrides: Any = None,
     max_memory: Any = None,
     offload_mode: str = "none",
-    device: str = "cuda:0",
+    device: str | None = None,
     attention_backend: str = "auto",
     attention_components: Any = None,
     vae_slicing: bool = True,
@@ -1037,7 +1037,7 @@ def build_execution_recipe(
         "device_map_strategy": normalized_device_map,
         "max_memory": normalized_memory,
         "offload_mode": normalized_offload,
-        "device": str(device or "cuda:0"),
+        "device": str(device or DEFAULT_DEVICE),
         "attention_backend": normalized_attention_backend,
         "attention_components": _string_list(attention_components),
         "vae_slicing": bool(vae_slicing),
@@ -2209,7 +2209,7 @@ class DiffusersExecutionRecipe(NodeBase):
             "options": ["none", "model_cpu", "sequential_cpu", "group_cpu", "group_disk"],
             "default": "none",
         },
-        "device": {"label": "Execution Device", "type": "string", "default": "cuda:0"},
+        "device": {"label": "Execution Device", "type": "string", "default": DEFAULT_DEVICE},
         "attention_backend": {
             "label": "Attention Backend",
             "type": "string",
@@ -2278,7 +2278,7 @@ class DiffusersExecutionRecipe(NodeBase):
             device_map_overrides=kwargs.get("device_map_overrides"),
             max_memory=kwargs.get("max_memory"),
             offload_mode=kwargs.get("offload_mode") or "none",
-            device=kwargs.get("device") or "cuda:0",
+            device=kwargs.get("device"),
             attention_backend=kwargs.get("attention_backend") or "auto",
             attention_components=kwargs.get("attention_components"),
             vae_slicing=bool(kwargs.get("vae_slicing", True)),
