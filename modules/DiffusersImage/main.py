@@ -5155,10 +5155,12 @@ class LoadPipeline(NodeBase):
                 scope=f"diffusers-image-{index}" if len(offload_targets) > 1 else "diffusers-image",
                 **adapter_offload,
             )
-            if conditioning_component is not None and getattr(offload_result, "method", None) == "preserve_device_map":
-                # Diffusers streams its own components but leaves separately
-                # supplied ones where they were loaded. Move only that component.
-                conditioning_component.to(device)
+            if getattr(offload_result, "method", None) == "preserve_device_map":
+                # The direct map covers only weights streamed by Diffusers.
+                # Move supplied components without resetting the resident pipeline.
+                for supplied in (conditioning_component, prequantized_transformer):
+                    if supplied is not None:
+                        supplied.to(device)
             self.progress(
                 -1,
                 phase="component_placement",

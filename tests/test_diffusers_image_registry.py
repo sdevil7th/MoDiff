@@ -4465,9 +4465,13 @@ class DiffusersImageRegistryTests(unittest.TestCase):
             @classmethod
             def from_pretrained(cls, repo, **kwargs):
                 loaded.update({"repo": repo, "kwargs": kwargs})
-                return cls()
+                pipeline = cls()
+                pipeline.hf_device_map = kwargs.get("device_map")
+                pipeline.transformer = kwargs["transformer"]
+                return pipeline
 
         component = SimpleNamespace(
+            to=Mock(),
             _modiff_prequantized_component_contract={
                 "schemaVersion": 1,
                 "artifactRepo": "city96/FLUX.1-schnell-gguf",
@@ -4507,6 +4511,24 @@ class DiffusersImageRegistryTests(unittest.TestCase):
         self.assertIs(loaded["kwargs"]["transformer"], component)
         self.assertEqual(loaded["kwargs"]["revision"], catalog_revision(FLUX_SCHNELL_REPO))
         self.assertNotIn("quantization_config", loaded["kwargs"])
+        component.to.assert_not_called()
+
+        # A direct map covers weights loaded by Diffusers. The supplied GGUF
+        # transformer starts on CPU and must be placed separately.
+        with patch("modules.DiffusersImage.main.pipeline_class_from_name", return_value=FakePipeline):
+            node.execute(
+                model_id={"source": "hub", "value": FLUX_SCHNELL_REPO},
+                pipeline_class="FluxPipeline",
+                mode="text_to_image",
+                revision=catalog_revision(FLUX_SCHNELL_REPO),
+                dtype="bfloat16",
+                prequantized_transformer=component,
+                auto_offload=False,
+                offload_mode="none",
+                device="cuda:0",
+            )
+        self.assertEqual(loaded["kwargs"]["device_map"], "cuda")
+        component.to.assert_called_once_with("cuda:0")
 
         component._modiff_prequantized_component_contract["filename"] = "flux1-schnell-Q5_0.gguf"
         with self.assertRaisesRegex(ValueError, "reviewed FLUX.1-schnell Q4_0"):
