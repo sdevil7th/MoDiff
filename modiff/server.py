@@ -562,6 +562,7 @@ from modiff.studio_execution_specs import (
     validate_studio_execution_specs,
 )
 from modiff.model_artifact_catalog import require_catalog_revision
+from modiff.model_storage import inspect_model_storage, storage_capacity
 from modiff.hf_cache_deletion import (
     HfCacheDeletionPlanError,
     build_hf_cache_deletion_plan,
@@ -1583,6 +1584,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/local_models", self.local_models),
                 web.get("/hf_cache", self.hf_cache),
                 web.post("/hf_token", self.hf_token),
+                web.get("/model_cache/storage", self.model_cache_storage),
                 web.get("/model_cache/diagnostics", self.model_cache_diagnostics),
                 web.get("/custom_modules", self.custom_modules_list),
                 web.post("/custom_modules/refresh", self.custom_modules_refresh),
@@ -16733,6 +16735,16 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 "source": "modiff-backend",
             }
         )
+
+    async def model_cache_storage(self, request):
+        refresh = str(request.query.get("refresh", "")).lower() in ("1", "true", "yes")
+        generation = await (self._refresh_model_indexes() if refresh else self._settled_model_discovery_generation())
+        root = model_download_cache_root()
+        summary = await self._model_discovery_snapshot(
+            ("model_storage", str(root)), generation, lambda: inspect_model_storage(root)
+        )
+        capacity = await asyncio.to_thread(storage_capacity, root, Path(self.data_dir))
+        return web.json_response({**summary, **capacity})
 
     async def model_cache_diagnostics(self, request):
         refresh = str(request.query.get("refresh", "")).lower() in ("1", "true", "yes")

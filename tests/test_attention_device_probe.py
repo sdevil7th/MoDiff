@@ -54,6 +54,17 @@ class AttentionDeviceTests(unittest.TestCase):
             "aten::_scaled_dot_product_cudnn_attention",
         ]), ["_native_cudnn", "_native_efficient", "cpu_flash"])
 
+    def test_metal_is_single_device_and_never_silently_falls_back(self):
+        self.assertEqual(normalize_attention_device("mps:0"), "mps")
+        self.assertEqual(normalize_attention_device("mps"), "mps")
+        with self.assertRaises(ValueError):
+            normalize_attention_device("mps:1")
+        with patch("torch.backends.mps.is_available", return_value=False):
+            with self.assertRaisesRegex(ValueError, "MPS"):
+                probe_device_attention("mps")
+        op = "aten::_scaled_dot_product_attention_math_for_mps"
+        self.assertEqual(classify_sdpa_operators([op]), ["_native_math"])
+
     def test_device_is_bounded_before_loading_torch(self):
         self.assertEqual(normalize_attention_device("cpu:0"), "cpu")
         for value in ("cpu", "cuda", "cuda:0", "cuda:12"):

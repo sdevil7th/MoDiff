@@ -12,6 +12,7 @@ _PROVIDER_OPS = {
     "aten::_cudnn_attention_forward": "_native_cudnn",
     "aten::_scaled_dot_product_efficient_attention": "_native_efficient",
     "aten::_efficient_attention_forward": "_native_efficient",
+    "aten::_scaled_dot_product_attention_math_for_mps": "_native_math",
     "aten::_scaled_dot_product_attention_math": "_native_math",
     "aten::_scaled_dot_product_flash_attention_for_cpu": "cpu_flash",
 }
@@ -33,8 +34,10 @@ def normalize_attention_device(device):
     # MoDiff's device registry emits cpu:0. Torch's CPU allocator is unindexed.
     if device == "cpu:0":
         return "cpu"
+    if device in ("mps", "mps:0"):
+        return "mps"
     if not isinstance(device, str) or not re.fullmatch(r"cpu|cuda(?::(?:0|[1-9][0-9]?))?", device):
-        raise ValueError("Choose a CPU or CUDA/ROCm device available in this worker.")
+        raise ValueError("Choose a CPU, MPS or CUDA/ROCm device available in this worker.")
     return device
 
 
@@ -46,6 +49,9 @@ def probe_device_attention(device_name):
 
     device = torch.device(device_name)
     accelerator = device.type == "cuda"
+    metal = device.type == "mps"
+    if metal and not torch.backends.mps.is_available():
+        raise ValueError("This worker has no available Apple MPS device.")
     if accelerator:
         if not torch.cuda.is_available():
             raise ValueError("This worker has no CUDA or ROCm device.")
@@ -71,7 +77,14 @@ def probe_device_attention(device_name):
     with torch.inference_mode():
         for bias in (None, mask):
             with sdpa_kernel(SDPBackend.MATH):
-                reference = scaled_dot_product_attention(q, k, v, attn_mask=bias)
+                # MPS does not use CUDA's backend selector. Compare against an
+                # independent CPU math path rather than the same Metal operation.
+                if metal:
+                    reference = scaled_dot_product_attention(
+                        q.cpu(), k.cpu(), v.cpu(), attn_mask=None if bias is None else bias.cpu()
+                    )
+                else:
+                    reference = scaled_dot_product_attention(q, k, v, attn_mask=bias)
             for requested, backend in choices:
                 result = {"requested": requested, "masked": bias is not None, "status": "unavailable",
                           "providers": [], "matchesMath": None, "reason": ""}
@@ -83,7 +96,7 @@ def probe_device_attention(device_name):
                         with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as trace:
                             output = scaled_dot_product_attention(q, k, v, attn_mask=bias)
                         providers = classify_sdpa_operators(event.key for event in trace.key_averages())
-                        matches = torch.allclose(output, reference, rtol=.01, atol=.002)
+                        matches = torch.allclose(output.cpu() if metal else output, reference, rtol=.01, atol=.002)
                 except torch.OutOfMemoryError:
                     result.update(status="failed", reason="The worker had insufficient memory for the check.")
                     continue
@@ -109,7 +122,7 @@ def probe_device_attention(device_name):
                 else:
                     result["status"] = "passed"
     return {
-        "scope": "device_probe", "device": str(device), "deviceName": torch.cuda.get_device_name(device) if accelerator else "CPU",
+        "scope": "device_probe", "device": str(device), "deviceName": torch.cuda.get_device_name(device) if accelerator else ("Apple MPS" if metal else "CPU"),
         "dtype": str(dtype).removeprefix("torch."), "shape": list(shape), "torchVersion": str(torch.__version__),
         "cases": cases,
     }
