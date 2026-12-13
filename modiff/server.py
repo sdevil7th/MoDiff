@@ -3046,8 +3046,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         if "operation" not in values:
             # Raw library cards haven't gone through operation authoring. Keep
             # resolved operations, saved graphs, and registry definitions intact.
-            from modiff.operation_catalog import fresh_device_offload_defaults
-            for key, value in fresh_device_offload_defaults(module, params).items():
+            from modiff.operation_catalog import fresh_library_defaults
+            for key, value in fresh_library_defaults(module, action, params).items():
                 described[key]["value"] = value
         return {
             "module": module,

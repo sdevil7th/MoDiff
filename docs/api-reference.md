@@ -2217,6 +2217,10 @@ supported model.
 ```
 
 The actual `params` schema is node-defined and can include display metadata, supported values, dynamic actions, input/output types, and model selectors. Use the live registry rather than hardcoding a parallel node schema.
+For a new library pipeline loader, a reviewed default Hub repository includes
+its catalogue revision in the initial field values. Saving immediately can
+therefore preserve that revision even while field updates are still in flight.
+This default does not rewrite a saved model selection or an operation binding.
 
 ### Graph execution and queue state
 

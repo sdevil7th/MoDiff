@@ -15,6 +15,26 @@ _STANDARD_DEFAULT_MODULES = {
     "modules.DiffusersImage", "modules.DiffusersAudio", "modules.DiffusersVideo", "modules.DiffusersThreeD",
 }
 
+
+def fresh_library_defaults(module, action, params):
+    """Seed only newly inserted cards, before asynchronous field actions run."""
+    defaults = fresh_device_offload_defaults(module, params)
+    if module not in _STANDARD_DEFAULT_MODULES or action != "LoadPipeline":
+        return defaults
+    model = params.get("model_id", {}).get("value")
+    revision = params.get("revision")
+    if (isinstance(model, dict) and model.get("source") == "hub"
+            and isinstance(model.get("value"), str) and model["value"]
+            and isinstance(revision, dict) and not revision.get("value") and not revision.get("default")):
+        # Match the loader field action. Never infer a pin for a different
+        # repository, a local source, or a user-authored model selection.
+        from modiff.model_artifact_catalog import catalog_revision
+        pin = catalog_revision(model["value"])
+        if pin is not None:
+            defaults["revision"] = pin
+    return defaults
+
+
 def fresh_device_offload_defaults(module, params, binding=None):
     """Choose resident placement for newly authored Metal cards that allow it."""
     if (module not in _STANDARD_DEFAULT_MODULES | {"modules.ModularDiffusers", "modules.DiffusersRuntime"}

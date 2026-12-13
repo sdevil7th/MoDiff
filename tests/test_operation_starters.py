@@ -17,6 +17,32 @@ class OperationStarterTests(unittest.TestCase):
 
         return resolve_operation_starter(MODULE_MAP, self.contracts, {"pipelineClass": pipeline, "task": task})
 
+    def test_raw_model_cards_are_pinned_before_field_actions(self):
+        from copy import deepcopy
+
+        from modiff.model_artifact_catalog import require_catalog_revision
+        from modiff.server import WebServer
+
+        server = object.__new__(WebServer)
+        action = "LoadPipeline"
+        for module in ("modules.DiffusersVideo", "modules.DiffusersImage", "modules.DiffusersAudio"):
+            with self.subTest(module=module):
+                definition = MODULE_MAP[module][action]
+                prior = deepcopy(definition["params"]["revision"])
+                fields = server._describe_registered_node(module, action, definition)["params"]
+                repo = fields["model_id"]["value"]["value"]
+                self.assertEqual(fields["revision"].get("value"), require_catalog_revision(repo))
+                self.assertEqual(definition["params"]["revision"], prior)
+                # Only a fresh, unbound library card should receive this default.
+                bound = server._describe_registered_node(module, action, {**definition, "operation": {}})
+                self.assertEqual(bound["params"]["revision"].get("value"), prior.get("value"))
+                for source, pinned in (("local", ""), ("hub", "a" * 40)):
+                    changes = deepcopy(definition["params"])
+                    changes["model_id"]["value"]["source"] = source
+                    changes["revision"]["value"] = pinned
+                    described = server._describe_registered_node(module, action, {**definition, "params": changes})
+                    self.assertEqual(described["params"]["revision"]["value"], pinned)
+
     def test_new_sdxl_starter_and_library_loader_choose_supported_device_offload(self):
         from modiff.operation_starters import resolve_operation_starter
         from modiff.server import WebServer
