@@ -258,6 +258,19 @@ Preview into **Image Output**, including decoders whose backend operation uses
 the generic `diffusion.decode_latents` identity. This changes presentation only;
 the executable decoder, output fields and Preview edge remain intact.
 
+### Export a weighted LoRA
+
+**Merge Diffusers LoRA Artifact** requires a component with PEFT's weighted
+merge and adapter export APIs. Select the transformer or UNet that holds
+**all** the source adapters. Loading an adapter on a text encoder does not
+make it available on the denoiser. A component can support mixing weights
+at inference time without supporting export.
+
+Use a fresh output directory and a new adapter name without dots or path
+separators. MoDiff writes the adapter and its merge manifest together.
+With a PEFT wrapper, MoDiff removes the temporary merge from memory after
+export and keeps the original adapters available for another mix.
+
 ### Guidance control visibility
 
 Removing a Guidance row through Configure interface hides the row, not the
