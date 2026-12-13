@@ -444,8 +444,9 @@ class TileImage(NodeBase):
     }
 
     def execute(self, **kwargs):
-        images, singular = _images(kwargs.get("image"))
-        if not singular:
+        # Merge and some model adapters return a list even for one image.
+        images, _ = _images(kwargs.get("image"))
+        if len(images) != 1:
             raise ValueError("Split Image into Tiles accepts exactly one image per execution.")
         try:
             rows = int(kwargs.get("rows", 2))
@@ -653,10 +654,10 @@ class MaskComposite(NodeBase):
     }
 
     def execute(self, **kwargs):
-        background, background_singular = _images(kwargs.get("background"), name="background")
-        foreground, foreground_singular = _images(kwargs.get("foreground"), name="foreground")
-        masks, mask_singular = _images(kwargs.get("mask"), name="mask")
-        if not background_singular or not foreground_singular or not mask_singular:
+        background, _ = _images(kwargs.get("background"), name="background")
+        foreground, _ = _images(kwargs.get("foreground"), name="foreground")
+        masks, _ = _images(kwargs.get("mask"), name="mask")
+        if not len(background) == len(foreground) == len(masks) == 1:
             raise ValueError("Mask Composite accepts exactly one background, foreground, and mask image.")
         background_image = background[0]
         foreground_image = foreground[0]

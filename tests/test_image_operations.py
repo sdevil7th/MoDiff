@@ -95,6 +95,23 @@ class ImageOperationTests(unittest.TestCase):
                 y=6,
             )
 
+    def test_single_output_from_merge_can_be_tiled_and_composited(self):
+        from modules.Image.main import Merge
+
+        source = Image.new("RGB", (4, 2), "red")
+        overlay = Image.new("RGB", (4, 2), "blue")
+        mask = Image.new("L", (4, 2), 255)
+        result = Merge().execute(image_from=source, image_to=overlay, mask=mask)["output"]
+        self.assertEqual(len(result), 1)
+        tiles = TileImage().execute(image=result, rows=1, columns=2)
+        self.assertEqual([tile.size for tile in tiles["tiles"]], [(2, 2), (2, 2)])
+        inputs = {"background": [source], "foreground": result, "mask": (mask,)}
+        node = MaskComposite()
+        self.assertEqual(node.execute(**inputs)["output"].convert("RGB").tobytes(), result[0].convert("RGB").tobytes())
+        for name in inputs:
+            with self.subTest(field=name), self.assertRaisesRegex(ValueError, "exactly one"):
+                node.execute(**{**inputs, name: inputs[name] * 2})
+
     def test_tile_uses_row_major_rectangles_and_preserves_every_pixel(self):
         source = Image.new("RGB", (5, 3))
         for y in range(source.height):

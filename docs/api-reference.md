@@ -2222,6 +2222,10 @@ its catalogue revision in the initial field values. Saving immediately can
 therefore preserve that revision even while field updates are still in flight.
 This default does not rewrite a saved model selection or an operation binding.
 
+Split Image into Tiles and Mask Composite require exactly one image on each
+image input. They accept a single image or a one-item list or tuple from a
+previous stage such as Merge Images. A larger batch needs an explicit selection.
+
 ### Graph execution and queue state
 
 `POST /graph` accepts the API graph exported by the client. A submitted `sid` associates WebSocket events with the initiating session. A successful response includes a generated `task_id`; it means the graph was queued, not that execution succeeded.
