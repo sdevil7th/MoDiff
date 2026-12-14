@@ -67,6 +67,8 @@ The point model is [SAM 2.1 Tiny](https://huggingface.co/facebook/sam2.1-hiera-t
 
 An accepted `accepted-mask-v1` stroke references a preserved image file in the source backup. Reopening needs no inference. Video picks store `contour` on a key and `matchOutline` on its region. Small unique patches can follow a near-identical local translation, otherwise the ordinary optical flow applies. POST `/media/source-edit` with `prepareSelection` set to `mask` or `regions` requires visible pixels and returns `selectionSize` for wiring the composite. `protectSelection` inverts the combined selection before protected areas are subtracted.
 
+For FLUX.3 reference edits, use **Select a region → Edit with a model** with the matching runtime active. You can add several picks to one mask. Keep the source image connected to both the image encoder and the background of **Composite with Mask**. Its **Edit mask** controls which pixels survive from the resized model output. Keep **Preview** connected to that composite. This route supports a single combined selection. Separate prompts per region require a different graph.
+
 For strict edits the Studio WebP preview of Composite with Mask uses lossless encoding. For external delivery use PNG to retain the exact protected pixels. JPEG and lossy WebP exports can change them. Compare the saved output with the painted source at full resolution. A mask limits the area that can change. The edit model, prompt and strength determine how much changes there.
 
 Subject selection runs the detector and segmenter in sequence on CPU. The preflight reserves 3 GiB of available memory plus 64 bytes per source pixel for the projection. If there is too little memory, try a smaller image or the ordinary colour selector.

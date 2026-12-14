@@ -91,7 +91,11 @@ def assert_manager_placement_scope(manager, owner_id):
     from diffusers import ComponentsManager
     from torch.nn import Module
     if type(manager) is not ComponentsManager:
-        raise ValueError("Selected Model CPU placement requires its genuine component manager.")
+        # MoDiff overrides remove() for streamed weights, keeping Diffusers'
+        # hook management intact. Other subclasses have no reviewed contract.
+        from modules.ModularDiffusers import _MoDiffComponentsManager
+        if type(manager) is not _MoDiffComponentsManager:
+            raise ValueError("Selected Model CPU placement requires its genuine component manager.")
     for identity, component in manager.components.items():
         if isinstance(component, Module):
             owners = {key for key, values in manager.collections.items() if identity in values}

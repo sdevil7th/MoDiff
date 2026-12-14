@@ -40,7 +40,7 @@ def resolve(graph, specification, *, with_selectors=False, text_quantization=Non
         posonlyargs=[], args=[ast.arg(arg=name) for name in ('graph', 'owner_id', 'specification', 'text_quantization')],
         kwonlyargs=[], kw_defaults=[], defaults=[]), body=body, decorator_list=[])
     helpers = [deepcopy(node) for node in tree.body if isinstance(node, ast.FunctionDef)
-               and node.name == '_reference_image_source']
+               and node.name in {'_reference_image_source', '_selection_preview'}]
     resource = ast.parse((ROOT / 'modiff/workflow_task_identity.py').read_text(encoding='utf-8'))
     resource_nodes = [deepcopy(node) for node in resource.body
                       if isinstance(node, ast.FunctionDef) and node.name == 'resource_consumers'
@@ -307,6 +307,64 @@ class FullSelectedContextTests(unittest.TestCase):
                     self.assertEqual(len(calls), 3)
         self.assertEqual({name for name in sys.modules
                           if name.split('.')[0] in ('torch', 'diffusers', 'transformers')}, heavy_before)
+
+    def selected_edit(self, model_type='Flux3DistilledModularPipeline'):
+        graph, spec, declaration = self.graph(model_type)
+        nodes = graph['nodes']
+        nodes['fit'] = {'module': 'modules.Image', 'action': 'Resize', 'params': {
+            'image': nodes['preview']['params']['image'], 'method': {'value': 'stretch'},
+            'width': {'value': 512}, 'height': {'value': 512}}}
+        nodes['merge'] = {'module': 'modules.ImageOperations', 'action': 'MaskComposite', 'params': {
+            'foreground': {'sourceId': 'fit', 'sourceKey': 'output'},
+            'background': {'sourceId': 'loadImage', 'sourceKey': 'image'},
+            'mask': {'sourceId': 'loadImage', 'sourceKey': 'edit_mask'}}}
+        nodes['preview']['params']['image'] = {'sourceId': 'merge', 'sourceKey': 'output'}
+        nodes['preview']['params']['preview'] = {'display': 'ui_image', 'sourceKey': 'output'}
+        graph['paths'][0].extend(['fit', 'merge'])
+        return graph, spec, declaration
+
+    def test_source_selection_binds_fit_and_composite_before_preview(self):
+        for model in ('Flux3DistilledModularPipeline', 'Flux3ModularPipeline'):
+            with self.subTest(model=model):
+                graph, spec, declaration = self.selected_edit(model)
+                calls = []
+                ctx = self.issue(graph, spec, declaration, calls)
+                self.assertEqual(len(calls), 1)
+                self.assertIn(('selection-fit', 'modules.Image.Resize', 'fit'), ctx.stage_selectors)
+                self.assertIn(('selection-composite', 'modules.ImageOperations.MaskComposite', 'merge'),
+                              ctx.stage_selectors)
+                self.assertIn(('preview', 'modules.Image.Preview', 'preview'), ctx.stage_selectors)
+
+    def test_selection_must_not_launder_unreviewed_or_disconnected_outputs(self):
+        for fault in ('custom', 'mask', 'background', 'foreground', 'width', 'wire', 'output',
+                      'duplicate', 'missing', 'loop', 'other_decoder', 'preview_supplier'):
+            with self.subTest(fault=fault):
+                graph, spec, declaration = self.selected_edit()
+                nodes = graph['nodes']
+                if fault == 'custom':
+                    nodes['fit']['module'] = 'custom'
+                elif fault in ('mask', 'background', 'foreground'):
+                    nodes['merge']['params'][fault]['sourceId'] = 'unknown'
+                elif fault == 'width':
+                    nodes['fit']['params']['width'] = {'sourceId': 'other', 'sourceKey': 'width'}
+                elif fault == 'wire':
+                    nodes['merge']['params']['mask']['sourceKey'] = 'image'
+                elif fault == 'output':
+                    nodes['preview']['params']['image']['sourceKey'] = 'image'
+                elif fault == 'duplicate':
+                    nodes['other'] = deepcopy(nodes['preview'])
+                elif fault == 'missing':
+                    graph['paths'][0].remove('fit')
+                elif fault == 'loop':
+                    graph['loops'] = [{'bodyNodeIds': ['merge']}]
+                elif fault == 'preview_supplier':
+                    nodes['preview']['params']['preview']['sourceId'] = 'other'
+                else:
+                    nodes['fit']['params']['image']['sourceId'] = 'other'
+                calls = []
+                with self.assertRaises(ValueError):
+                    self.issue(graph, spec, declaration, calls)
+                self.assertEqual(calls, [])
 
     def test_full_context_rejects_source_and_core_faults_before_artifact_acquisition(self):
         for fault in ('revision', 'repository', 'variant', 'workflow', 'placement', 'override',

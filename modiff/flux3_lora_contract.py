@@ -80,6 +80,44 @@ def _reference_image_source(nodes, edge):
             raise ValueError('FLUX 3 reference Resize requires an actual image connection.')
 
 
+def _selection_preview(nodes, decoder, reference):
+    """Follow only the built-in strict selection path from a native edit."""
+    def connection(node, field):
+        value = node.get('params', {}).get(field, {})
+        if not isinstance(value, dict):
+            raise ValueError('Invalid FLUX 3 selection connection.')
+        return value.get('sourceId'), value.get('sourceKey')
+
+    def unique(module, action, field, edge, allowed):
+        matches = [key for key, node in nodes.items()
+                   if (node.get('module'), node.get('action')) == (module, action)
+                   and connection(node, field) == edge]
+        if len(matches) != 1:
+            raise ValueError('FLUX 3 requires a single selected image path to Preview.')
+        candidate = nodes[matches[0]]
+        for key in candidate['params']:
+            if key in allowed:
+                continue
+            binding = connection(candidate, key)
+            if binding == (None, None):
+                continue
+            # Preview's local image widget names its own output, with no upstream node.
+            if (action == 'Preview' and key == 'preview' and binding == (None, 'output')
+                    and candidate['params'][key].get('display') == 'ui_image'):
+                continue
+            raise ValueError('FLUX 3 selection has an unreviewed connected supplier.')
+        return matches[0]
+
+    fit = unique('modules.Image', 'Resize', 'image', (decoder, 'images'), {'image'})
+    merge = unique('modules.ImageOperations', 'MaskComposite', 'foreground', (fit, 'output'),
+                   {'foreground', 'background', 'mask'})
+    if (connection(nodes[merge], 'background') != reference
+            or connection(nodes[merge], 'mask') != (reference[0], 'edit_mask')):
+        raise ValueError('FLUX 3 selection needs the reference picture and its own edit mask.')
+    preview = unique('modules.Image', 'Preview', 'image', (merge, 'output'), {'image'})
+    return fit, merge, preview
+
+
 def selected_flux3_context(graph, source_fingerprint, owner_id, profile, declaration):
     """Join the actual native specification, immutable artifact and owned edges."""
     from modiff.native_component_lora import (
@@ -165,6 +203,13 @@ def selected_flux3_context(graph, source_fingerprint, owner_id, profile, declara
                     roles[target] = found[0]
                 elif len(found) > 1:
                     raise ValueError('FLUX 3 LoRA has duplicate stage material consumers.')
+    selection = ()
+    if (set(role_keys) - set(roles) == {'preview'} and 'decode' in roles
+            and reference_edge == (roles.get('loadImage'), 'image')
+            and role_keys['preview'] == 'modules.Image.Preview'):
+        fit, merge, roles['preview'] = _selection_preview(nodes, roles['decode'], reference_edge)
+        selection = (('selection-fit', 'modules.Image.Resize', fit),
+                     ('selection-composite', 'modules.ImageOperations.MaskComposite', merge))
     if set(roles) != set(role_keys) or len(set(roles.values())) != len(roles):
         raise ValueError('FLUX 3 LoRA requires one complete unambiguous native stage route.')
     for source, output, target, field in specification['edges']:
@@ -172,12 +217,14 @@ def selected_flux3_context(graph, source_fingerprint, owner_id, profile, declara
         expected = (roles[source], output)
         if (source, output, target, field) == ('loadImage', 'image', 'imageEncode', 'image'):
             expected = reference_edge
+        if selection and (source, output, target, field) == ('decode', 'images', 'preview', 'image'):
+            expected = (merge, 'output')
         if (edge.get('sourceId'), edge.get('sourceKey')) != expected:
             raise ValueError('FLUX 3 LoRA stage material or owner wiring differs from its current specification.')
     if consumers - set(roles.values()):
         raise ValueError('An unknown consumer cannot share the selected FLUX 3 owner.')
     executable = {key for path in graph.get('paths', ()) for key in path}
-    selected_nodes = set(roles.values()) | set(reference_media)
+    selected_nodes = set(roles.values()) | set(reference_media) | {key for _, _, key in selection}
     if text_quantization is not None:
         selected_nodes.add(text_quantization['producerId'])
     if not selected_nodes.issubset(executable):
@@ -192,6 +239,7 @@ def selected_flux3_context(graph, source_fingerprint, owner_id, profile, declara
     _source, _repo, _revision, filename, document = ModelsLoader._preflight_reviewed_builtin_selection(
         model_type=selected.pipeline_class, repo_id={'source': 'hub', 'value': repository}, revision=selected.revision)
     selectors = tuple(sorted((role, role_keys[role], roles[role]) for role in roles))
+    selectors += selection
     selectors += tuple(('reference-media:' + str(index),
                         nodes[identity]['module'] + '.' + nodes[identity]['action'], identity)
                        for index, identity in enumerate(reference_media[:-1]))
