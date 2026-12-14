@@ -28,6 +28,26 @@ class SourceEditRoutes(unittest.IsolatedAsyncioTestCase):
         server = WebServer(modules={}, work_dir=str(work), data_dir=str(self.data))
         self.http = await self.enterAsyncContext(TestClient(TestServer(server.app)))
 
+    async def test_object_proposal_uses_managed_source_and_never_saves_implicitly(self):
+        Image.new("RGB", (73, 29), "white").save(self.data / "scene.png")
+        endpoint = "/media/source-selection"
+        body = {"source": "@data/scene.png", "recipe": {"kind": "image", "version": 1},
+                "selection": {"method": "name", "phrase": "jug", "confidence": .4,
+                              "points":[{"point": [0, .5], "include": False}]}}
+        with patch("modiff.source_object_models.cache_roots", return_value=[]):
+            setup = await self.http.get(endpoint)
+            self.assertEqual([item["ready"] for item in await setup.json()], [False, False])
+            self.assertEqual((await self.http.post(endpoint, json=body)).status, 422)
+        with patch("modiff.source_object_models.predict_object", return_value=Image.new("L",(73,29),255)) as segment:
+            result = await self.http.post(endpoint, json=body)
+            self.assertEqual(result.status, 200)
+            self.assertTrue((await result.json())["png"].startswith("data:image/png;base64,"))
+            self.assertEqual(segment.call_args.args[1:], ([[0,14]], [0], "jug", .4))
+            self.assertEqual((await self.http.post(endpoint, json=dict(body,source="@data/../scene.png"))).status,422)
+            self.assertEqual((await self.http.post(endpoint, json=dict(body,selection=[]))).status,422)
+            self.assertEqual(segment.call_count,1)
+        self.assertFalse((self.data / "source-edits").exists())
+
     async def test_preview_apply_reopen_and_read_without_the_editor(self):
         img = Image.new("RGB", (73, 29), "#b68a4e")
         img.save(self.data / "scene.png")

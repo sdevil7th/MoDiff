@@ -15,6 +15,31 @@ def region_media(recipe, resolve):
         raise ValueError("Too many source regions.")
     saved, paths, names = [], {}, {}
     total = 0
+    def retain(reference):
+        nonlocal total
+        if not isinstance(reference, str) or not reference:
+            raise ValueError("Choose a valid selection file.")
+        if reference not in names:
+            name, path = resolve(reference)
+            total += path.stat().st_size
+            if total > 512 * 1024**2:
+                raise ValueError("Imported region masks must fit within 512 MiB.")
+            paths[name], names[reference] = path, name
+        return names[reference]
+
+    if recipe.get("kind") == "image":
+        strokes = recipe.get("strokes", [])
+        if not isinstance(strokes, list) or len(strokes) > 1024:
+            raise ValueError("Too many image strokes.")
+        accepted = [s for s in strokes if isinstance(s, dict) and s.get("tool") == "accepted-mask-v1"]
+        if len(accepted) > 32:
+            raise ValueError("Use at most 32 accepted object masks per image.")
+        if accepted:
+            recipe = {**recipe, "strokes": [
+                {**s, "file": retain(s.get("file"))} if isinstance(s, dict) and s.get("tool") == "accepted-mask-v1"
+                else s for s in strokes
+            ]}
+
     for region in regions:
         if not isinstance(region, dict):
             raise ValueError("Invalid source region.")
@@ -26,13 +51,7 @@ def region_media(recipe, resolve):
                 or region.get("maskChannel", "brightness") not in ("brightness", "alpha")
             ):
                 raise ValueError("Choose a mask file and channel.")
-            if reference not in names:
-                name, path = resolve(reference)
-                total += path.stat().st_size
-                if total > 512 * 1024**2:
-                    raise ValueError("Imported region masks must fit within 512 MiB.")
-                paths[name], names[reference] = path, name
-            region = {**region, "maskSource": names[reference]}
+            region = {**region, "maskSource": retain(reference)}
         saved.append(region)
     return ({**recipe, key: saved} if paths else recipe), paths
 

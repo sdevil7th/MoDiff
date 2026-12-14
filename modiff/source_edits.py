@@ -246,7 +246,7 @@ def publish_original(staged, target):
             os.replace(staged, target)
 
 
-def save_revision(source, recipe, data_root):
+def save_revision(source, recipe, data_root, prepare_selection=None):
     if recipe.get("version") != 1 or recipe.get("kind") not in {"image", "audio", "video"}:
         raise ValueError("Unsupported source edit version or media kind.")
     kind = recipe["kind"]
@@ -294,6 +294,13 @@ def save_revision(source, recipe, data_root):
                 recipe = {**recipe, "guideSource": data_path_identifier(target, data_root)}
             images = render_image(snapshot, recipe, prepared_guide=guide, region_files=masks)
             from modiff.source_image_guidance import save_region_layout
+            if prepare_selection is not None:
+                if prepare_selection not in ("mask", "regions"):
+                    raise ValueError("Choose a mask or a set of regions.")
+                names = (["mask"] if prepare_selection == "mask" else
+                         [key for key in images if key.startswith("region")])
+                if not names or any(key not in images or not images[key].getbbox() for key in names):
+                    raise ValueError("Paint a visible selection for each edit, outside protected areas.")
             save_region_layout(recipe, images, rendered)
             for name, image in images.items():
                 image.save(rendered / f"{name}.png")
@@ -343,6 +350,7 @@ def save_revision(source, recipe, data_root):
             "recipe": recipe,
             "file": f"@data/source-edits/{revision}/{primary_name}",
             "levels": levels,
+            **({"selectionSize": list(images["image"].size)} if kind == "image" and prepare_selection else {}),
             **({"audioGuides": audio_guides} if audio_guides else {}),
             "motionReview": motion_review,
             **({"referenceSamples": reference_samples} if reference_samples else {}),

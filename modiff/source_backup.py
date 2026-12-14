@@ -99,6 +99,13 @@ def _inventory(record):
         raise ValueError("The backup is missing an authored performance guide.")
     if kind == "image":
         originals.append(r.get("poseSource"))
+        for stroke in r.get("strokes", []):
+            if not isinstance(stroke, dict):
+                raise ValueError("Invalid drawing stroke in the backup.")
+            if stroke.get("tool") == "accepted-mask-v1":
+                if not isinstance(stroke.get("file"), str) or not stroke["file"]:
+                    raise ValueError("Missing accepted selection file.")
+                originals.append(stroke["file"])
         if r.get("depth"):
             originals.append(r["depth"]["file"])
         for image_set in ("references", "controlStack"):

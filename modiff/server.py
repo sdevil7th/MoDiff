@@ -1497,6 +1497,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/media/source-edit", self.media_source_record),
                 web.post("/media/source-edit", self.media_source_edit),
                 web.post("/media/source-preview", self.media_source_edit),
+                web.get("/media/source-selection", self.source_selection_setup),
+                web.post("/media/source-selection", self.media_source_edit),
                 web.get("/media/source-backup", self.media_source_backup),
                 web.post("/media/source-restore", self.media_source_restore),
                 web.get("/media/export", self.media_export),
@@ -4476,6 +4478,40 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         except OSError:
             return web.json_response({"error": "Could not restore the source. Check file permissions and storage."}, status=422)
 
+    async def source_selection_setup(self, request):
+        from modiff.source_object_models import selection_setup
+
+        return web.json_response(await asyncio.to_thread(selection_setup))
+
+    async def _source_selection(self, request, source, recipe, options):
+        from modiff.source_objects import propose
+        from modiff.source_edit_worker import run_source_edit
+
+        if not isinstance(options, dict):
+            raise ValueError("Choose an object selection method.")
+        if options.get("method") == "edge":
+            return await run_source_edit(request, propose, source, recipe, options)
+
+        def busy():
+            raise ValueError("Wait for the current model operation to finish, then retry.")
+
+        transport = request.transport
+
+        async def select():
+            if self._workflow_auto_inspection_busy(owns_cache_lease=True):
+                busy()
+            try:
+                return await self._run_executor_callback(
+                    lambda: propose(source, recipe, options,
+                                    cancelled=lambda: transport is None or transport.is_closing()),
+                    serialize_model_io=True,
+                )
+            except (RuntimeError, MemoryError, ImportError) as error:
+                logger.warning("Local object selection failed (%s)", type(error).__name__)
+                raise ValueError("Could not run object selection. Check memory and model files or use Magic Select.") from error
+
+        return await self._with_node_cache_lease(select, busy_operation=busy)
+
     async def media_source_edit(self, request):
         from modiff.source_edits import preview_image, save_revision
         from modiff.source_edit_worker import SourceEditCancelled, run_source_edit
@@ -4495,7 +4531,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             if identifier is not None and (source is None or not source.is_file()):
                 return web.json_response({"error": "Relink the source inside a configured media root."}, status=422)
             async with self.source_edit_semaphore:
-                if request.path == "/media/source-preview":
+                if request.path == "/media/source-selection":
+                    result = await self._source_selection(request, source, recipe, payload.get("selection"))
+                elif request.path == "/media/source-preview":
                     if recipe.get("kind") != "image" or recipe.get("version") != 1:
                         raise ValueError("Choose a supported image edit.")
                     result = await run_source_edit(
@@ -4503,7 +4541,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                         payload.get("pixelWindow"), payload.get("activeRegion"),
                     )
                 else:
-                    result = await run_source_edit(request, save_revision, source, recipe, self.data_dir)
+                    result = await run_source_edit(request, save_revision, source, recipe, self.data_dir,
+                                                   payload.get("prepareSelection"))
             return web.json_response(result)
         except SourceEditCancelled:
             return web.json_response({"error": "Source edit cancelled."}, status=499)
@@ -18033,6 +18072,12 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             return {"__MODIFF_ERROR": "exception"}
 
 
+def _preview_save_options(value, image_format, quality):
+    if image_format == "WEBP" and getattr(value, "info", {}).get("modiff_lossless_preview") is True:
+        return {"format": "WEBP", "lossless": True, "exact": True}
+    return {"format": image_format, **({"quality": int(quality)} if quality is not None else {})}
+
+
 def to_base64(type, value, options=None):
     import io
     import base64
@@ -18052,10 +18097,7 @@ def to_base64(type, value, options=None):
         mime_type = f"image/{format.lower()}"
 
         byte_arr = io.BytesIO()
-        save_kwargs = {"format": format}
-        if quality is not None:
-            save_kwargs["quality"] = int(quality)
-        value.save(byte_arr, **save_kwargs)
+        value.save(byte_arr, **_preview_save_options(value, format, quality))
         header = f"data:{mime_type};base64,"
         out = header + base64.b64encode(byte_arr.getvalue()).decode("utf-8")
 
@@ -18081,10 +18123,7 @@ def to_bytes(data_type, value, options=None):
             quality = None
 
         byte_arr = io.BytesIO()
-        save_kwargs = {"format": format}
-        if quality is not None:
-            save_kwargs["quality"] = int(quality)
-        value.save(byte_arr, **save_kwargs)
+        value.save(byte_arr, **_preview_save_options(value, format, quality))
         out = byte_arr.getvalue()
     elif data_type == "audio" and isinstance(value, (str, os.PathLike)):
         from modiff.path_identifiers import resolve_runtime_input_path

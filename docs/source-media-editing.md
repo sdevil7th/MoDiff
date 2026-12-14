@@ -47,6 +47,30 @@ In **Edit image and guides → Select a region**, choose **Magic Select** and cl
 
 The saved v1 image recipe uses one `magic-v1` stroke per click. Its `layer` is a region ID. A single normalized coordinate pair in `points` identifies the seed. `method` is `edge` or `colour`. Defaults are `tolerance=84`, `sensitivity=78`, `contiguous=true`, `smooth=false` and `subtract=false`. Edge-aware selection requires a connected area. Subtraction runs before region inversion. Existing `fill` and `matching` strokes keep their original behaviour.
 
+### Pick a subject by point or name
+
+1. In **Media Input → Edit image and guides → Select a region**, use **Magic Select** for colour and edges. Choose **Smart Object** to follow a subject across changing colours. This uses local CPU inference. **Download required models** requests the missing files through MoDiff. Refresh after the download completes.
+2. Mark inside the subject, then use **Exclude point** on anything picked up by mistake. Or enter a short description in **Find by name**. Lower **Minimum confidence** to admit weaker candidates. Only the strongest matching box is used. You can combine a description with points.
+3. Choose **Find object**. Check the outline before **Use selection**. **Discard** keeps your earlier pixels. **Add** combines picks, **Subtract** removes pixels and **Replace** starts over. Use a brush for fine details. Apply to save, or open a new edit workflow directly.
+4. Open **Edit with a model**. **Automatic** prefers inpainting on a compatible checkpoint. Other single-image editors can change the entire image internally. MoDiff fits the result to the source dimensions and composites it over the original through **Edit mask**. Black pixels keep the source. Feathered edges blend the two images. The model may still miss the subject or produce visible seams.
+5. Choose **Protect selection** to edit the surroundings, **Remove object** for an editable inpainting prompt or **Use as guidance** to allow changes outside the mask. Guidance requires a compatible input. A restoration mask keeps edited pixels during restoration, without limiting sampling. Check the new tab before pressing **Run**. Opening a workflow never starts generation.
+
+**Region prompts** builds up to eight passes, one per nonempty edit instruction in list order. Each has its own model settings and mask snapshot. The previous composite feeds the next pass. Later passes win on overlaps. Protected areas are subtracted from each mask. Region strength applies to the separate guidance export. To change the saved region shapes together, reopen the original source and prepare the workflow again. A missing negative prompt input or extra required source calls for a different editor or manual wiring.
+
+For video, open **Edit clip → Track a region → Mark an object to track**. Pause on a clear frame and choose **Correction shape → Magic Select** or **Smart Object**. Click, check the outline and accept it. Only the largest outer contour becomes an anchor. Check **Follow motion**, direction and **Preview edit**. Correct drifting edges or mark an absence at a cut. A typed name finds the subject on one frame. Tracking uses OpenCV and can lose a subject behind an obstruction. Connect the mask clip to a compatible video workflow.
+
+#### Selection contract
+
+GET `/media/source-selection` reports the two pinned model inventories and local file presence. POST accepts the same managed source and v1 recipe as the editor plus a `selection` object. Use `method` of `edge` for a video colour pick, `object` for points, or `name` with a `phrase`. Supply up to 16 marks as `{"point":[0.32,0.5],"include":true}`. Coordinates are normalized in the source before expansion or framing. Video `time` is in source seconds. Results are a proposed PNG, or a timestamp and normalized contour of up to 256 points. No proposal is automatically saved.
+
+The point model is [SAM 2.1 Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny/tree/de431c4043854a71d8101e17995dfe596bf101a5) (156 MB). Name lookup also uses [Grounding DINO Tiny](https://huggingface.co/IDEA-Research/grounding-dino-tiny/tree/a2bb814dd30d776dcf7e30523b00659f4f141c71) (690 MB). The installed Transformers classes read verified local artifacts under the model lease. No remote Python or hosted inference is required. The SAM checkpoint contains video weights. The editor uses its per-frame image model.
+
+An accepted `accepted-mask-v1` stroke references a preserved image file in the source backup. Reopening needs no inference. Video picks store `contour` on a key and `matchOutline` on its region. Small unique patches can follow a near-identical local translation, otherwise the ordinary optical flow applies. POST `/media/source-edit` with `prepareSelection` set to `mask` or `regions` requires visible pixels and returns `selectionSize` for wiring the composite. `protectSelection` inverts the combined selection before protected areas are subtracted.
+
+For strict edits the Studio WebP preview of Composite with Mask uses lossless encoding. For external delivery use PNG to retain the exact protected pixels. JPEG and lossy WebP exports can change them. Compare the saved output with the painted source at full resolution. A mask limits the area that can change. The edit model, prompt and strength determine how much changes there.
+
+Subject selection runs the detector and segmenter in sequence on CPU. The preflight reserves 3 GiB of available memory plus 64 bytes per source pixel for the projection. If there is too little memory, try a smaller image or the ordinary colour selector.
+
 ### Wire the right output
 
 **Image** supplies the painted pixels. **Edit mask** uses white for the editable region and black for protected pixels. Protection takes priority where regions overlap. **Structure guide** is an independently rendered image. Canvas expansion adds transparent margins and a matching white border in the edit mask. Existing alpha-mask wires keep their convention.

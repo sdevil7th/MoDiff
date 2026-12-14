@@ -278,7 +278,17 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None, 
             imported = image_region_mask(path, region.get("maskChannel", "brightness"), image.size)
             selection = ImageChops.lighter(selection, imported)
         for stroke in groups.get(region["id"], []):
-            _stroke(selection, stroke, image, selection=True)
+            if stroke.get("tool") == "accepted-mask-v1":
+                from modiff.source_region_media import image_region_mask
+
+                path = (region_files or {}).get(stroke.get("file"))
+                if path is None or type(stroke.get("subtract", False)) is not bool:
+                    raise ValueError("Relink the accepted object mask.")
+                pixels = image_region_mask(path, "brightness", image.size)
+                combine = ImageChops.subtract if stroke.get("subtract") else ImageChops.lighter
+                selection = combine(selection, pixels)
+            else:
+                _stroke(selection, stroke, image, selection=True)
         if region.get("invert"):
             selection = ImageOps.invert(selection)
         selection = mask_edge(selection, region)
@@ -291,6 +301,10 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None, 
             mask = ImageChops.lighter(mask, selection)
             if region in prompted:
                 regional_masks[f"region{prompted.index(region)}"] = selection
+    if recipe.get("protectSelection") is True:
+        if not mask.getbbox():
+            raise ValueError("Select some pixels before protecting the selection.")
+        mask = ImageOps.invert(mask)
     mask = ImageChops.subtract(mask, protect)
     outputs = {"image": image}
     if active_mask is not None:

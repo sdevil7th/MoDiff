@@ -20,7 +20,7 @@ class ReverseMasks:
         import av
         import cv2
         import numpy as np
-        from modiff.mask_motion import advance_mask, motion_field
+        from modiff.mask_motion import advance_source_outline, motion_field
         from modiff.source_video_edit import _region_seed
 
         gray_file = stack.enter_context(TemporaryFile(dir=clip.parent))
@@ -76,7 +76,7 @@ class ReverseMasks:
                     if shape is not None:
                         masks[slot] = np.asarray(_region_seed(self.size, shape, framing))
                 elif slot in masks:
-                    value, score = advance_mask(masks[slot], flow)
+                    value, score = advance_source_outline(masks[slot], flow, previous, gray, region)
                     if score < 0.55 or flow is None:
                         masks.pop(slot)
                         if self.selected(slot, i):

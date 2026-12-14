@@ -100,7 +100,7 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None, refere
     previous_time = float(recipe.get("start", 0)) - 1e-6
     if track:
         import numpy as np
-        from modiff.mask_motion import advance_mask, motion_field
+        from modiff.mask_motion import advance_source_outline, motion_field
 
         try:
             import cv2
@@ -190,7 +190,7 @@ def render_video_guides(clip, recipe, framing=None, *, region_files=None, refere
                             seed = _region_seed(picture.size, rect, framing)
                             masks[slot] = np.asarray(seed)
                     elif slot in masks:
-                        propagated, score = advance_mask(masks[slot], field)
+                        propagated, score = advance_source_outline(masks[slot], field, previous_gray, gray, region)
                         if field is None or score < 0.55:
                             del masks[slot]
                             if not use_reverse:

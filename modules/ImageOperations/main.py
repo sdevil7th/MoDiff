@@ -687,6 +687,9 @@ class MaskComposite(NodeBase):
             background_image.convert(output_mode),
             mask,
         )
+        # An ordinary quality-100 WebP still changes unselected pixels.
+        # Keep this hint on the in-memory result, outside the saved graph.
+        output.info["modiff_lossless_preview"] = True
         return {"output": output}
 
 
