@@ -64,6 +64,17 @@ def _stroke(layer, action, source, *, selection):
         if len(coords) < 3:
             raise ValueError("Draw a closed region with at least three points.")
         draw.polygon(coords, fill=255)
+    elif tool == "magic-v1":
+        if not selection or len(coords) != 1:
+            raise ValueError("Magic Select needs a single click in a region.")
+        try:
+            import cv2
+        except (ImportError, OSError) as exc:
+            raise ValueError("Magic Select requires OpenCV. Repair the MoDiff installation or choose a drawing tool.") from exc
+        try:
+            shape = _magic_selection(source, begin, action)
+        except cv2.error as exc:
+            raise ValueError("Could not select this region. Try a smaller image or use the brush.") from exc
     elif tool in {"fill", "matching"}:
         import numpy as np
         from scipy import ndimage
@@ -87,6 +98,65 @@ def _stroke(layer, action, source, *, selection):
         opacity = number(action.get("opacity", 1), 0, 1)
         ink.putalpha(shape.point(lambda p: round(p * opacity)))
         layer.alpha_composite(ink)
+
+
+def _magic_selection(source, point, action):
+    """Intersect a seed-relative colour limit with a local boundary test."""
+    import cv2
+    import numpy as np
+
+    method = action.get("method")
+    if method not in ("colour", "edge"):
+        raise ValueError("Choose Colour or Edge-aware selection.")
+    contiguous = action.get("contiguous", True)
+    if any(type(action.get(key, False)) is not bool for key in ("contiguous", "smooth", "subtract")):
+        raise ValueError("Selection switches require booleans.")
+    if method == "edge" and not contiguous:
+        raise ValueError("Edge-aware selection needs a connected area.")
+    tolerance = number(action.get("tolerance", 84), 0, 255)
+    sensitivity = number(action.get("sensitivity", 78), 0, 100)
+    x, y = point
+    pixels = np.asarray(source)
+    seed = pixels[y, x, :3].astype(np.int16)
+    transparent = pixels[y, x, 3] == 0
+    # Reserve one byte per pixel for hard barriers. Work in strips so the
+    # temporary signed colour differences stay small even on a 4K photograph.
+    flags = np.zeros((source.height + 2, source.width + 2), dtype=np.uint8)
+    blocked = flags[1:-1, 1:-1]
+    rows = max(1, 262144 // source.width)
+    for top in range(0, source.height, rows):
+        check_source_edit()
+        strip = pixels[top : top + rows]
+        stop = (strip[:, :, 3] == 0) != transparent
+        if not transparent:
+            red, green, blue = (strip[:, :, :3].astype(np.int16) - seed).transpose(2, 0, 1)
+            high = np.maximum(np.maximum(red, green), blue)
+            low = np.minimum(np.minimum(red, green), blue)
+            distance = np.maximum(high, -low)
+            if method == "edge":
+                # A common shift in all three channels is usually shading.
+                # Limit it separately so a gradual ramp cannot travel forever.
+                stop |= (high - low > tolerance) | (distance * 0.58 > tolerance)
+            else:
+                stop |= distance > tolerance
+        blocked[top : top + rows] = stop
+    if contiguous:
+        check_source_edit()
+        # Floating range tests each neighbour. Mask barriers still limit the
+        # entire walk relative to the initial click. Mark accepted pixels 255.
+        step = int(255 - 2.5 * sensitivity) if method == "edge" and not transparent else 255
+        cv2.floodFill(
+            pixels[:, :, :3].copy(), flags, point, (0, 0, 0),
+            (step,) * 3, (step,) * 3, 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8),
+        )
+    # OpenCV's scalar compare overload is ambiguous for a one-pixel image.
+    selected = np.equal(blocked, 255 if contiguous else 0).view(np.uint8)
+    selected *= 255
+    if action.get("smooth"):
+        selected = cv2.medianBlur(selected, 3)
+        selected[(pixels[:, :, 3] == 0) != transparent] = 0
+        selected[y, x] = 255
+    return Image.fromarray(selected)
 
 
 def _object_region(image, box, marks):
@@ -145,7 +215,7 @@ def _object_region(image, box, marks):
     return mask
 
 
-def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
+def _render_original(source, recipe, *, prepared_guide=None, region_files=None, active_region=None):
     from modiff.source_image_guidance import draw_pose, prompt_regions
 
     if source is None:
@@ -172,6 +242,8 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
         if region["id"] in names | {"paint", "guide"} or region.get("role") not in {"edit", "protect"}:
             raise ValueError("Region identifiers must be unique and have an edit or protect role.")
         names.add(region["id"])
+    if active_region is not None and (not isinstance(active_region, str) or active_region not in names):
+        raise ValueError("Select a region in this image.")
     groups = {}
     for stroke in strokes:
         if not isinstance(stroke, dict) or stroke.get("layer") not in names | {"paint", "guide"}:
@@ -190,6 +262,7 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
     protect = Image.new("L", image.size)
     prompted = prompt_regions(recipe)
     regional_masks = {}
+    active_mask = None
     for region in regions:
         selection = (
             _object_region(image, region["objectBox"], region.get("objectMarks", []))
@@ -209,6 +282,9 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
         if region.get("invert"):
             selection = ImageOps.invert(selection)
         selection = mask_edge(selection, region)
+        if active_region == region["id"]:
+            # Only for preview, before protected pixels are subtracted.
+            active_mask = selection
         if region["role"] == "protect":
             protect = ImageChops.lighter(protect, selection)
         else:
@@ -217,6 +293,8 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
                 regional_masks[f"region{prompted.index(region)}"] = selection
     mask = ImageChops.subtract(mask, protect)
     outputs = {"image": image}
+    if active_mask is not None:
+        outputs["selection"] = active_mask
     outputs.update({key: ImageChops.subtract(selection, protect) for key, selection in regional_masks.items()})
     if recipe.get("pose"):
         outputs["pose"] = draw_pose(image.size, recipe["pose"])
@@ -269,8 +347,9 @@ def _render_original(source, recipe, *, prepared_guide=None, region_files=None):
     return outputs
 
 
-def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=False, region_files=None):
-    outputs = _render_original(source, recipe, prepared_guide=prepared_guide, region_files=region_files)
+def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=False, region_files=None, active_region=None):
+    outputs = _render_original(source, recipe, prepared_guide=prepared_guide, region_files=region_files,
+                               active_region=active_region if include_edit_canvas else None)
     margins = recipe.get("expand", {})
     if not isinstance(margins, dict):
         raise ValueError("Canvas expansion needs four pixel margins.")
@@ -306,5 +385,6 @@ def render_image(source, recipe, *, prepared_guide=None, include_edit_canvas=Fal
         elif key in ("pose", "depth") or key.startswith("region"):
             outputs[key] = ImageOps.expand(value, border, fill=0)
     if include_edit_canvas:
-        outputs.update({"canvas_" + key: value for key, value in original.items()})
+        # Selection is already in original coordinates and has no expanded view.
+        outputs.update({"canvas_" + key: value for key, value in original.items() if key != "selection"})
     return outputs

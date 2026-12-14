@@ -53,6 +53,26 @@ class SourceEditRoutes(unittest.IsolatedAsyncioTestCase):
         with Image.open(io.BytesIO(await media.read())) as pixels:
             self.assertEqual(pixels.getpixel((72, 28)), (182, 138, 78, 255))
 
+    async def test_magic_selection_preview_is_region_specific_and_never_becomes_an_output(self):
+        Image.new("RGB", (31, 24), "blue").save(self.data / "sample.png")
+        recipe = {
+            "kind": "image", "version": 1, "regions": [{"id": "one", "role": "edit"}],
+            "strokes": [{"layer": "one", "tool": "magic-v1", "method": "edge", "points": [[0.5, 0.5]]}],
+        }
+        body = {"source": "@data/sample.png", "recipe": recipe, "activeRegion": "one"}
+        preview = await self.http.post("/media/source-preview", json=body)
+        self.assertEqual(preview.status, 200)
+        views = (await preview.json())["views"]
+        self.assertEqual(views["selection"], views["mask"])
+        invalid = await self.http.post("/media/source-preview", json={**body, "activeRegion": "gone"})
+        self.assertEqual(invalid.status, 422)
+        self.assertFalse((self.data / "source-edits").exists())
+        applied = await self.http.post("/media/source-edit", json=body)
+        self.assertEqual(applied.status, 200)
+        record = await applied.json()
+        self.assertNotIn("selection", record["outputs"])
+        self.assertEqual(record["recipe"]["strokes"], recipe["strokes"])
+
     async def test_invalid_requests_leave_no_edit(self):
         denied = await self.http.get("/media/timeline", params={"file": "@data/../invalid.wav"})
         self.assertEqual(denied.status, 403)

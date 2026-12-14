@@ -35,6 +35,18 @@ Open **Edit image and guides**, or choose **Draw sketch** under **Source options
 
 Each member of a batch needs its corresponding mask, outline, depth or pose raster before that output appears on the source. Ordered reference sets, control stacks, joint data and region descriptions belong to one source revision.
 
+### Select by colour and edges
+
+In **Edit image and guides → Select a region**, choose **Magic Select** and click inside the subject. You can also use it in **Region prompts**. This local tool uses OpenCV from the ordinary installation. It works on the oriented image after paint and colour inversion, before canvas expansion.
+
+- **Edge-aware** follows connected shading. Raise **Colour tolerance** (0–255) to include a wider range. Raise **Edge sensitivity** (0–100) to stop at smaller changes between adjacent pixels. An edge with very little contrast may leak. Lower tolerance or use **Brush** for a correction.
+- **Colour** tests each RGB channel against the clicked pixel. **Include disconnected areas** also selects matching colours across gaps. The default follows only horizontal and vertical neighbours. A fully transparent seed selects transparent pixels, independent of hidden RGB values.
+- **Add** is the default. **Shift** adds for one click and **Alt** subtracts. **Replace** starts over on the active region. Changing the method, tolerance, sensitivity or smoothing adjusts its last Magic Select click. Earlier clicks keep their settings. Each slider drag uses one undo step.
+- **Reset region** clears strokes, imported mask, object box, correction points and inversion in that region. It keeps the region's prompt, role, grow and feather settings. **Undo** restores the cleared content. Other regions, paint and source connections stay intact.
+- The tint shows the active region. **Inspect exact mask** shows a scaled preview of the combined mask after protection. Selection runs on the original pixel grid. **Apply to source** saves the full-resolution mask and editable recipe. Changing a guide still requires a guide input on the receiving model.
+
+The saved v1 image recipe uses one `magic-v1` stroke per click. Its `layer` is a region ID. A single normalized coordinate pair in `points` identifies the seed. `method` is `edge` or `colour`. Defaults are `tolerance=84`, `sensitivity=78`, `contiguous=true`, `smooth=false` and `subtract=false`. Edge-aware selection requires a connected area. Subtraction runs before region inversion. Existing `fill` and `matching` strokes keep their original behaviour.
+
 ### Wire the right output
 
 **Image** supplies the painted pixels. **Edit mask** uses white for the editable region and black for protected pixels. Protection takes priority where regions overlap. **Structure guide** is an independently rendered image. Canvas expansion adds transparent margins and a matching white border in the edit mask. Existing alpha-mask wires keep their convention.
@@ -84,7 +96,7 @@ The editor accepts managed local files. Images are limited to 16 megapixels, wav
 | Method and route | Operation |
 | --- | --- |
 | `GET /media/timeline` | Inspect a managed `file` using `track`, `start`, `span`, and `bins`. Set `details=1` for a filmstrip or a channel-one spectrogram. Times are source-relative seconds. |
-| `POST /media/source-preview` | Send an image `recipe` with `version: 1` and a managed `source` identifier or null for a sketch. Returns bounded PNG previews. |
+| `POST /media/source-preview` | Send an image `recipe` with `version: 1` and a managed `source` identifier or null for a sketch. An optional `activeRegion` ID adds a preview-only `views.selection` before protection. Returns bounded PNG previews. |
 | `POST /media/source-edit` | Send `source` and an image, audio or video recipe. Returns the new managed primary file and the editable record. |
 | `GET /media/source-edit?file=…` | Read the edit record for a managed primary output before reopening it. |
 | `GET /media/source-backup?file=…` | Download a single editable revision, including its original media. |

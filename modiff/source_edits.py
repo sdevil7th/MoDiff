@@ -18,7 +18,7 @@ from modiff.source_image_edit import number, render_image
 from modiff.source_region_media import region_media
 
 
-def preview_image(source, recipe, data_root, pixel_window=None):
+def preview_image(source, recipe, data_root, pixel_window=None, active_region=None):
     prepared = (
         resolve_data_path_identifier(recipe["guideSource"], data_root)
         if recipe.get("guide") == "imported" and recipe.get("guideSource")
@@ -28,7 +28,8 @@ def preview_image(source, recipe, data_root, pixel_window=None):
     from modiff.source_image_guidance import image_guidance_files
     recipe, guidance = image_guidance_files(recipe, lambda ref: (ref, resolve_data_path_identifier(ref, data_root)))
     files.update(guidance)
-    outputs = render_image(source, recipe, prepared_guide=prepared, include_edit_canvas=True, region_files=files)
+    outputs = render_image(source, recipe, prepared_guide=prepared, include_edit_canvas=True, region_files=files,
+                           active_region=active_region)
     canvas = outputs.get("canvas_image", outputs["image"])
     result = {"width": canvas.width, "height": canvas.height, "views": {}}
     if pixel_window is not None:
