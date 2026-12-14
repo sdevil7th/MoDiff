@@ -16,41 +16,93 @@ and dependency approvals. See the [client authoring guide](https://github.com/sd
 
 ## Add a Python node
 
-In the **Nodes** panel header, choose **+ Custom**, then **Local**, **Hugging Face**,
-or **Git**. Adding code does not replace
-your workflow. Intentional Add/Load imports and enables it in one action.
+### First node in a few minutes
 
-- Local: select **Choose Python file**, review the selected filename, then select
-  **Add node** to send the source to the backend and enable it. You can also
-  drop a structured `.py` node onto the canvas.
-  One registered node is inserted at the drop position; multiple definitions
-  offer a node dropdown. Alternatively place a file/package in backend `custom/`;
-  it appears in the permanent Custom nodes category without executing. Choose
-  **Manage nodes → Load** to load it. Advanced accepts another backend source path.
-  Enabled nodes are grouped by their declared `category` within Custom nodes.
-  The library searches the displayed label, category, description and optional action terms.
-- Hugging Face: enter a compatible repository ID or repository URL and click
-  **Add node**. A model repository alone is not a custom node.
-- Git: enter an HTTPS repository URL and click **Add node**. Git must be installed
-  and private-repository credentials configured on the backend.
+1. Open **Nodes → + Custom → Create** and choose **Prompt Style**. Use a unique
+   module name. Edit the Python label and preview the card at Standard and
+   Minimum widths. **Connect source** simulates a string input. Disconnect it
+   to recover the inline example. Download the draft to keep a local copy.
+2. Choose **Test node**. Review the code and the named backend. **Enable and
+   test** permits that Python code to run with the server account's permissions.
+   MoDiff checks declared dependencies without installing them. The default
+   sample returns `Ink painting, a lighthouse at night`. Change the style and
+   choose **Run test** to try another input. Sample values stay out of the graph.
+3. Choose **Place on canvas**. Connect **Text Value** to **Source text** and
+   connect **Styled prompt** to **Export Data**. Run, save and reopen. The
+   optional socket owns the value while wired. Disconnect to recover the
+   previous **Text when unwired** value. Undoing placement leaves the library intact.
 
-Remote branches/tags resolve to exact commits internally. Revision and package
-name overrides live under Advanced. Imports copy bounded source/metadata, not
-model weights. Dependencies are checked but never installed automatically.
-Errors show **Node import failed** and a reason; failed imports are not enabled.
-With Hub offline mode enabled, select an exact lowercase 40-character commit
-under Advanced. Resolution and source staging stay offline: Add requires the
-exact source snapshot in the local Hub cache and validates its files before
-enabling code. A missing cached snapshot fails the import. Branches and
-tags require online resolution and are never guessed from cached references.
+Other starters cover contrast, a region mask, audio gain, a frame range, a
+number, a JSON field and joining prompts. **Modular Prompt** uses the bundled
+Mellon-compatible package. **Component Input** needs a real connected VAE.
+Use the workflow with the intended owner and memory policy for component or
+manual nodes. Testing a data node never starts upstream generation. Samples
+use small deterministic media, run in the existing queue and return named
+outputs and elapsed time. They are not model qualification. Test code has
+normal backend filesystem access and can have side effects. Avoid secrets in
+drafts and sample inputs. The queue can retain the task until history expires.
 
-Only add code you trust: Python runs with backend permissions, not in a sandbox.
-Add/Load/Reload is the explicit authorization—there is no separate approval
-checkbox. Opening a workflow, listing sources, and refreshing do not authorize code.
-Management offers **Reload**, **Disable**, source location and dependencies.
-Code changes invalidate the previous hash until Reload; running or queued work
-must finish before code changes. Disable preserves files and may require a restart
-to undo arbitrary Python side effects.
+### Import or share
+
+- Drop a structured UTF-8 `.py` file (up to 2 MiB) on the canvas or choose
+  **Import → Local → Choose Python file → Review source**. A drop opens review
+  at the intended insertion point. Neither gesture enables Python.
+- Use **Local → Advanced options** to copy an existing backend path. A package
+  has `__init__.py` and `main.py`. A Modular Diffusers block needs both its
+  configuration and a compatible Mellon or MoDiff sidecar. A weights repository
+  alone cannot define a node. Files already in the backend's `custom/` folder
+  appear in **Manage** without an import.
+- Choose **Git** for an HTTPS repository or **Hugging Face** for a compatible
+  Hub source. Git credentials and Hub access belong on the backend. Branches
+  resolve to immutable commits. Offline Hub review requires the exact
+  40-character lowercase commit and the complete cached source snapshot.
+- With an SSH tunnel, the file picker reads from the browser machine. The
+  review identifies the server and the installed path. Edits to the original
+  upload do not propagate. Check each file under **Inspect code and versions**.
+- **Enable in library** enables the whole package without placing a card.
+  For **Enable and place**, choose one action if several are present. Consent
+  covers the package. Use a separate name on collisions. Expired or replaced
+  reviews must be inspected again. A changed workflow can still insert the
+  enabled node later from **Custom nodes**, by category, label or search term.
+- Share the source and dependency requirements separately from the workflow.
+  On another machine, **Locate source** opens import for the original module
+  name. Review the expected action and sockets before **Enable and restore**.
+  For a disabled source use **Review and load**. No graph grants trust.
+
+### Edit, reload or recover
+
+In **Manage**, select the installed copy. Check the source path, differences
+against its last approved files, installed dependency versions and affected
+open or stored workflows. The stored search checks at most 512 local workflow
+documents within 64 MiB. External files and other machines are outside its scope.
+Use **Edit a copy** for a single-file draft. For packages, edit the installed
+files on the backend, keep the original keys and choose **Recheck**. Changing
+a label can preserve a wire. Removing a declared key, changing its type or
+adding a mandatory field can break saved graphs. Resolve the conflict or use
+another module name. Dynamic declarations may require explicit activation
+before their interface is visible.
+
+Finish queued work before **Load**, **Reload**, **Disable** or restore.
+Code and dependency changes invalidate execution. A failed import remains
+disabled. Use **Restore approved copy** only after saving any edits elsewhere.
+It replaces changed files when the inspected file set matches the last approved
+copy. It leaves execution disabled until you review and load again. If a file
+is unreadable or cannot be parsed, repair it at its installed path first.
+Disabling keeps the files. Restart the backend to clear residual Python effects.
+
+### Review and test API
+
+`POST /custom_modules/review` accepts the selected source and module name.
+The server holds at most four pending snapshots for up to 15 minutes each.
+`POST /custom_modules/retire` cancels a token. Explicit
+`POST /custom_modules/activate` requires the single-use token, current
+`codeHash` and `consent: true`. The legacy explicit Add API is still available.
+Use `POST /custom_modules/{name}/history` to inspect the current files.
+Restore requires the inspected and approved hashes and explicit confirmation.
+`POST /custom_modules/test` accepts an enabled data module's name, action,
+code hash and values. Follow its task ID at `GET /runs/{id}`. Read the
+terminal status before relying on the bounded sample preview. Never resubmit
+a test or activation automatically after losing the connection.
 
 ## A small ordinary node
 
@@ -83,6 +135,7 @@ class PromptPrefix(NodeBase):
             "type": "string",
             "display": "textarea",
             "default": "a quiet observatory",
+            "fallbackFor": "prompt_input",
         },
         "prompt_input": {
             "label": "Prompt Input",
@@ -117,10 +170,14 @@ from .main import PromptPrefix  # noqa: F401
 { "runtimeRole": "data" }
 ```
 
+Use `fallbackFor` only on an editor with a matching optional typed input.
+One editor may own a socket. The key is explicit and the implementation still
+selects the wired value in `execute`. Existing declarations keep their behavior.
+
 To add and test it without a model:
 
-1. Open **Nodes → Add custom node → Local → Advanced options**.
-2. Enter `examples/custom_nodes/PromptTools` as the backend source; select **Add node**.
+1. Open **Nodes → + Custom → Import → Local → Advanced options**.
+2. Enter `examples/custom_nodes/PromptTools` as the backend source; select **Review source** and then **Enable in library**.
 3. Expand **Custom nodes**, then add **Prompt Prefix** to the canvas.
 4. Add **Text Value** and **Export Data**. Connect Text Value.Output →
    Prompt Prefix.Prompt Input → Export Data.Data (using Prompt Prefix.Prompt).
@@ -332,7 +389,7 @@ remote model code are not handled by this supplier; an approved block can still
 accept compatible components from existing loaders. Model/type compatibility and
 the upstream block's tensor/task semantics remain distinct.
 
-The executable Hub entry point is **Add custom node → Hugging Face**.
+The executable Hub entry point is **+ Custom → Import → Hugging Face**.
 Existing contract-only saved Blocks remain separate from executable custom code.
 
 ## Dependencies and memory policy

@@ -739,6 +739,7 @@ def _build_workflow_auto_plan(
     issues: list[str] = []
     loaders: dict[str, Any] = {}
     data_nodes: set[str] = set()
+    unresolved_extensions: set[str] = set()
     custom_nodes: set[str] = set()
     preparation_nodes: set[str] = set()
     auxiliary_owners: set[str] = set()
@@ -756,6 +757,7 @@ def _build_workflow_auto_plan(
                 if extension['runtimeRole'] == 'data':
                     data_nodes.add(node_id)
             except (ValueError, OSError, SyntaxError) as error:
+                unresolved_extensions.add(node_id)
                 issues.append(f'{node_id}: {error}')
             continue
         if (node["module"], node["action"]) in _DATA_ACTIONS:
@@ -830,7 +832,7 @@ def _build_workflow_auto_plan(
     for loader_id in loaders:
         owned.update(_consumers(nodes, loader_id, set(loaders)))
     for node_id, node in nodes.items():
-        if node_id not in owned | data_nodes and node["module"] not in _DATA_MODULES and node["action"] != "Lora":
+        if node_id not in owned | data_nodes | unresolved_extensions and node["module"] not in _DATA_MODULES and node["action"] != "Lora":
             issues.append(f"{node_id}: this resource operation has no connected, reviewed model owner.")
     planned: list[dict] = []
     recipe_cache: dict[str, dict] = {}

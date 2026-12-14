@@ -1257,3 +1257,37 @@ def test_custom_model_source_validation_precedes_cache_lookup(store, monkeypatch
     args['source__vae__' + field] = value
     with pytest.raises(ValueError):
         sys.modules['custom.Example.main'].LoadModels('invalid-selection')(**args)
+
+
+def test_workspace_review_grants_no_execution_and_busy_preserves_token(backend, store, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    async def scenario():
+        body = dict(kind="local", source=str(source_node(tmp_path / "source")), name="Example")
+        result = await backend.custom_review(request(body))
+        assert result.status == 200, result.text
+        data = json.loads(result.text)
+        assert not store.list()
+        activate = dict(token=data["token"], codeHash=data["module"]["codeHash"], consent=False)
+        assert (await backend.custom_activate(request(activate))).status == 400
+        activate["consent"] = True
+        backend.current_task = {"task_id": "other"}
+        assert (await backend.custom_activate(request(activate))).status == 409
+        assert (await backend.stop_execution(SimpleNamespace(query={"sample":"wrong"}))).status == 409
+        backend.current_task = None
+        assert not store.list()
+        assert (await backend.custom_activate(request(activate))).status == 200
+        assert (await backend.custom_activate(request(activate))).status == 400
+        path = Path(store.inspect("Example")["path"]) / "main.py"
+        path.write_text(path.read_text().replace('"out"', '"after"').replace("'out'", "'after'"))
+        review = json.loads((await backend.custom_history(request())).text)
+        assert review["canRestore"] and review["conflicts"]
+        changed = review["module"]["codeHash"]
+        assert (await backend.custom_modules_reload(request(dict(codeHash=changed, consent=True)))).status == 400
+        restore = dict(codeHash=changed, approvedHash=activate["codeHash"], confirm=True)
+        assert (await backend.custom_restore(request(restore))).status == 200
+        assert "custom.Example" not in backend.modules
+        assert not store.inspect("Example")["enabled"]
+
+    asyncio.run(scenario())

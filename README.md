@@ -414,12 +414,13 @@ audio processing, selected adapters and playback.
 
 ## Custom nodes
 
-Open **Nodes → Add custom node** for Local, Hugging Face or Git. Intentional Add/Load
-validates and enables code in one action; remote revisions are pinned internally.
-Drop a structured Python node file onto the canvas to import and insert it.
-Files/packages in `custom/` appear automatically without executing; management
-provides Load/Reload/Disable. Python runs with backend permissions, so only load
-trusted code. Dependencies are checked, not installed automatically.
+Open **Nodes → + Custom**. **Create** a draft or **Import** a Python file,
+a backend package, a Git repository or a compatible Hugging Face block. Dropping
+a Python file opens review. Check the destination, source, requirements and
+actions. Enabling runs trusted code with the backend user's permissions.
+**Test** runs an individual data node with sample values. **Manage** compares
+edits, shows affected workflows and lets you reload or disable a package.
+Workflow files carry references. Approval stays on the machine that runs them.
 See [Developing custom nodes](docs/custom-nodes.md) for contracts and examples.
 
 Approved Modular blocks without model ports receive a **Models** input when their

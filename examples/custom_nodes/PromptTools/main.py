@@ -10,6 +10,7 @@ class PromptPrefix(NodeBase):
     params = {
         "text": {
             "label": "Prompt",
+            "fallbackFor": "prompt_input",
             "type": "string",
             "display": "textarea",
             "default": "a quiet observatory",

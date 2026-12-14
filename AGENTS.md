@@ -65,6 +65,13 @@ These rules apply to AI-assisted work in this repository. `CONTRIBUTING.md` is t
 
 ## Custom extensions
 
+- Use one workspace for Create, Import, Test and Manage. File drops, workflow
+  recovery and static previews must never authorize Python. Keep one explicit
+  activation bound to reviewed bytes and dependencies on the named backend.
+- Exercise a starter through the shared queue, inspect a failed sample, verify
+  compatible reload and blocked port changes, and round-trip saved wires and
+  explicit `fallbackFor` values. Keep disposable test copies outside production.
+
 - Read [Custom node development](docs/custom-nodes.md) before changing extension discovery, staging, enable, reload, or execution. Keep approvals outside source packages and bind them to inspected source and declared dependency versions.
 - Executable custom Python uses explicit Add/Load/Reload and the existing executor. Bind source/dependency hashes internally; discovery, preview and graph import are not consent. Contract-only Blocks remain non-executable.
 - A custom resource declaration is operator-reviewed code metadata, not catalog or hardware qualification. Do not execute custom suppliers during Auto inspection or assume their Python references are safe for early model eviction.

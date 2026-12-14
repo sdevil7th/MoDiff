@@ -1589,6 +1589,12 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.get("/custom_modules", self.custom_modules_list),
                 web.post("/custom_modules/refresh", self.custom_modules_refresh),
                 web.post("/custom_modules/install", self.custom_modules_install),
+                web.post("/custom_modules/test", self.custom_test),
+                web.post("/custom_modules/review", self.custom_review),
+                web.post("/custom_modules/retire", self.custom_retire),
+                web.post("/custom_modules/activate", self.custom_activate),
+                web.post("/custom_modules/{name}/history", self.custom_history),
+                web.post("/custom_modules/{name}/restore", self.custom_restore),
                 web.post("/custom_modules/add", self.custom_modules_add),
                 web.post("/custom_modules/resolve", self.custom_modules_resolve),
                 web.post("/custom_modules/{name}/update", self.custom_modules_update),
@@ -2334,6 +2340,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "workflow_snapshot": workflow_snapshot,
             "outputs": outputs,
         }
+        if hasattr(graph, "sample_result"):
+            response["sample"] = graph.sample_result
         from modiff.material_decode_recovery import decode_recovery_status
         recovery = decode_recovery_status(self, task)
         if recovery is not None:
@@ -10719,6 +10727,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         assert_optional_runtime_ready(graph_optional_runtime_requirement(graph))
         process_state = self._capture_execution_process_state()
         try:
+            from modiff.custom_sample import SampleGraph, execute_sample
+            if isinstance(graph, SampleGraph):
+                return execute_sample(self, graph, self._execute_graph)
             return self._execute_graph(graph)
         finally:
             self._restore_execution_process_state(process_state, graph)
@@ -11158,7 +11169,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                             if decode_plan and id == decode_plan["decodeId"]:
                                 from modiff.material_decode_recovery import restored_decoder_node
                                 node = restored_decoder_node(self, node, decode_plan)
-                            self.execute_node(id, node, sid)
+                            if getattr(graph, "overrides", None):
+                                self.execute_node(id, node, sid, param_overrides=graph.overrides)
+                            else:
+                                self.execute_node(id, node, sid)
                             if decode_plan and id == decode_plan["decodeId"]:
                                 inputs = getattr(self.node_cache.get(id), "_execution_input_record", None)
                                 tiling = (inputs or {}).get("fields", {}).get("vae_tiling", {}).get("value")
@@ -11429,6 +11443,11 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         self._schedule_forced_restart_if_still_running(task_id)
 
     async def stop_execution(self, request):
+        # A sample must never stop a different task or clear queued workflow runs.
+        only = request.query.get("sample") if hasattr(request, "query") else None
+        if only is not None and (not self.current_task or self.current_task["task_id"] != only
+                                 or not hasattr(self.task_graphs.get(only), "sample") or self.queued_tasks):
+            return web.json_response({"error": True, "message": "Cannot stop a different run or clear other queued work."}, status=409)
         # check if there is a current task or any queued task
         if not self.current_task and not self.queued_tasks:
             return web.json_response(

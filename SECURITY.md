@@ -61,3 +61,12 @@ Once a private channel is established, include:
 - Any suggested mitigation.
 
 Do not include real access tokens, private model contents, personal media, or destructive payloads in a report. Please avoid publicly disclosing an unpatched vulnerability until maintainers have had a reasonable opportunity to investigate and release guidance.
+
+### Custom node review
+
+The server holds pending source in memory for at most 15 minutes. A reviewed
+snapshot is bound to one server, token and code identity. Explicit activation
+can execute Python, including **Enable and test**. Treat tests like normal
+backend code. Disable keeps source and the latest approved backup under
+`custom/`. Protect that directory, test receipts and review responses as
+private. When sharing a workflow, exclude credentials and authorization state.

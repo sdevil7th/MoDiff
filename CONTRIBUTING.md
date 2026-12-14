@@ -213,3 +213,13 @@ The backend publishes the versioned visual node catalog with the full node regis
 python -m pytest -q tests/test_visual_node_catalog.py
 node --test scripts/visual-node-catalog.test.mjs
 ```
+
+### Custom workspace regression coverage
+
+Use isolated extension and data roots. Check inert review and cancellation,
+dependency drift, disabled reopen, a real sample, fallback recovery and
+compatible and incompatible reloads. Keep one executable example for each
+new authoring pattern. The paired suites are `tests/test_custom_workspace.py`
+on the backend and `tests/e2e/live-backend/custom-workspace.spec.ts` on the
+client. The browser suite requires an isolated matching live backend and
+`MODIFF_RUN_CUSTOM_LIFECYCLE=1`. Only opt in to trusted first-party fixtures.

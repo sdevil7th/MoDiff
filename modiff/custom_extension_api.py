@@ -91,6 +91,99 @@ class CustomExtensionAPI:
             # of Python side effects, and an earlier approval must not survive it.
             return web.json_response({"error": True, "message": str(error)[:2048]}, status=400)
 
+    async def custom_test(self, request):
+        from modiff.custom_sample import sample_graph
+        keys = {"name", "action", "codeHash", "values"}
+        try:
+            body = await self._strict_runtime_control_json(request, allowed=keys, required=keys, max_bytes=65536)
+            graph = await asyncio.to_thread(sample_graph, self._extension_store(), self.modules, **body)
+            return await self._queue_graph_response(graph)
+        except (OSError, ValueError, TypeError, OverflowError, SyntaxError) as error:
+            return web.json_response({"error": True, "message": str(error)[:1024]}, status=400)
+
+    def _reviews(self):
+        from modiff.custom_review import Reviews
+        if not hasattr(self, "_source_reviews"):
+            self._source_reviews = Reviews()
+        return self._source_reviews
+
+    async def custom_review(self, request):
+        try:
+            body = await self._strict_runtime_control_json(
+                request, allowed={"kind", "source", "name", "revision", "content"},
+                required={"kind", "name"}, max_bytes=12 * 1024 * 1024 + 4096,
+            )
+            data = await asyncio.to_thread(self._reviews().prepare, self._extension_store(), body)
+            return web.json_response(data)
+        except (ValueError, SyntaxError, OSError, TypeError, RecursionError) as error:
+            return web.json_response({"error": True, "message": str(error)[:2048]}, status=400)
+
+    async def custom_retire(self, request):
+        try:
+            body = await self._strict_runtime_control_json(request, allowed={"token"}, required={"token"})
+            if isinstance(body["token"], str):
+                self._reviews().cancel(body["token"])
+            return web.json_response({"error": False})
+        except ValueError as error:
+            return web.json_response({"error": True, "message": str(error)}, status=400)
+
+    async def custom_history(self, request):
+        from modiff.custom_review import history
+        try:
+            store = self._extension_store()
+            item = await asyncio.to_thread(store.inspect, module_name(request.match_info["name"]))
+            return web.json_response(await asyncio.to_thread(history, store, item, getattr(self, "data_dir", None)))
+        except (ValueError, SyntaxError, OSError) as error:
+            return web.json_response({"error": True, "message": str(error)[:2048]}, status=400)
+
+    async def custom_activate(self, request):
+        try:
+            fields = {"token", "codeHash", "consent"}
+            body = await self._strict_runtime_control_json(request, allowed=fields, required=fields)
+            if body["consent"] is not True or not isinstance(body["token"], str):
+                raise ValueError("Review the source before explicitly enabling Python.")
+        except ValueError as error:
+            return web.json_response({"error": True, "message": str(error)}, status=400)
+
+        def activate():
+            from modules import MODULE_MAP
+            store = self._extension_store()
+            item = self._reviews().publish(store, body["token"], body["codeHash"])
+            registry = store.enable(item["name"], code_hash=body["codeHash"], consent=True)
+            self.modules[item["moduleKey"]] = MODULE_MAP[item["moduleKey"]] = registry
+            self.instance = nanoid.generate(size=10)
+            return {**self._extension_payload(message="Enabled"), "module": store.inspect(item["name"])}
+
+        return await self._extension_mutation(activate)
+
+    async def custom_restore(self, request):
+        from modiff.custom_review import restore
+        try:
+            fields = {"codeHash", "approvedHash", "confirm"}
+            body = await self._strict_runtime_control_json(request, allowed=fields, required=fields)
+            name = module_name(request.match_info["name"])
+            if body["confirm"] is not True:
+                raise ValueError("Confirm replacement of the edited files.")
+        except ValueError as error:
+            return web.json_response({"error": True, "message": str(error)}, status=400)
+
+        def replace():
+            from modules import MODULE_MAP
+            key = "custom." + name
+            store = self._extension_store()
+            try:
+                restore(store, name, body["codeHash"], body["approvedHash"])
+            finally:
+                if not store._state().get(name, {}).get("enabled"):
+                    self._release_cached_nodes([nid for nid, node in self.node_cache.items()
+                                                if getattr(node, "module_name", None) == key])
+                    self.modules.pop(key, None)
+                    MODULE_MAP.pop(key, None)
+                    self.instance = nanoid.generate(size=10)
+            return self._extension_payload(message="Restored. Review and load when ready.")
+
+        return await self._extension_mutation(replace)
+
     async def custom_modules_install(self, request):
         try:
             body = await self._strict_runtime_control_json(
@@ -183,6 +276,10 @@ class CustomExtensionAPI:
             # Check again under the execution lease, before invalidating results.
             if store.inspect(name)["codeHash"] != body["codeHash"]:
                 raise ValueError("Source changed after inspection; review again.")
+            from modiff.custom_review import history
+            problems = history(store, item)["conflicts"]
+            if problems:
+                raise ValueError(problems[0] + " Restore the previous interface or add a separate module.")
             removed = self._release_cached_nodes(
                 [node_id for node_id, node in self.node_cache.items() if getattr(node, "module_name", None) == key]
             )
