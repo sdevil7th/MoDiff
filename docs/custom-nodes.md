@@ -35,6 +35,11 @@ and dependency approvals. See the [client authoring guide](https://github.com/sd
 Other starters cover contrast, a region mask, audio gain, a frame range, a
 number, a JSON field and joining prompts. **Modular Prompt** uses the bundled
 Mellon-compatible package. **Component Input** needs a real connected VAE.
+Connect **Model Setup → VAE** to **VAE from Model Setup**. Wire **VAE source**
+to **Export Data** to see the source repository or managed model ID. The
+socket accepts the VAE role on a managed model reference. A denoiser has the
+same wire type and a different role. The starter reads reference metadata
+without loading another model.
 Use the workflow with the intended owner and memory policy for component or
 manual nodes. Testing a data node never starts upstream generation. Samples
 use small deterministic media, run in the existing queue and return named
