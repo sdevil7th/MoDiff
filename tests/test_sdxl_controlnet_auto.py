@@ -230,3 +230,21 @@ def test_control_budget_does_not_cover_other_geometry_or_steps(setup, monkeypatc
     graph['nodes']['denoise']['params']['num_inference_steps']['value'] = steps
     result = plan(graph)
     assert result['canAutoRun'] is allowed, result['issues']
+
+
+@pytest.mark.parametrize('mode', ['control_inpaint', 'ip_adapter_control_union_inpaint'])
+def test_windows_control_commit_preserves_additional_owners(setup, monkeypatch, tmp_path, mode):
+    plan, _, hardware, _ = setup
+    graph, _, _ = reviewed_control(setup, monkeypatch, tmp_path, mode)
+    hardware.update(platform='windows')
+    hardware['systemMemory']['pageFileAvailableBytes'] = 32 * GIB
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+    required = 20 * GIB + sum(row['systemRamBytes'] for row in result['adapters'])
+    assert result['requirements']['systemCommitBytes'] == required
+    hardware['systemMemory']['pageFileAvailableBytes'] = required - 1
+    blocked = plan(graph)
+    assert not blocked['canAutoRun'] and 'Windows commit' in str(blocked['issues'])
+    assert not blocked['patches']
+    hardware['systemMemory']['pageFileAvailableBytes'] = required
+    assert plan(graph)['canAutoRun']

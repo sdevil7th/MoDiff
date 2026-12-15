@@ -545,9 +545,12 @@ On Windows, Auto excludes disk group offload for SDXL IP-Adapter before
 ranking placements. A saved SSD preference can still resolve to an admitted
 CPU placement. Auto checks Windows commit separately from physical RAM.
 The base and IP-Adapter together need at least 20 GiB of available commit
-for model CPU offload or 21 GiB for grouped CPU offload. Other owners add
-their own requirements. These floors round up the observed drops in
-available commit during 1024 × 1024 inpainting. If Windows commit is low,
+for model CPU offload or 21 GiB for grouped CPU offload. SDXL Base with
+ControlNet requires at least 20 GiB of available commit, plus the separate
+IP-Adapter inventory when both are used. Other owners add their own
+requirements. These floors round up the observed drops in available commit
+during 512 × 512 ControlNet and 1024 × 1024 IP-Adapter inpainting.
+If Windows commit is low,
 close memory-intensive apps and check Workflow resources again.
 
 Custom disk offload still carries a risk of failure during a SafeTensors

@@ -563,6 +563,29 @@ def _ip_adapter_requirement(nodes, node_id, planned, verified_files):
             'vramBytes': 0 if settings['device'].startswith('cpu') else size}
 
 
+def _sdxl_commit_reserves(nodes, planned, adapters):
+    """Extra Windows commit above the already counted cold owner and adapter bytes."""
+    controls = {row['sharedWithModelOwnerId']: row['requirements']['systemRamBytes']
+                for row in planned if row.get('workingDemandEvidence', {}).get('kind') == 'joint_control_working_floor'}
+    references = {row['loaderIds'][0]: row['systemRamBytes'] for row in adapters
+                  if nodes[row['nodeId']]['module'] == 'modules.ModularDiffusers'
+                  and nodes[row['nodeId']]['action'] == 'IPAdapter'}
+    for owner in planned:
+        key, settings = owner['nodeId'], owner['settings']
+        if (key not in controls and key not in references) or settings['device'].startswith('cpu'):
+            continue
+        placement = settings['offloadMode']
+        if placement not in {'model_cpu', 'group_cpu'}:
+            continue
+        # Measured commit drops were 19.44 GiB for Canny and 19.74 GiB for
+        # IP-Adapter (20.68 with grouped CPU offload). When both are present
+        # keep the adapter additive to the base + ControlNet floor.
+        floor = (21 if placement == 'group_cpu' else 20) * 1024 ** 3
+        charged = owner['requirements']['systemRamBytes']
+        charged += controls[key] if key in controls else references[key]
+        yield max(0, floor - charged)
+
+
 def _inspect_reviewed_controlnet_artifact():
     """Verify one immutable cached component, without importing/loading it."""
     from modiff.controlled_artifacts import _managed_hub_file, _sha256_file
@@ -1697,32 +1720,16 @@ def _build_workflow_auto_plan(
         total = {**total, **schedule["peak"]}
         total['diskFreeBytes'] = retained_total['diskFreeBytes']
         reused = []  # The scheduled executor starts from an empty model cache.
-    # During 1024² SDXL IP-Adapter inpainting, Windows commit fell by
-    # 19.74 GiB with model CPU offload and 20.68 GiB with grouped CPU
-    # offload, while physical RAM was still available. Include the adapter
-    # once. Do not grant commit credit for forecast RAM or GPU reclamation.
-    commit_reserves = []
     if hardware.get("platform") == "windows":
-        for adapter in adapters:
-            node = nodes[adapter['nodeId']]
-            if (node['module'], node['action']) != ('modules.ModularDiffusers', 'IPAdapter'):
-                continue
-            owner = next(item for item in planned if item['nodeId'] in adapter['loaderIds'])
-            placement = owner['settings']['offloadMode']
-            if placement not in {'model_cpu', 'group_cpu'} or owner['settings']['device'].startswith('cpu'):
-                continue
-            floor = (21 if placement == 'group_cpu' else 20) * 1024 ** 3
-            charged = owner['requirements']['systemRamBytes'] + adapter['systemRamBytes']
-            commit_reserves.append(max(0, floor - charged))
-    if hardware.get("platform") == "windows" and (streamed_owners or commit_reserves):
-        # Keep the cold commit demand even when physical storage is scheduled
-        # or cached. Streaming schedules still read SSD mappings on every run.
-        total["systemCommitBytes"] = sum(commit_reserves) + sum(
-            owner["requirements"].get("systemCommitBytes", owner["requirements"]["systemRamBytes"])
-            for owner in planned
-        ) + sum(adapter["systemRamBytes"] * len(adapter["loaderIds"]) for adapter in adapters)
-        retained_total["systemCommitBytes"] = total["systemCommitBytes"]
-        available["systemCommitBytes"] = system.get("pageFileAvailableBytes")
+        reserves = list(_sdxl_commit_reserves(nodes, planned, adapters))
+        if streamed_owners or reserves:
+            # Physical storage reclamation does not guarantee free commit.
+            total["systemCommitBytes"] = sum(reserves) + sum(
+                owner["requirements"].get("systemCommitBytes", owner["requirements"]["systemRamBytes"])
+                for owner in planned
+            ) + sum(adapter["systemRamBytes"] * len(adapter["loaderIds"]) for adapter in adapters)
+            retained_total["systemCommitBytes"] = total["systemCommitBytes"]
+            available["systemCommitBytes"] = system.get("pageFileAvailableBytes")
     memory_required = (schedule["sharedPeakBytes"] if shared and use_schedule else total["systemRamBytes"] + (total["vramBytes"] if shared else 0))
     demand = {**total, "systemRamBytes": memory_required}
     memory_issues = [key for key, required in demand.items()
