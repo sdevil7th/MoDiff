@@ -1242,6 +1242,22 @@ def _build_workflow_auto_plan(
                 if not parameter_residency:
                     raise ValueError('Native image disk LoRA needs reviewed loading targets and complete unquantized target parameter headers; select Custom memory for unknown storage.')
                 parameter_phase = 'cpu_loading'
+            from modiff.modular_runtime_policy import requires_resident_upcast_vae
+            if (requires_resident_upcast_vae(profile.model_type)
+                    and candidate.get('offloadMode') in {'group_cpu', 'group_disk'}
+                    and not device.startswith('cpu')):
+                if (hardware.get('platform') == 'windows' and mode.startswith('ip_adapter_')
+                        and candidate['offloadMode'] == 'group_disk'):
+                    raise ValueError('SDXL IP-Adapter disk offload on Windows can fail while reloading UNet '
+                                     'weights. Free memory for model CPU offload and retry.')
+                # A validated native lower bound reports bytes at the requested
+                # dtype. The VAE stays resident even when other components stream.
+                if not parameter_residency or 'vae' not in candidate['parameterStorageLowerBound']['components']:
+                    raise ValueError('Grouped SDXL requires verified VAE parameter storage for its FP32 forward pass.')
+                vae_bytes = candidate['parameterStorageLowerBound']['components']['vae']
+                parameter_residency['vramBytes'] = max(
+                    parameter_residency['vramBytes'], vae_bytes * (1 if form['dtype'] == 'float32' else 2),
+                )
             conversion_additional = gpu_loading_additional = 0
             conversion = {}
             if parameter_residency:

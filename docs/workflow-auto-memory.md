@@ -485,6 +485,26 @@ placement suffix and `placementAlternativeOf` identifying that original. No
 repository, revision, dtype, quantization or creative setting is substituted.
 An exact qualified offload override remains pinned to its reviewed mode.
 
+For SDXL IP-Adapter, the embedding stage connects the selected UNet before
+asking Diffusers where to run the image encoder. With group offload, the
+UNet's hooks identify the execution device even while its weights are on
+the CPU or disk. Using the empty pipeline's CPU default can leave the
+encoder and the reference image on different devices. The adapter projection
+and attention processors are added after the UNet's group hooks are installed.
+MoDiff places those new layers on the execution device before encoding.
+
+Grouped SDXL placement keeps the VAE on the execution device. This lets
+Diffusers temporarily convert its weights to FP32 without a group hook
+restoring lower-precision weights mid-operation. Auto reserves the VAE's
+FP32 parameter size separately from adapter storage and runtime headroom.
+It declines grouped placement when the VAE size cannot be verified.
+
+On Windows, Auto excludes disk group offload for SDXL IP-Adapter workflows.
+Repeated live runs failed in the SafeTensors reload of a UNet group, including
+after several successful denoising steps. Freeing memory for model CPU
+offload allowed the same input to finish. Custom disk offload still carries
+this risk.
+
 An already admitted default that needs no cache preparation keeps its
 placement. A proposal that depends on projected cache destruction must not
 preempt an eligible exact complete warm native image owner that fits actual

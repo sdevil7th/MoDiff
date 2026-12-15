@@ -8,6 +8,11 @@ RUNTIME_POLICY_FIELDS = ('attention_backend', 'vae_slicing', 'vae_tiling', 'inpa
 ROCM_BF16_VISION_MATH = 'modiff_rocm_bf16_vision_math_v1'
 
 
+def requires_resident_upcast_vae(model_type):
+    """SDXL changes VAE precision inside encode/decode, after hook installation."""
+    return model_type == 'StableDiffusionXLModularPipeline'
+
+
 def reviewed_reference_component_attention(model_type, workflow_id, *, rocm=False, bfloat16=False):
     """Exact reference-route policy; existing text/keyframe identities stay empty."""
     if (rocm is True and bfloat16 is True and workflow_id == 'ref2va'

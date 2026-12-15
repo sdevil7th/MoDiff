@@ -1434,6 +1434,12 @@ def component_group_offload_types(model_type):
 
 
 def component_offload_modes(model_type):
+    from modiff.modular_runtime_policy import requires_resident_upcast_vae
+
+    if requires_resident_upcast_vae(model_type):
+        # A group hook would restore FP16 weights after Diffusers upcasts
+        # the VAE for its FP32 forward pass.
+        return {'vae': 'none'}
     if model_type == 'MiniMaxMusic3ModularPipeline':
         # Weight normalization runs before the vocoder's convolution forward hooks.
         return {'vocoder': 'none'}

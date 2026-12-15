@@ -40,9 +40,31 @@ class MpsDeviceChoicesTests(TestCase):
             node(**saved_inputs)
             self.assertEqual(node.received, {"execution_device": "mps:0", "preset": "cpu", "custom_device": 2})
             self.assertEqual(saved_inputs["execution_device"], "mps")
-            for changed in ({"execution_device": "mps:1"}, {"preset": "mps"}):
+            node(**{**saved_inputs, "execution_device": "cpu:0"})
+            self.assertEqual(node.received["execution_device"], "cpu")
+            for changed in ({"execution_device": "mps:1"}, {"preset": "mps"},
+                            {"execution_device": "cpu:1"}, {"preset": "cpu:0"}):
                 with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "Invalid option"):
                     node(**{**saved_inputs, **changed})
+
+    def test_cpu_picker_and_executor_use_the_same_declared_spelling(self):
+        class EdgeFilter(NodeBase):
+            def execute(self, **values):
+                self.received = values
+                return {}
+
+        module = ".".join(EdgeFilter.__module__.split(".")[:-1])
+        server = WebServer(modules={}, work_dir=".", data_dir="data")
+        fields = {"device": {"type": "string", "default": "cpu:0", "options": {"cpu:0": "CPU"}}}
+        with (
+            patch.object(server, "_available_runtime_devices", return_value=["cpu", "cpu:0"]),
+            patch("modiff.NodeBase._module_map", return_value={module: {"EdgeFilter": {"params": fields}}}),
+        ):
+            options = server.describe_node_params(fields)["device"]["options"]
+            self.assertEqual(set(options), {"cpu:0"})
+            stage = EdgeFilter("edge-test")
+            stage(device="cpu")
+            self.assertEqual(stage.received["device"], "cpu:0")
 
     def test_transformers_accepts_either_spelling_only_for_a_discovered_mps_device(self):
         for devices in ({"cpu:0", "mps:0"}, {"cpu:0"}):

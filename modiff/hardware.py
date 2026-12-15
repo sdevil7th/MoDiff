@@ -907,9 +907,9 @@ def is_device_option_field(field_name: str) -> bool:
 
 
 def resolve_device_option(value: str, choices: Container[str]) -> str:
-    """Use the declared spelling of Apple's single GPU for a saved device choice."""
-    if value in {"mps", "mps:0"} and value not in choices:
-        alternate = "mps:0" if value == "mps" else "mps"
+    """Use the node's declared CPU or Metal spelling, preserving explicit indices."""
+    if value in {"cpu", "cpu:0", "mps", "mps:0"} and value not in choices:
+        alternate = value.removesuffix(":0") if value.endswith(":0") else value + ":0"
         if alternate in choices:
             return alternate
     return value

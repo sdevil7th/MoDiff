@@ -16,6 +16,7 @@ from .modular_utils import (
 from .route_state import (
     clear_sdxl_ip_adapter_state,
     issue_sdxl_ip_adapter_bundle,
+    place_new_sdxl_ip_adapter_layers,
     prepare_sdxl_ip_adapter_unet,
     reject_route_reserved_inputs_before_identity_resolution,
     require_component_binding,
@@ -196,12 +197,15 @@ class IPAdapter(NodeBase):
             binding=binding,
         )
         pipeline = blocks.init_pipeline(components_manager=components)
+        # Diffusers resolves group offload's execution device from the bound
+        # UNet. An empty pipeline reports CPU even when sampling runs on CUDA.
+        pipeline.update_components(unet=unet, guider=guider)
         image_encoder = self._load_image_encoder(
             artifact,
             dtype=getattr(unet, "dtype", torch.float32),
             device=pipeline._execution_device,
         )
-        pipeline.update_components(unet=unet, image_encoder=image_encoder, guider=guider)
+        pipeline.update_components(image_encoder=image_encoder)
         if (
             getattr(pipeline, "unet", None) is not unet
             or getattr(pipeline, "image_encoder", None) is not image_encoder
@@ -227,6 +231,10 @@ class IPAdapter(NodeBase):
                 )
             mutated = True
             pipeline.set_ip_adapter_scale(kwargs["adapter_scale"])
+            if previous_state is None:
+                place_new_sdxl_ip_adapter_layers(
+                    unet, scale=kwargs["adapter_scale"], device=pipeline._execution_device
+                )
             sdxl_ip_adapter_unet_contract(unet, scale=kwargs["adapter_scale"])
             output_state = pipeline(ip_adapter_image=kwargs["ip_adapter_image"])
             if (

@@ -199,6 +199,34 @@ def test_sdxl_ip_adapter_hashes_only_unchanged_files_once_per_placement_search(
         assert plan(graph)['canAutoRun'] and len(hashes) == 6
 
 
+@pytest.mark.parametrize('mode', ['group_cpu', 'group_disk'])
+def test_grouped_sdxl_reserves_upcast_vae_and_refuses_missing_headers(setup, monkeypatch, tmp_path, mode):
+    plan, candidate, hardware, _ = setup
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, 'ip_adapter_inpaint')
+    candidate.update(offloadMode=mode, autoOffload=True, parameterStorageLowerBound={
+        'proofScope': 'parameter_storage_lower_bound_only', 'revision': 'a' * 40, 'dtype': 'float16',
+        'components': {'unet': 4096, 'vae': 256}, 'totalBytes': 4352, 'largestComponentBytes': 4096,
+    })
+    hardware['offloadDisk']['freeBytes'] = 64 * 1024 ** 3
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+    assert result['loaders'][0]['parameterResidencyRequirements']['vramBytes'] == 512
+    assert result['requirements']['vramBytes'] == 512 + result['adapters'][0]['vramBytes']
+    hardware['platform'] = 'windows'
+    windows = plan(graph)
+    if mode == 'group_disk':
+        assert not windows['canAutoRun'] and 'IP-Adapter' in str(windows['issues'])
+    else:
+        assert windows['canAutoRun'], windows['issues']
+    hardware['platform'] = 'linux'
+    hardware['accelerator']['freeBytes'] = result['requirements']['vramBytes'] - 1
+    assert not plan(graph)['canAutoRun']
+    hardware['accelerator']['freeBytes'] = 64 * 1024 ** 3
+    candidate['parameterStorageLowerBound'].update(components={'unet': 4096}, totalBytes=4096)
+    blocked = plan(graph)
+    assert not blocked['canAutoRun'] and 'VAE' in str(blocked['issues'])
+
+
 @pytest.mark.parametrize('mode', ['ip_adapter_image', 'ip_adapter_edit_image', 'ip_adapter_inpaint'])
 def test_reviewed_sdxl_ip_adapter_owner_and_encoder_memory(setup, monkeypatch, tmp_path, mode):
     plan, candidate, _, _ = setup

@@ -2411,8 +2411,8 @@ def _sdxl_ip_adapter_parameter_seal(modules):
     return tuple(values)
 
 
-def sdxl_ip_adapter_unet_contract(unet, *, scale):
-    """Seal one loaded adapter projection plus its exact attention processors."""
+def _sdxl_ip_adapter_layers(unet, *, scale):
+    """Resolve only the reviewed projection and its exact attention processors."""
 
     if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(float(scale)):
         raise ValueError("SDXL IP-Adapter scale must be a finite number.")
@@ -2450,11 +2450,27 @@ def sdxl_ip_adapter_unet_contract(unet, *, scale):
     config = getattr(unet, "config", None)
     if getattr(config, "encoder_hid_dim_type", None) != "ip_image_proj":
         raise ValueError("The resident SDXL UNet does not advertise the reviewed IP image projection contract.")
+    return projection, layers[0], adapter_processors, tuple(processor_seal)
+
+
+def place_new_sdxl_ip_adapter_layers(unet, *, scale, device):
+    """Group hooks own the original UNet weights, not later adapter additions."""
+    from modiff.diffusers_offload import _is_group_offloaded
+
+    if _is_group_offloaded(unet):
+        _, layer, processors, _ = _sdxl_ip_adapter_layers(unet, scale=scale)
+        for component in (layer, *processors):
+            component.to(device=device)
+
+
+def sdxl_ip_adapter_unet_contract(unet, *, scale):
+    """Seal one loaded adapter projection plus its exact attention processors."""
+    projection, layer, processors, processor_seal = _sdxl_ip_adapter_layers(unet, scale=scale)
     return (
         id(projection),
-        id(layers[0]),
-        tuple(processor_seal),
-        _sdxl_ip_adapter_parameter_seal([layers[0], *adapter_processors]),
+        id(layer),
+        processor_seal,
+        _sdxl_ip_adapter_parameter_seal([layer, *processors]),
     )
 
 
