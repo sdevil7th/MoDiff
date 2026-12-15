@@ -176,6 +176,14 @@ machine, or fast enough for practical use.
 
 ### Run your first workflow
 
+To explore the interface without downloading a model, open **Guide** on
+the left rail, select **Your first workflow** and choose **Open example**.
+Load a local picture in **Media Input**, set the dimensions in **Process
+Image** and choose **Run** to see the result in **Preview**. Under **Node
+reference**, switch actions and select a socket to follow an example wire.
+
+For a model-based workflow, follow these steps.
+
 1. Open **Setup** and resolve any runtime or model-cache blocker first.
 2. If a selected Hugging Face repository is gated, accept its terms on Hugging
    Face and save a least-privilege read token through **Models**. The token is

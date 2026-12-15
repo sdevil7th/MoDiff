@@ -13,7 +13,7 @@
     "publishesTemplates": false,
     "researchOnly": true
   },
-  "contentHash": "sha256:5a4c8e8b9467529f8e627f09b8908b85adf97d358c5773c17669819c744ff963",
+  "contentHash": "sha256:bf6a210a6ad26680359f3c7c29d3830c4f293f0f3d4476d286cef026c2d260f2",
   "contractKind": "non_executable_comfy_contract_resolution_ledger",
   "resolutions": [
     {
@@ -16767,14 +16767,14 @@
       "sha256": "sha256:d743007946b424026f86f0890bf7926953ad4808512b91018d100b4ea2940c75"
     },
     "templateAuthoringSpecs": {
-      "contentHash": "sha256:08d06c574e34defca97608059d311a949aff1ab3a963bc77a69d4d52f81ea3f7",
+      "contentHash": "sha256:99e5560f1e43d9bc6ff5b8d0ef280cb814cbf4aca8cbd14253180733e5be758f",
       "path": "data/template-authoring-specs.v1.json",
-      "sha256": "sha256:59ce712516b1d9c3df18741c560e91e324ae93e544635e26ba06a28ea3a1dab2"
+      "sha256": "sha256:7297ceaaa5ef29a55c0bdbe5ed7158e49a06fcac662f75cabe8583280fa3b5f7"
     },
     "upstreamCoverage": {
-      "contentHash": "sha256:b52074c57ae6568ad4e746c3ece4f7e7cf4832442ec267f6c9227aa5e766c231",
+      "contentHash": "sha256:fce8271aca8b7cb1784b68c5d43237314ffaca6faaf82230c31a6fe65f63b4c1",
       "path": "data/upstream-coverage.v1.json",
-      "sha256": "sha256:e51a8475f837f9f91f099f10bc175f75c39fc29f7c9a8c99e242c63033bbd851"
+      "sha256": "sha256:b2e48752e273c2fe1d144965be6190fd398e5f453896f7d14e47794c5de2cdb7"
     },
     "workflowManifest": {
       "path": "data/workflow-library-manifest.json",
