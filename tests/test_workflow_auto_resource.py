@@ -262,6 +262,39 @@ def test_sdxl_control_requires_separate_auxiliary_owner(setup, monkeypatch, tmp_
     assert graph == before
 
 
+@pytest.mark.parametrize('mode,task', [
+    ('control_image', 'control_image'),
+    ('control_edit_image', 'control_edit_image'),
+    ('control_inpaint', 'control_inpaint'),
+    ('control_union_image', 'controlnet_union_text2image'),
+    ('control_union_edit_image', 'controlnet_union_image2image'),
+    ('control_union_inpaint', 'controlnet_union_inpainting'),
+    ('ip_adapter_control_image', 'ip_adapter_controlnet_text2image'),
+    ('ip_adapter_control_edit_image', 'ip_adapter_controlnet_image2image'),
+    ('ip_adapter_control_inpaint', 'ip_adapter_controlnet_inpainting'),
+    ('ip_adapter_control_union_image', 'ip_adapter_controlnet_union_text2image'),
+    ('ip_adapter_control_union_edit_image', 'ip_adapter_controlnet_union_image2image'),
+    ('ip_adapter_control_union_inpaint', 'ip_adapter_controlnet_union_inpainting'),
+])
+def test_control_task_receipt_keeps_the_component_loader_out_of_pipeline_stages(
+        setup, monkeypatch, tmp_path, mode, task):
+    from modiff.workflow_task_identity import graph_task_receipts
+
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, mode, bind_control=True)
+    nodes = graph['nodes']
+    before = deepcopy(nodes)
+    model = nodes['models']['params']['model_type']['value']
+    records = {'models': {'fields': {'model_type': {'value': model}}}}
+    assert graph_task_receipts(nodes, records) == [
+        {'loaderId': 'models', 'pipelineClass': model, 'task': task}
+    ]
+    assert nodes == before
+    assert graph_task_receipts(nodes, {}) == []
+    # An unknown stage must still invalidate an otherwise recognizable graph.
+    nodes['controlnetModel']['action'] = 'UnknownStage'
+    assert graph_task_receipts(nodes, records)[0]['task'] is None
+
+
 @pytest.mark.parametrize('fault', [
     'wrong_port', 'other_guider', 'other_owner', 'extra_output', 'wrong_input', 'unknown_adapter',
     'wrong_revision', 'wrong_weight', 'connected_pin', 'missing_encoder', 'changed_encoder', 'changed_weight', 'ram',

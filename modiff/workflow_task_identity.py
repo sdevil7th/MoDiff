@@ -378,13 +378,19 @@ def graph_task_receipts(nodes, records):
         for key, node in nodes.items()
         if (node.get("module"), node.get("action")) in owners
     }
+    # A separate component can feed both ModelsLoader and its control stage.
+    # Stop traversal at that weight owner without emitting a second pipeline task.
+    modular_boundaries = loaders | {
+        key for key, node in nodes.items()
+        if (node.get('module'), node.get('action')) == ('modules.ModularDiffusers', 'AutoModelLoader')
+    }
     result = []
     for key in sorted(loaders):
         modular = nodes[key]['module'] == 'modules.ModularDiffusers'
         model = records.get(key, {}).get("fields", {}).get("model_type" if modular else 'pipeline_class', {}).get("value")
         if not isinstance(model, str):
             return []  # Incomplete owner evidence must not select another owner's task.
-        tasks = (modular_graph_tasks(nodes, key, resource_consumers(nodes, key, loaders), model) if modular
+        tasks = (modular_graph_tasks(nodes, key, resource_consumers(nodes, key, modular_boundaries), model) if modular
                  else _ordinary_video_tasks(nodes, records, key, loaders, model)
                  if nodes[key]['module'] == 'modules.DiffusersVideo'
                  else _ordinary_image_tasks(nodes, records, key, loaders, model))

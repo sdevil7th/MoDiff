@@ -2441,6 +2441,12 @@ model support or resource qualification. Workflow Auto uses the same recognition
 when existing explicit mode/workflow bindings do not select a task, and still
 requires its ordinary exact-profile, artifact and memory checks.
 
+For a Modular workflow with a separate component loader, such as ControlNet,
+the component's captured inputs stay in the per-node evidence. The loader
+supplies weights and does not count as a pipeline stage or a second public
+task. The main pipeline still needs a unique match to its reviewed stages
+and state connections.
+
 Successful ordinary video-stage calls additionally use `graphTasksVersion: 2`.
 This optional owner-vocabulary version includes `DiffusersVideo.LoadPipeline`
 alongside the existing image/Modular owners; the receipt stays `schemaVersion: 1`.
