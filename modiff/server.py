@@ -57,6 +57,7 @@ from modiff.path_identifiers import (
     resolve_managed_path_identifier,
 )
 from modiff.disk_activity import DiskActivitySampler
+from modiff.execution_power import prevent_idle_sleep
 from modiff.preflight import PACKAGE_CHECKS, validate_package_capabilities
 from modiff.supervisor_control import compact_task_history, _write_json_atomic
 from modiff.template_gallery import (
@@ -1913,6 +1914,12 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         if not self.current_task:
             return None
         completed_at = time.time()
+        measurement = self.current_task.get("runtimeMeasurement")
+        started_at = self.current_task.get("started_at")
+        if isinstance(measurement, dict) and isinstance(started_at, (int, float)):
+            # The websocket may already be carrying the graph completion
+            # sample. Do not mutate it while finalizing the task receipt.
+            measurement = {**measurement, "wallSeconds": max(0.0, completed_at - started_at)}
         active_phase = self.current_task.get("phase")
         active_phase_started_at = self.current_task.get("_phase_started_at")
         phase_timings = self.current_task.setdefault("phase_timings", {})
@@ -1949,7 +1956,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "phase_timings": self.current_task.get("phase_timings"),
             "runtimeFingerprint": self.current_task.get("runtimeFingerprint"),
             "resourceCandidateId": self.current_task.get("resourceCandidateId"),
-            "runtimeMeasurement": self.current_task.get("runtimeMeasurement"),
+            "runtimeMeasurement": measurement,
             **({"attentionObservations": self.current_task["attentionObservations"]}
                if "attentionObservations" in self.current_task else {}),
             "runtimePreparation": self.current_task.get("runtimePreparation"),
@@ -10012,6 +10019,58 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         hints["cleanupIdentitySource"] = "submitted_graph_loader"
         return hints
 
+    def _refresh_resident_mps_ram(self, hardware, available_ram, total_ram, ram_floor):
+        """Release only idle Metal allocator blocks on the graph's executor lease."""
+        def unified_metal(snapshot):
+            devices = snapshot.get("devices") if isinstance(snapshot, dict) else None
+            if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
+                return False
+            active = [d for d in devices if d.get("type") != "cpu"]
+            return (len(active) == 1 and active[0].get("type") == "mps"
+                    and active[0].get("device") == "mps:0" and active[0].get("memory_kind") == "unified")
+
+        budget = getattr(self, "_workflow_auto_allocator_budget", None)
+        task = self.current_task
+        if (platform.system() != "Darwin" or not unified_metal(hardware)
+                or type(total_ram) is not int or not 0 <= available_ram <= total_ram
+                or not isinstance(budget, dict) or budget.get("used") is not False
+                or not self._workflow_auto_owned_callback() or self.queued_tasks
+                or not isinstance(task, dict) or task.get("name") != "Graph execution"
+                or not task.get("task_id") or task.get("interrupt_requested")):
+            return None
+        mps = getattr(sys.modules.get("torch"), "mps", None)
+        receipt = None
+        try:
+            if mps is None or not mps.is_available():
+                return None
+            live = mps.current_allocated_memory()
+            if not 0 < live < mps.driver_allocated_memory():
+                return None
+            budget["used"] = True
+            receipt = {"backend": "mps", "capacityObserved": False,
+                       "beforeAvailableRamBytes": available_ram, "afterAvailableRamBytes": None}
+            mps.synchronize()
+            mps.empty_cache()
+            # Metal can release heaps before Darwin updates its VM page counts.
+            # Bound the wait and never count hypothetical reclaimed capacity.
+            for delay in (0, 0.1, 0.2, 0.3, 0.4):
+                if delay:
+                    time.sleep(delay)
+                    if self.current_task is not task or task.get("interrupt_requested") or self.queued_tasks:
+                        return receipt
+                fresh = get_hardware_snapshot(self.data_dir, refresh=True)
+                system = fresh.get("system") if unified_metal(fresh) else None
+                free = system.get("ram_available") if isinstance(system, dict) else None
+                if (type(free) is not int or not 0 <= free <= total_ram or system.get("ram_total") != total_ram
+                        or self.current_task is not task or task.get("interrupt_requested") or self.queued_tasks):
+                    return receipt
+                if free >= ram_floor:
+                    break
+            receipt.update(capacityObserved=True, afterAvailableRamBytes=free)
+        except Exception:
+            logger.debug("Could not refresh unified memory after Metal allocator pressure", exc_info=True)
+        return receipt
+
     def _prepare_auto_runtime_for_graph(self, runtime_hints):
         """Release stale app-owned caches before any model-backed graph run.
 
@@ -10088,6 +10147,11 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             4 * 1024**3,
             int(total_ram * 0.1) if isinstance(total_ram, int) else 0,
         )
+        allocator_refresh = None
+        if resident_recipe_reusable and not reasons and type(available_ram) is int and available_ram < ram_floor:
+            allocator_refresh = self._refresh_resident_mps_ram(hardware, available_ram, total_ram, ram_floor)
+            if allocator_refresh and allocator_refresh["capacityObserved"]:
+                available_ram = allocator_refresh["afterAvailableRamBytes"]
         if has_runtime_cache and isinstance(available_ram, int):
             if available_ram < ram_floor:
                 reasons.append("available system memory is below the safety floor")
@@ -10110,8 +10174,6 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             2 * 1024**3,
             int(total_vram * 0.1) if isinstance(total_vram, int) else 0,
         )
-        allocator_refresh = None
-
         def complete_native_owner_ids():
             # This is an allocator observation, never a model-execution or
             # cache-hit grant. Read only issued native metadata/weak identities;
@@ -10799,14 +10861,15 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         observe_claimed_attempt(self, graph)
         validate_execution_purpose(graph, getattr(self, 'modules', None))
         assert_optional_runtime_ready(graph_optional_runtime_requirement(graph))
-        process_state = self._capture_execution_process_state()
-        try:
-            from modiff.custom_sample import SampleGraph, execute_sample
-            if isinstance(graph, SampleGraph):
-                return execute_sample(self, graph, self._execute_graph)
-            return self._execute_graph(graph)
-        finally:
-            self._restore_execution_process_state(process_state, graph)
+        with prevent_idle_sleep():
+            process_state = self._capture_execution_process_state()
+            try:
+                from modiff.custom_sample import SampleGraph, execute_sample
+                if isinstance(graph, SampleGraph):
+                    return execute_sample(self, graph, self._execute_graph)
+                return self._execute_graph(graph)
+            finally:
+                self._restore_execution_process_state(process_state, graph)
 
     def _execute_graph(self, graph):
         from modiff.ancillary_owner_lifecycle import observe_claimed_attempt, owner_scope
@@ -11141,12 +11204,14 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             }
             total_task_weight = sum(node_weights.values()) or 1
             task_progress = 0.0
+            attempt_wall_start = time.time()
             attempt_started_at = time.monotonic()
             host_start = None
             if (runtime_hints or {}).get('verifyAttention') is True:
                 from modiff.attention_observation import sample_host_resources
                 host_start = sample_host_resources()
             self._reset_runtime_measurement()
+            cached_generation = False
             executed_loops = set()
             execution_index = -1
 
@@ -11247,6 +11312,10 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                                 self.execute_node(id, node, sid, param_overrides=graph.overrides)
                             else:
                                 self.execute_node(id, node, sid)
+                            if node_execution_phase(node["module"], node["action"]) == "denoising":
+                                cached_generation |= getattr(self.node_cache.get(id), "_cache_reason", None) in {
+                                    "unchanged_inputs", "usage_changed"
+                                }
                             if decode_plan and id == decode_plan["decodeId"]:
                                 inputs = getattr(self.node_cache.get(id), "_execution_input_record", None)
                                 tiling = (inputs or {}).get("fields", {}).get("vae_tiling", {}).get("value")
@@ -11382,26 +11451,50 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             # release failure must occur before completion is announced.
             finish_preview(self)
             # the graph has completed
-            runtime_measurement = self._runtime_measurement(
-                elapsed_seconds=time.monotonic() - attempt_started_at,
-            )
+            attempt_seconds = time.monotonic() - attempt_started_at
+            attempt_wall_seconds = time.time() - attempt_wall_start
+            runtime_measurement = self._runtime_measurement(elapsed_seconds=attempt_seconds)
             runtime_measurement.update(sampled_memory)
             host_measurement = {}
             if host_start is not None:
                 from modiff.attention_observation import host_resource_measurement, sample_host_resources
                 host_measurement = host_resource_measurement(host_start, sample_host_resources())
-            self._record_auto_resource_success(runtime_hints, runtime_fingerprint, runtime_measurement)
-            optimization_receipts = self._record_optimization_observations(
-                runtime_hints,
-                runtime_fingerprint,
-                runtime_measurement,
-                graph=graph,
-            )
+            # macOS monotonic time pauses during sleep. Compare only clocks
+            # sampled around the same attempt, excluding queue and setup work.
+            clock_gap = attempt_wall_seconds - attempt_seconds
+            observations = (self.current_task or {}).get("attentionObservations") or []
+            cached_generation |= any(row.get("status") == "cached" for row in observations)
+            profiled = host_start is not None and bool(observations)
+            if abs(clock_gap) >= 1.0:
+                runtime_measurement["clockDiscontinuitySeconds"] = clock_gap
+                optimization_receipts = []
+            elif cached_generation or decode_plan or profiled:
+                # Neither a partial run nor a profiler run is a new baseline.
+                runtime_measurement["timingExcludedReason"] = (
+                    "cached_generation" if cached_generation else "decode_recovery" if decode_plan else "attention_probe"
+                )
+                optimization_receipts = []
+            else:
+                self._record_auto_resource_success(runtime_hints, runtime_fingerprint, runtime_measurement)
+                optimization_receipts = self._record_optimization_observations(
+                    runtime_hints,
+                    runtime_fingerprint,
+                    runtime_measurement,
+                    graph=graph,
+                )
             if host_measurement:
                 # Host availability describes this run; it never enters the
                 # stable optimization qualification or resource-plan identity.
                 runtime_measurement = {**runtime_measurement, 'hostResources': host_measurement}
+            completed_at = time.time()
             if self.current_task:
+                started_at = self.current_task.get("started_at")
+                if isinstance(started_at, (int, float)):
+                    runtime_measurement = {
+                        **runtime_measurement,
+                        "wallSeconds": max(0.0, completed_at - started_at),
+                        "attemptWallSeconds": max(0.0, attempt_wall_seconds),
+                    }
                 self.current_task.update(
                     {
                         "runtimeFingerprint": runtime_fingerprint,
@@ -11410,7 +11503,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                         ),
                         "runtimeMeasurement": runtime_measurement,
                         "optimizationReceiptIds": [item.get("id") for item in optimization_receipts],
-                        "updated_at": time.time(),
+                        "updated_at": completed_at,
                     }
                 )
             task_id = str((self.current_task or {}).get("task_id") or "session")
@@ -11421,7 +11514,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     "sid": sid,
                     "task_id": self.current_task.get("task_id") if self.current_task else None,
                     **self._current_run_identity_payload(),
-                    "executionTime": time.time() - graph_execution_time,
+                    "executionTime": max(0.0, completed_at - graph_execution_time),
                     **({"attentionObservations": self.current_task["attentionObservations"]}
                        if self.current_task and "attentionObservations" in self.current_task else {}),
                     "runtimeFingerprint": runtime_fingerprint,
@@ -15553,7 +15646,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             catalog_bytes = await self._model_capabilities_response("")
 
             def describe():
-                local_models = get_local_models()
+                local_models = get_local_models(models_only=True)
                 if self.current_task:
                     # Authoring cannot observe live model ownership while an
                     # active task may hold accelerator/runtime locks. Run will
@@ -15783,7 +15876,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         # inside a worker would still exhaust the executor used to serve files.
         def inspect_inventory():
             runtime_block = self._auto_resource_runtime_block()
-            return runtime_block, None if runtime_block else get_local_models()
+            return runtime_block, None if runtime_block else get_local_models(models_only=True)
 
         runtime_block, local_models = await self._coalesced_control_response(
             "auto_plan_inventory", inspect_inventory
@@ -16524,7 +16617,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             cache = self._workflow_auto_cache_snapshot()
         diagnostic = {}
         def plan(actual_fingerprint, actual_cache):
-            return build_workflow_auto_plan(graph, runtime_fingerprint=actual_fingerprint, local_models=get_local_models(),
+            return build_workflow_auto_plan(graph, runtime_fingerprint=actual_fingerprint, local_models=get_local_models(models_only=True),
                 data_dir=self.data_dir, cache_snapshot=actual_cache, _preferred_diagnostic=diagnostic)
         result = plan(fingerprint, cache)
         keys = set(diagnostic.get('rawResourceIssueKeys') or ())

@@ -2,8 +2,17 @@
 
 import os
 import sys
+from pathlib import Path
 
-from modiff.runtime_environment import configure_allocator, configure_launch_profile, configure_model_loading
+from modiff.runtime_environment import (
+    configure_allocator,
+    configure_launch_profile,
+    configure_model_loading,
+    prepare_worker_environment,
+)
+
+if __name__ == "__main__" and "--worker" in sys.argv:
+    prepare_worker_environment(project=Path(__file__).resolve().parent)
 
 configure_allocator()
 # Diffusers captures its loader flag during import. Apply both official loader
@@ -37,7 +46,6 @@ import signal
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 logger = logging.getLogger('modiff')
 

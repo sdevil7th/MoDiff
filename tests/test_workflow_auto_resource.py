@@ -2368,12 +2368,14 @@ def test_workflow_inspection_and_dispatch_both_receive_owner_storage(tmp_path, m
     app._auto_planning_runtime_fingerprint = lambda: pytest.fail('owner-aware workflow must not add all CUDA reservations')
     cache = {'owners': {'load': {'systemRamBytes': 6 * 1024 ** 3}}, 'reclaimable': {}}
     app._workflow_auto_cache_snapshot = lambda: cache
-    monkeypatch.setattr(server_module, 'get_local_models', lambda: [])
+    scans = []
+    monkeypatch.setattr(server_module, 'get_local_models', lambda *, models_only: scans.append(models_only) or [])
     seen = []
     monkeypatch.setattr(server_module, 'build_workflow_auto_plan', lambda g, **kw: seen.append(kw) or {'canAutoRun': True})
     app._build_workflow_auto_plan(graph())
     app.current_task = {'task_id': 'dispatch'}
     app._build_workflow_auto_plan(graph(), dispatch=True)
+    assert scans == [True, True]
     assert all(item['cache_snapshot'] is cache for item in seen)
     assert all(item['runtime_fingerprint']['fingerprint'] == 'actual-free' for item in seen)
     app._cached_workflow_auto_fingerprint = lambda: {'fingerprint': 'before-active-run'}
@@ -2381,6 +2383,7 @@ def test_workflow_inspection_and_dispatch_both_receive_owner_storage(tmp_path, m
     app._runtime_fingerprint = lambda: pytest.fail('active HTTP inspection must not enter accelerator probes')
     app._build_workflow_auto_plan(graph())
     assert seen[-1]['cache_snapshot'] == {}
+    assert scans == [True, True, True]
 
 
 def test_cache_preparation_keeps_prepared_data_and_rechecks_its_actual_values():

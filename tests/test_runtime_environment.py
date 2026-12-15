@@ -1,9 +1,11 @@
 import builtins
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -79,6 +81,52 @@ def test_install_journal_fallback_only_for_its_managed_unmarked_venv(tmp_path, m
     assert instinct == {"ROCM_PATH": str(sdk)}
 
 
+def test_direct_worker_applies_profile_before_import_and_restarts_only_for_loader_path(tmp_path, monkeypatch):
+    main = Path(__file__).resolve().parents[1] / "main.py"
+    sdk = tmp_path / "rocm"
+    (sdk / "lib").mkdir(parents=True)
+    argv = [str(main), "--worker", "--port", "18100"]
+    command = [sys.executable, "-B", "-u", *argv]
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(sys, "orig_argv", command)
+
+    class AtWorkerImport(Exception):
+        pass
+
+    def stop_at_import():
+        raise AtWorkerImport
+
+    monkeypatch.setattr("modiff.backend_source_identity.capture_process_backend_source_identity", stop_at_import)
+    env = {"ROCM_PATH": str(sdk), "LD_LIBRARY_PATH": "/operator/lib"}
+    with patch.dict(os.environ, env, clear=True), patch("os.execve", side_effect=SystemExit) as restart:
+        # An isolated worker must not infer Ryzen from an SDK directory alone.
+        with pytest.raises(AtWorkerImport):
+            runpy.run_path(str(main), run_name="__main__")
+        restart.assert_not_called()
+        assert "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL" not in os.environ
+        os.environ["MODIFF_RUNTIME_PROFILE"] = "amd-rocm-linux"
+        with pytest.raises(SystemExit):
+            runpy.run_path(str(main), run_name="__main__")
+        executable, args, prepared = restart.call_args.args
+        assert executable == sys.executable
+        assert args == command
+        assert prepared["LD_LIBRARY_PATH"].split(os.pathsep) == [str((sdk / "lib").resolve()), "/operator/lib"]
+        assert prepared["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] == "1"
+        assert prepared["HIP_PATH"] == str(sdk)
+        # A supervisor or shell can already have set the loader path. Restore
+        # the missing HIP default in process and respect an operator opt-out.
+        os.environ.update(prepared)
+        del os.environ["HIP_PATH"]
+        os.environ["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] = "0"
+        with pytest.raises(AtWorkerImport):
+            runpy.run_path(str(main), run_name="__main__")
+        restart.assert_called_once()
+        assert os.environ["HIP_PATH"] == str(sdk)
+        assert os.environ["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] == "0"
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="The Ryzen ROCm launcher runs on Linux.")
 def test_rocm_shell_launcher_honors_explicit_sdk(tmp_path):
     sdk_lib = tmp_path / "rocm explicit" / "lib"
@@ -95,6 +143,33 @@ def test_rocm_shell_launcher_honors_explicit_sdk(tmp_path):
         cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=15, check=True,
     )
     assert result.stdout.strip().split(os.pathsep) == [str(sdk_lib.resolve()), "/operator/runtime/lib"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The Ryzen ROCm launcher runs on Linux.")
+def test_rocm_shell_without_managed_python_does_not_inherit_bootstrap_allocator(tmp_path):
+    project = Path(__file__).resolve().parents[1]
+    script = tmp_path / "scripts" / "with-runtime-env.sh"
+    script.parent.mkdir()
+    script.write_bytes((project / "scripts" / script.name).read_bytes())
+    sdk = tmp_path / "sdk"
+    (sdk / "lib").mkdir(parents=True)
+    # The system interpreter in a source-only checkout can have a CPU wheel
+    # while the target command uses an entirely different Python environment.
+    metadata = tmp_path / "torch-2.11.0.dist-info" / "METADATA"
+    metadata.parent.mkdir()
+    metadata.write_text("Name: torch\nVersion: 2.11.0+cpu\n")
+    result = subprocess.run(
+        ["bash", str(script), "printenv"],
+        env={
+            "PATH": os.environ["PATH"],
+            "PYTHONPATH": str(project),
+            "ROCM_PATH": str(sdk),
+            "MODIFF_RUNTIME_PROFILE": "amd-rocm-linux",
+        },
+        cwd=tmp_path, capture_output=True, text=True, timeout=15, check=True,
+    )
+    assert f"LD_LIBRARY_PATH={(sdk / 'lib').resolve()}" in result.stdout
+    assert "_ALLOC_CONF=" not in result.stdout
 
 
 def test_windows_and_macos_use_default_allocator():

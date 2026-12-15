@@ -19,6 +19,38 @@ from modiff.NodeBase import NodeBase, deep_equal, node_message_context  # noqa: 
 
 
 class NodeBaseDeepEqualTests(unittest.TestCase):
+    def test_blank_optional_models_do_not_trigger_inventory_refresh(self):
+        class Loader(NodeBase):
+            def execute(self, **params):
+                self.received = params
+                return {}
+
+        module = '.'.join(Loader.__module__.split('.')[:-1])
+        definition = {module: {'Loader': {'params': {
+            key: {'display': 'modelselect', 'type': 'string'}
+            for key in ('model_id', 'conditioning_model_id')
+        }}}}
+        with (
+            patch('modiff.NodeBase._module_map', return_value=definition),
+            patch('modiff.NodeBase.modelstore') as store,
+            patch('modiff.NodeBase._server') as server,
+        ):
+            store.is_hf_cached.side_effect = lambda name: name == 'example/model'
+            store.is_local_cached.return_value = False
+            node = Loader('optional-selector')
+            for value in ('', {'source': 'local', 'value': ''}):
+                node(model_id='example/model', conditioning_model_id=value)
+                self.assertEqual(node.received['conditioning_model_id']['value'], '')
+            store.update_hf.assert_not_called()
+            store.update_local.assert_not_called()
+            server.return_value.queue_message.assert_not_called()
+            node(model_id='example/model', conditioning_model_id='example/guide')
+            store.update_hf.assert_called_once_with()
+            node(model_id='example/model', conditioning_model_id={'source': 'local', 'value': 'guide.safetensors'})
+            store.update_local.assert_called_once_with()
+            self.assertEqual([call.args[0]['type'] for call in server.return_value.queue_message.call_args_list],
+                             ['hf_cache_update', 'local_cache_update'])
+
     def test_legacy_empty_multiple_selection_is_empty_without_accepting_invalid_options(self):
         class ComponentConsumer(NodeBase):
             def execute(self, **kwargs):

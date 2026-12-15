@@ -59,7 +59,7 @@ def loader(tmp_path, monkeypatch):
     status = {'complete': True, 'exactRevisionComplete': True,
               'snapshots': [{'complete': True, 'path': str(root)}]}
     inventory = ModuleType('utils.huggingface')
-    inventory.get_local_models = lambda: [{'id': 'test/contract', 'cache_dirs': ['other-cache']}]
+    inventory.get_local_models = lambda **kwargs: [{'id': 'test/contract', 'cache_dirs': ['other-cache']}]
     monkeypatch.setitem(sys.modules, 'utils.huggingface', inventory)
     auto = ModuleType('modiff.auto_resource')
     auto.artifact_revision_cache_status = lambda *args: deepcopy(status)
@@ -260,7 +260,9 @@ def test_cpu_strict_load_keeps_historical_kwargs_and_does_not_run_staging_guards
 def test_census_uses_real_primary_cache_validation_and_never_another_complete_cache(loader, monkeypatch, change):
     cache_root = str(loader.root.parent.parent.parent)
     inventory = ModuleType('utils.huggingface')
-    inventory.get_local_models = lambda: [{'id': 'test/contract', 'cache_dirs': ['other-cache']}]
+    inventory.get_local_models = lambda *, models_only: (
+        [{'id': 'test/contract', 'cache_dirs': ['other-cache']}] if models_only else []
+    )
     monkeypatch.setitem(sys.modules, 'utils.huggingface', inventory)
     auto = ModuleType('modiff.auto_resource')
     status = deepcopy(loader.status)

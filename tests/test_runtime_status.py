@@ -2956,7 +2956,8 @@ class RuntimeStatusTests(unittest.IsolatedAsyncioTestCase):
         release = threading.Event()
         revision = "first"
 
-        def scan():
+        def scan(*, models_only):
+            self.assertTrue(models_only)
             loop.call_soon_threadsafe(scanning.set)
             if not release.wait(timeout=10):
                 raise TimeoutError("test inventory scan was never released")

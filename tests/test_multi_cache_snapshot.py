@@ -261,6 +261,95 @@ def test_discovery_still_scans_existing_secondary_cache(tmp_path, monkeypatch):
     assert [model["cache_dir"] for model in models] == [str(primary), str(secondary)]
 
 
+def test_auto_scans_models_without_crawling_datasets_and_rechecks_snapshots(tmp_path, monkeypatch):
+    from modiff.auto_resource import artifact_revision_cache_status
+
+    primary, secondary = tmp_path / "primary", tmp_path / "secondary"
+    first = _installed_model(primary)
+    second = _installed_model(secondary)
+    weights = second / "weights.safetensors"
+    weights.write_bytes(b"model")
+    # Hub considers this unrelated model corrupt. It must not become eligible.
+    broken = _installed_model(primary, "example/broken")
+    refs = broken.parent.parent / "refs"
+    refs.mkdir()
+    (refs / "main").write_text("b" * 40)
+    (primary / "datasets--example--large" / "snapshots" / REVISION).mkdir(parents=True)
+    monkeypatch.setattr(hf, "_hf_cache_locations", lambda: [("first", str(primary)), ("second", str(secondary))])
+    expected = [model for model in hf.get_local_models() if model["type"] == "model"]
+    monkeypatch.setattr(hf, "scan_cache_dir", lambda *_: pytest.fail("Auto walked the entire Hub cache"))
+    models = hf.get_local_models(models_only=True)
+    assert [model["id"] for model in models] == ["example/image"]
+    assert models[0]["cache_dirs"] == [str(primary), str(secondary)]
+    assert models[0]["revisions"] == expected[0]["revisions"]
+    assert models[0]["class_names"] == expected[0]["class_names"]
+
+    def ready():
+        models = hf.get_local_models(models_only=True)
+        return artifact_revision_cache_status("example/image", REVISION, models)["exactRevisionComplete"]
+
+    assert ready()
+    weights.unlink()
+    assert not ready()
+    (first / "weights.safetensors").write_bytes(b"replacement")
+    assert ready()
+    first.rename(first.with_name("b" * 40))
+    assert not ready()
+
+
+def test_auto_scan_matches_hub_for_shared_blobs_and_unfinished_downloads(tmp_path, monkeypatch):
+    from modiff.auto_resource import artifact_revision_cache_status
+    monkeypatch.setattr(hf, "_hf_cache_locations", lambda: [("first", str(tmp_path))])
+    snapshot = _installed_model(tmp_path)
+    repo_blobs = snapshot.parent.parent / "blobs"
+    repo_blobs.mkdir()
+    shared = tmp_path / "blobs" / "ab" / ("ab" * 32)
+    shared.parent.mkdir(parents=True)
+    (tmp_path / "blobs" / ".huggingface-shared-blobs").write_text("1")
+    shared.write_bytes(b"shared weight")
+    blob = repo_blobs / ("f" * 64)
+    try:
+        blob.symlink_to(shared)
+        (snapshot / "weights.safetensors").symlink_to(blob)
+    except OSError as error:
+        pytest.skip(f"Symlinks unavailable on this filesystem: {error}")
+    (repo_blobs / "unfinished.incomplete").write_bytes(b"partial")
+    baseline = hf.get_local_models()
+    models = hf.get_local_models(models_only=True)
+    assert len(models) == 1
+    # Reading the model may change access times on some filesystems.
+    assert dict(models[0], last_accessed=None) == dict(baseline[0], last_accessed=None)
+    status = artifact_revision_cache_status("example/image", REVISION, models)
+    assert status["exactRevisionComplete"]
+    assert status["activeFiles"] == ["blobs/unfinished.incomplete"]
+    shared.unlink()
+    assert hf.get_local_models(models_only=True) == hf.get_local_models() == []
+
+
+def test_auto_scan_falls_back_to_public_hub_api_without_single_repo_scanner(tmp_path, monkeypatch):
+    _installed_model(tmp_path)
+    (tmp_path / "datasets--example--data" / "snapshots" / REVISION).mkdir(parents=True)
+    monkeypatch.setattr(hf, "_hf_cache_locations", lambda: [("first", str(tmp_path))])
+    monkeypatch.setattr(hf, "_scan_cached_repo", None)
+    assert [model["id"] for model in hf.get_local_models(models_only=True)] == ["example/image"]
+
+
+def test_model_store_only_indexes_models_without_changing_full_hub_discovery(tmp_path, monkeypatch):
+    from modiff.modelstore import ModelStore
+
+    _installed_model(tmp_path)
+    (tmp_path / "datasets--example--media" / "snapshots" / REVISION).mkdir(parents=True)
+    monkeypatch.setattr(hf, "_hf_cache_locations", lambda: [("first", str(tmp_path))])
+    monkeypatch.setattr(ModelStore, "update_local", lambda self: None)
+    store = ModelStore()
+    assert store.get_hf_ids() == ["example/image"]
+    assert not store.is_hf_cached("example/media")
+    _installed_model(tmp_path, "example/second")
+    store.update_hf()
+    assert store.get_hf_ids() == ["example/image", "example/second"]
+    assert {entry["type"] for entry in hf.get_local_models()} == {"model", "dataset"}
+
+
 @pytest.mark.parametrize("failure", ["stat_permission", "scan_permission", "scan_corruption"])
 def test_discovery_retains_real_cache_errors_and_other_locations(tmp_path, monkeypatch, caplog, failure):
     primary, secondary = tmp_path / "configured", tmp_path / "default"

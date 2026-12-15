@@ -3,7 +3,7 @@ import logging
 logger = logging.getLogger('modiff')
 from huggingface_hub import scan_cache_dir, logging as hf_logging, repo_exists as hf_repo_exists, HfApi, try_to_load_from_cache
 from huggingface_hub.utils import validate_repo_id
-from huggingface_hub.errors import CacheNotFound
+from huggingface_hub.errors import CacheNotFound, CorruptedCacheException
 hf_logging.set_verbosity_error()
 from modiff.config import CONFIG
 from modiff.model_artifact_catalog import resolve_model_revision
@@ -20,6 +20,13 @@ import tempfile
 import threading
 import time
 from typing import Optional, Callable
+
+try:
+    # The public scan_cache_dir also walks every dataset and computes physical
+    # shared-store totals. Auto only needs the same per-model Hub records.
+    from huggingface_hub.utils._cache_manager import _scan_cached_repo
+except ImportError:
+    _scan_cached_repo = None
 
 try:
     from huggingface_hub.constants import HUGGINGFACE_HUB_CACHE
@@ -1654,7 +1661,27 @@ def _model_from_repo(repo, cache_dir: str | None, compact: bool = False):
     return model
 
 
-def get_local_models(compact: bool = False):
+def _scan_model_repos(cache_path: Path):
+    """Read fresh Hub metadata without a cache-wide storage census."""
+    if _scan_cached_repo is not None:
+        try:
+            repos = []
+            for path in cache_path.resolve().iterdir():
+                if not path.name.startswith('models--'):
+                    continue
+                try:
+                    repos.append(_scan_cached_repo(path))
+                except CorruptedCacheException:
+                    # As in scan_cache_dir, ignore only the corrupt repository.
+                    continue
+            return repos
+        except (AttributeError, TypeError):
+            # A newer Hub release may change the private helper's interface.
+            logger.debug('Falling back to public Hub cache scan', exc_info=True)
+    return [repo for repo in scan_cache_dir(cache_path).repos if repo.repo_type == 'model']
+
+
+def get_local_models(compact: bool = False, *, models_only: bool = False):
     local_models = {}
     for _, cache_dir in _hf_cache_locations():
         try:
@@ -1666,7 +1693,7 @@ def get_local_models(compact: bool = False):
             except FileNotFoundError:
                 logger.debug('Skipping absent Hugging Face cache directory %s', cache_path)
                 continue
-            cache = scan_cache_dir(cache_dir)
+            repos = _scan_model_repos(cache_path) if models_only else scan_cache_dir(cache_dir).repos
         except CacheNotFound:
             # Cache folders are created on the first download, not discovery.
             continue
@@ -1674,7 +1701,7 @@ def get_local_models(compact: bool = False):
             logger.error(f'Error scanning cache directory {cache_dir or "default"}: {e}')
             continue
 
-        for repo in cache.repos:
+        for repo in repos:
             try:
                 model = _model_from_repo(repo, cache_dir, compact)
                 if not model:

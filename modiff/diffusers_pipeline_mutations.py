@@ -64,6 +64,41 @@ def _controls(node, schema):
     return values, reusable
 
 
+def _literal_recipe(owner, graph, registry, positions):
+    """Fingerprint just the stock settings chain. Never run or read a supplier."""
+    nodes = graph["nodes"]
+    loop_body = {key for loop in graph.get("loops", []) for key in loop.get("bodyNodeIds", [])}
+    key = owner
+    chain = []
+    for field, action in (
+        ("execution_recipe", "DiffusersExecutionRecipe"),
+        ("quantization_config", "PipelineQuantizationConfigV2"),
+    ):
+        params = nodes[key].get("params", {})
+        connected = {name for name, param in params.items() if param.get("sourceId")}
+        if not connected:
+            break
+        if connected != {field} or params[field].get("sourceKey") != field:
+            return None
+        supplier = params[field]["sourceId"]
+        if supplier not in positions or positions[supplier] >= positions[key] or {supplier, key} & loop_body:
+            return None
+        key = supplier
+        node = nodes[key]
+        if _contract(node) != ("modules.DiffusersRuntime", action):
+            return None
+        schema = registry.get("modules.DiffusersRuntime", {}).get(action, {}).get("params", {})
+        if schema.get(field, {}).get("display") != "output":
+            return None
+        controls, literal = _controls(node, schema)
+        if field == "quantization_config" and (
+            not literal or any(p.get("sourceId") for p in node.get("params", {}).values())
+        ):
+            return None
+        chain.append({"nodeId": key, "action": action, "controls": controls})
+    return chain
+
+
 def inspect_direct_pipeline_mutations(graph, registry):
     """Return exact owner/ordered-chain policies; reject conflicting branches.
 
@@ -81,9 +116,15 @@ def inspect_direct_pipeline_mutations(graph, registry):
     if not owners:
         return {}
     policies = {}
+    positions = {key: index for index, key in enumerate(order)}
+    recipe_owners = set()
     for key, node in owners.items():
         schema = registry.get(node["module"], {}).get(node["action"], {}).get("params", {})
         controls, reusable = _controls(node, schema)
+        if not reusable and (recipe := _literal_recipe(key, graph, registry, positions)):
+            controls["execution_recipe"] = recipe
+            reusable = True
+            recipe_owners.add(key)
         for field in _OWNER_IGNORED_INPUTS[node["module"]]:
             controls.pop(field, None)
         policies[key] = {"chain": [], "reusable": reusable, "receipts": [], "loading": controls}
@@ -204,6 +245,9 @@ def inspect_direct_pipeline_mutations(graph, registry):
                 "Conflicting direct pipeline policies need independent pipeline loaders; connect shared consumers to one terminal mutation chain."
             )
         policy["chain"] = list(next(iter(chains)))
+        if owner in recipe_owners and policy["chain"]:
+            # Connected recipes with adapters still require a fresh mutable owner.
+            policy["reusable"] = False
         if any(set(policy["chain"]).intersection(loop.get("bodyNodeIds", [])) for loop in graph.get("loops", [])):
             raise ValueError(
                 "Direct pipeline mutation loops need a separately reviewed iteration policy; keep the mutation chain outside the loop."

@@ -28,7 +28,10 @@ sys.path.insert(0, str(project))
 from modiff.runtime_environment import configure_allocator, configure_launch_profile
 
 environment = os.environ.copy()
-configure_allocator(environment)
+# With an explicit Ryzen profile and no managed venv, python3 is only
+# bootstrapping the command. Its Torch wheel can differ from the worker.
+if os.access(project / ".venv/bin/python", os.X_OK):
+    configure_allocator(environment)
 configure_launch_profile(environment, venv=project / ".venv", project=project)
 os.execvpe(sys.argv[2], sys.argv[2:], environment)
 ' "$PROJECT_ROOT" "$@"

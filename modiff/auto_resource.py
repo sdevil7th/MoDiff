@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+from statistics import median
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -1512,8 +1513,18 @@ def record_auto_resource_success(
         entry["lastMeasurement"] = normalized_measurement
         elapsed = normalized_measurement.get("elapsedSeconds")
         previous_best = entry.get("bestElapsedSeconds")
-        if elapsed is not None and (previous_best is None or elapsed < float(previous_best)):
-            entry["bestElapsedSeconds"] = elapsed
+        if elapsed is not None and math.isfinite(elapsed) and elapsed > 0:
+            if previous_best is None or elapsed < float(previous_best):
+                entry["bestElapsedSeconds"] = elapsed
+            previous = entry.get("recentElapsedSeconds")
+            window = [t for t in previous[-4:] if _valid_duration(t)] if isinstance(previous, list) else []
+            window.append(elapsed)
+            entry["recentElapsedSeconds"] = window
+            entry["medianElapsedSeconds"] = median(window)
+            # Keep the browser's 4x instability guard. With a full window,
+            # tolerate one slow start and one unusually fast measurement.
+            band = sorted(window)[1:-1] if len(window) == 5 else window
+            entry["timingStable"] = max(band) / min(band) <= 4
         peak = normalized_measurement.get("peakAllocatedBytes")
         previous_peak = entry.get("maxObservedPeakAllocatedBytes")
         if peak is not None and (previous_peak is None or peak > int(previous_peak)):
@@ -3288,6 +3299,10 @@ def _apply_history_to_candidates(
     return output
 
 
+def _valid_duration(value):
+    return type(value) in (int, float) and 0 < value < math.inf
+
+
 def _preference_sort_key(candidate: dict[str, Any], preference: str) -> tuple[Any, ...]:
     proof = candidate.get("proof") if isinstance(candidate.get("proof"), dict) else {}
     status = str(proof.get("status") or "")
@@ -3318,7 +3333,9 @@ def _preference_sort_key(candidate: dict[str, Any], preference: str) -> tuple[An
         return blocked, hardware_blocked, native, ran_here, trusted, rank
     if preference == "faster":
         history = candidate.get("successHistory") if isinstance(candidate.get("successHistory"), dict) else {}
-        elapsed = float(history.get("bestElapsedSeconds") or 1e30)
+        # Historical minima can include output reuse or interrupted clocks.
+        typical = history.get("medianElapsedSeconds")
+        elapsed = typical if _valid_duration(typical) and history.get("timingStable") is not False else math.inf
         return blocked, hardware_blocked, ran_here, elapsed, trusted, rank
     if preference == "lowest_memory":
         bits = ((candidate.get("artifactResolution") or {}).get("resolved") or {}).get("bits")

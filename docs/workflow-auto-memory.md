@@ -12,6 +12,17 @@ memory and applicable history. Once the scan finishes, a later request reads
 the inventory again. Closing a tab leaves a shared scan available to other
 open tabs.
 
+Auto, task starters, model selectors and the modular weight loader inspect model repositories
+using the Hub's per-repository scanner. This avoids enumerating unrelated
+datasets and totaling the shared blob store on every Run. If that scanner is
+unavailable, MoDiff filters the public Hub inventory to models. Neither path
+persists a readiness decision. Dispatch still rechecks the selected snapshot,
+required files, available memory and live ownership.
+
+Leaving an optional model blank preserves its saved value without triggering
+an inventory refresh after loading. Selecting an uncached model still updates
+the corresponding index and notifies the client after successful execution.
+
 The built-in Normalize Video stage is a deterministic data supplier, not an
 independent model owner. Inspection does not decode its input or execute it.
 When its connected frame count is needed, ordinary Run preparation executes the
@@ -27,6 +38,65 @@ Connected choices use the existing data-only inspection/preparation boundary,
 without executing their suppliers during inspection. A selected checkpoint still
 needs its own artifact, platform, runtime and resource admission; a variant choice
 cannot borrow the base checkpoint's eligibility or grant Auto qualification.
+
+## Local generation timings
+
+Faster ranks eligible configurations on the same hardware, runtime and workload
+by the median of up to five recent timed attempts. The historical minimum is
+retained for diagnostics. It no longer decides which candidate is faster.
+The template browser uses the selected configuration's own observations.
+A cached generation, a decode-only recovery, a profiled denoiser or a clock
+discontinuity does not train speed comparisons. Reusing a loaded model while
+actually generating a new image is a valid timing sample.
+
+### Compare with direct Diffusers
+
+Use the same snapshot, scheduler, dtype, generator device, guidance, prompt,
+negative prompt, sequence length, resolution and attention settings. Use a
+fresh worker and a fresh direct Python process on the same machine. Separate
+the first load, a warmup, five different seeds, prompt/size changes and a
+repeat. Synchronize the device at timing boundaries. Record the worker task
+from start through completion, including preview production. Record the direct
+pipeline through decoded output. Report queue, download and browser time
+separately. A fresh process can still have a warm kernel cache.
+
+Compare two local JSON arrays with `python scripts/compare_diffusers_timings.py direct.json modiff.json`.
+Each array needs the five cases `seed1` through `seed5`. Each record carries
+`model`, the 40-character `revision`, `device`, `dtype`, integer `steps`, square
+side `res`, integer `seed`, positive seconds `wall` and `rgb`, the SHA-256 of
+decoded RGB bytes after the same preview encoding. Include `promptSha256` and
+`guidance` in both logs for text-conditioned trials. Include `pipeline` seconds
+for direct calls. For MoDiff include `id` (task ID), `runtime` (the original
+`runtimeMeasurement`) and `attention` (the observation array, if present).
+Keep profiler runs separate. The tool checks these fields, not unrecorded
+pipeline options. It reports the median ratio and changed seeds and exits
+nonzero on pixel drift or invalid input. Only pass `--max-ratio` with a
+budget established for that hardware and workload. This offline comparison
+does not grant model qualification or enable optimization packages.
+
+## Repeated runs on Apple Silicon
+
+Metal can retain unused allocator blocks after a large operation. On a
+repeat of the same model and resource settings, low available RAM could
+therefore cause MoDiff to discard the loaded model and load it again.
+When RAM pressure is the only cleanup reason, the active graph executor
+can now return unused Metal allocations once and measure available system
+memory again. A bounded wait of up to one second lets macOS update its page
+counts after release. It does this inside the existing model and node-cache lease
+on a unified-memory MPS worker. It skips the extra check if another task is
+queued, cancellation is pending or the recipe changed.
+
+The RAM floor stays at the larger of 4 GiB and 10% of physical RAM. MoDiff
+keeps the ordinary cleanup path if the new observation fails or still falls
+below that floor. Driver memory minus tensor memory is never added to the
+available budget. This step leaves Auto admission, model ownership checks
+and numerical settings unchanged.
+
+For a trim attempt, the task receipt's `runtimePreparation.allocatorRefresh`
+reports `backend` as `mps`, `beforeAvailableRamBytes`,
+`afterAvailableRamBytes` and `capacityObserved`. A missing valid observation
+leaves `afterAvailableRamBytes` null. A successful observation alone does
+not establish model or output reuse.
 
 ## Bounded public FLUX 3 recipe
 
@@ -721,9 +791,13 @@ Changed loading controls or changed, removed, reassigned, invalidated or
 incomplete mutation state use the same scoped destruction and material-output
 retention before replacement
 allocation. Unknown connected loading/mutation controls execute only in normal
-dispatch and disable warm-owner reuse; unchanged connected recipes also pay this
-reload cost while their scalar/configuration suppliers remain cached. No supplier
-is run during policy inspection. Existing runtime configuration passthroughs
+dispatch and disable warm-owner reuse. An unmodified direct pipeline can retain
+its loader across prompt and seed changes when its only connection is a stock
+`DiffusersExecutionRecipe` with literal settings and optionally a literal
+`PipelineQuantizationConfigV2`. The ordered nodes, ports and effective defaults
+are bound to the loading identity. Loops, dynamic inputs and connected recipes
+with adapter mutations remain conservative. No supplier is run during policy
+inspection. Existing runtime configuration passthroughs
 remain executable with a cold owner; union/alias or undeclared consumers cannot
 establish reusable ownership. Loader reuse also requires live registered model
 identities, so model-manager eviction invalidates retained dependent references

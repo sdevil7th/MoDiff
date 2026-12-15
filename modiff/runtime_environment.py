@@ -70,6 +70,19 @@ def configure_launch_profile(
         configure_rocm_library_path(environment)
 
 
+def prepare_worker_environment(*, project: Path) -> None:
+    """Give a direct `main.py --worker` the supervisor's pre-import settings."""
+    if not sys.platform.startswith("linux"):
+        return
+    inherited = os.environ.get("LD_LIBRARY_PATH")
+    configure_launch_profile(os.environ, venv=Path(sys.prefix), project=project)
+    if os.environ.get("LD_LIBRARY_PATH") != inherited:
+        # The native loader reads this path at process startup. The resolver
+        # prepends the selected SDK only once, so the replacement, and workers
+        # already launched by the supervisor, proceed without another exec.
+        os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], os.environ)
+
+
 def configure_allocator(
     environment: MutableMapping[str, str] | None = None,
     *,

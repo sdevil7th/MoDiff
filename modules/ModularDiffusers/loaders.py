@@ -1525,7 +1525,7 @@ def _reviewed_weight_loading_census(snapshot, repository, revision, *, policy):
     # managed cache as the reviewed pipeline index. Another complete cache
     # cannot bless an incomplete primary snapshot.
     cache_root = str(snapshot.parent.parent.parent)
-    records = [dict(record, cache_dir=cache_root, cache_dirs=[cache_root]) for record in get_local_models()
+    records = [dict(record, cache_dir=cache_root, cache_dirs=[cache_root]) for record in get_local_models(models_only=True)
                if record.get('id', '').casefold() == repository.casefold()]
     status = artifact_revision_cache_status(repository, revision, records)
     if not status.get('exactRevisionComplete') or not any(

@@ -724,6 +724,64 @@ def test_builtin_runtime_configuration_passthrough_remains_executable_with_conse
     assert old() is None and sample(server) == 0.7 and len(_Pipeline.constructions) == 2
 
 
+def _recipe_graph(weight, modality, nested):
+    graph = make_graph(weight, modality=modality, hints=False)
+    nodes = graph["nodes"]
+    del nodes["adapter"]
+    nodes["generate"]["params"]["pipeline"] = source("loader", "pipeline")
+    nodes["recipe"] = node(
+        "modules.DiffusersRuntime", "DiffusersExecutionRecipe", device="cpu:0", offload_mode="none"
+    )
+    nodes["loader"]["params"]["execution_recipe"] = source("recipe", "execution_recipe")
+    graph["paths"] = [["recipe", "loader", "generate"]]
+    if nested:
+        nodes["quant"] = node("modules.DiffusersRuntime", "PipelineQuantizationConfigV2", backend="none")
+        nodes["recipe"]["params"]["quantization_config"] = source("quant", "quantization_config")
+        graph["paths"][0].insert(0, "quant")
+    return graph
+
+
+@pytest.mark.parametrize("modality", ["image", "audio"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_vanilla_literal_recipe_reuses_loader_until_settings_change(runtime, modality, nested):
+    server, weight, _ = runtime
+    graph = _recipe_graph(weight, modality, nested)
+    run(server, graph)
+    old = weakref.ref(pipeline(server))
+    graph["nodes"]["generate"]["params"]["prompt"] = literal("different prompt")
+    run(server, graph)
+    assert pipeline(server) is old() and len(old().generations) == 2
+    if nested:
+        graph["nodes"]["quant"]["params"]["excluded_modules"] = literal("proj_in")
+    else:
+        graph["nodes"]["recipe"]["params"]["vae_slicing"] = literal(False)
+    run(server, graph)
+    assert old() is None and len(_Pipeline.constructions) == 2
+
+
+@pytest.mark.parametrize("fault", ["unknown", "dynamic", "extra", "port", "loop", "order"])
+def test_recipe_reuse_only_for_literal_builtin_chain(runtime, fault):
+    from modiff.diffusers_pipeline_mutations import inspect_direct_pipeline_mutations
+
+    server, weight, _ = runtime
+    graph = _recipe_graph(weight, "image", True)
+    nodes = graph["nodes"]
+    if fault == "unknown":
+        nodes["quant"]["module"] = "custom"
+    elif fault == "dynamic":
+        nodes["quant"]["params"]["dtype"] = source("other", "dtype")
+    elif fault == "extra":
+        nodes["loader"]["params"]["dtype"] = source("other", "dtype")
+    elif fault == "port":
+        nodes["recipe"]["params"]["quantization_config"]["sourceKey"] = "other"
+    elif fault == "loop":
+        graph["loops"] = [{"bodyNodeIds": ["recipe"]}]
+    else:
+        graph["paths"][0] = ["recipe", "quant", "loader", "generate"]
+    assert not inspect_direct_pipeline_mutations(graph, server.modules)["loader"]["reusable"]
+    assert not server.node_cache and not _Pipeline.constructions
+
+
 def test_connected_execution_recipe_uses_normal_dispatch_with_declared_reload_cost(runtime):
     from modiff.diffusers_pipeline_mutations import inspect_direct_pipeline_mutations
 

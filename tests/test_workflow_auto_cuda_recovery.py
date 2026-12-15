@@ -50,7 +50,7 @@ def app(tmp_path, monkeypatch):
     instance._workflow_auto_cache_snapshot = lambda: {'owners': {'models': {'loadingPhaseReusable': True}}}
     monkeypatch.setattr('modiff.base_runtime.base_runtime_status', lambda: {'current_digest': 'contract'})
     monkeypatch.setattr('modiff.runtime_profile.state_path', lambda venv=None: tmp_path / 'runtime-receipt.json')
-    monkeypatch.setattr(server_module, 'get_local_models', lambda: [])
+    monkeypatch.setattr(server_module, 'get_local_models', lambda **kwargs: [])
     yield instance
     if instance._model_executor is not None:
         instance._model_executor.shutdown(wait=True)

@@ -482,6 +482,11 @@ class NodeBase:
                     sources = self.default_params[key].get('fieldOptions', { 'sources': ['hub'] }).get('sources', ['hub'])
                     params[key] = { 'source': sources[0], 'value': params[key] }
 
+                # A blank optional selector (e.g. an inactive conditioning
+                # model) cannot have installed anything. Preserve its value
+                # for execution and cache identity without refreshing indexes.
+                if params[key] is None or params[key].get('value') in (None, ''):
+                    continue
                 if params[key].get('source') == 'hub':
                     if not modelstore.is_hf_cached(params[key].get('value')):
                         update_hf_cache = True

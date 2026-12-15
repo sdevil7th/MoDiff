@@ -1690,6 +1690,26 @@ class AutoResourcePlanTests(unittest.TestCase):
             history = live_plan["selectedCandidate"]["successHistory"]
             self.assertEqual(history["lastMeasurement"]["elapsedSeconds"], 12.5)
             self.assertEqual(history["maxObservedPeakAllocatedBytes"], 7 * GIB)
+            for elapsed in [40, 30, 0.5, 32, 31, 33]:
+                entry = record_auto_resource_success(
+                    data_dir, runtime_fingerprint=self._runtime(vram_gib=16, free_gib=14),
+                    runtime_hints=runtime_hints, measurement={"elapsedSeconds": elapsed},
+                )
+            self.assertEqual(entry["recentElapsedSeconds"], [30, 0.5, 32, 31, 33])
+            self.assertEqual(entry["medianElapsedSeconds"], 31)
+            self.assertTrue(entry["timingStable"])
+            self.assertEqual(entry["bestElapsedSeconds"], 0.5)
+
+    def test_faster_ranks_repeated_timings_above_one_lucky_minimum(self):
+        from modiff.auto_resource import _rank_candidates_for_preference
+
+        def option(key, best, median):
+            return {"id": key, "proof": {"status": "live_proven"},
+                    "successHistory": {"bestElapsedSeconds": best, "medianElapsedSeconds": median}}
+
+        options = [option("slow", 0.1, 42), option("fast", 8, 10), option("old", 0.01, None)]
+        ordered = _rank_candidates_for_preference(options, "faster")
+        self.assertEqual([item["id"] for item in ordered], ["fast", "slow", "old"])
 
     def test_auto_history_key_is_workload_shape_specific(self):
         base = {

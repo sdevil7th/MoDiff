@@ -2328,6 +2328,33 @@ publishes nulls for omitted fields, and a component change clears shard counters
 unless the new component reports them. An omitted measurement in the same phase
 keeps its latest value. Phase durations remain available in `phase_timings`.
 
+Successful queued graphs report durations in seconds in `runtimeMeasurement`.
+Older workers may omit the wall-clock fields.
+
+| Field | Interval |
+| --- | --- |
+| `wallSeconds` | From dispatch (`started_at`) through completion. Includes waits for cache or model access after dispatch, preparation and retries. Excludes time in the waiting queue. The terminal receipt updates the graph event's value through `completed_at`. |
+| `attemptWallSeconds` | Wall time for the final successful execution attempt, including system sleep during that attempt. |
+| `elapsedSeconds` | Monotonic time for the same attempt. This clock can pause during sleep on macOS. |
+| `clockDiscontinuitySeconds` | Signed wall time minus monotonic time for that attempt, reported when the magnitude reaches one second. A system clock adjustment can also cause this difference. |
+| `timingExcludedReason` | A cached generation, decode recovery or observed attention probe completed but did not contribute to Auto timing history or optimization comparisons. Values are `cached_generation`, `decode_recovery` and `attention_probe`. |
+
+The `graph_completed` event's existing `executionTime` measures wall seconds
+inside graph execution, including preparation and retries. Use the terminal
+receipt's `wallSeconds` for the full duration after dispatch. Durations are
+clamped at zero if the clock moves backwards. MoDiff keeps the output of a
+run with a clock discontinuity and skips using its timing for Auto history
+and optimization comparisons. Some systems count sleep on both clocks, so
+the absence of this field alone cannot establish uninterrupted execution.
+
+During graph execution the worker requests temporary idle sleep prevention
+through Windows thread execution state, macOS `caffeinate`, or Linux
+`systemd-inhibit` for idle handling. This is best effort. It leaves display
+and persistent power settings alone. A missing or denied helper does not
+block execution. The request ends when the executor finishes, including
+after failure or cancellation, or when the worker exits. Set
+`MODIFF_ALLOW_IDLE_SLEEP=1` on the worker to opt out.
+
 For an eligible failed Hunyuan decode, `GET /runs/{task_id}` includes a
 `recovery` record with `kind: "decode"`, current availability, the original
 `vaeTiling` setting, and whether an explicit tiled retry is available.

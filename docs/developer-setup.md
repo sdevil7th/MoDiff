@@ -185,9 +185,12 @@ that profile before updating its environment. On Ryzen Linux, set `ROCM_PATH`
 to the SDK prefix that matches the installed PyTorch wheel if multiple ROCm
 versions are present. `HIP_PATH` selects the prefix when `ROCM_PATH` is absent.
 Installation validation and the launcher add that prefix's `lib` directory.
-The shell launcher, developer commands, and worker supervisor use the profile
-recorded in the active managed environment's `modiff-profile.json`. This also
-works when an environment is reused from a second checkout. On the Ryzen Linux
+The shell launcher, developer commands, supervisor and direct `python main.py --worker`
+use the profile recorded in the active managed environment's `modiff-profile.json`.
+This also works when an environment is reused from a second checkout. If a
+reused Ryzen environment lacks that file, set `MODIFF_RUNTIME_PROFILE=amd-rocm-linux`
+explicitly. Direct workers replace their process once before loading Torch
+if the native loader needs a different library path. On the Ryzen Linux
 profile they enable PyTorch's experimental AOTriton dispatch when the SDK
 directory exists. Set `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=0` to opt out.
 The setting permits a supported attention kernel. MoDiff's per-run attention
