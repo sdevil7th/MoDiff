@@ -384,7 +384,15 @@ Regression tests cover naming, task creation, model changes, edited prompts,
 Undo/Redo, reload, cancellation and long option lists. Backend tests resolve
 contracts without loading weights. These checks establish authoring behavior;
 they are not all-model image/audio output qualification. Video output qualification
-and Windows Qwen on 16GB VRAM / 32GB RAM remain separate pending acceptance.
+remains separate.
+
+A recorded Windows Auto run on an RTX 4080 with 16 GiB VRAM and 32 GiB RAM
+generated a 1024 × 1024 image in 50 steps with original Qwen-Image
+(revision `75e0b4be04f60ec59a75f475837eced720f823b6`, BF16, SSD streaming).
+An unchanged repeat reused every stage and returned identical image bytes.
+Changing only the seed reused model loading and prompt encoding and produced a
+different image. This evidence covers that configuration. Other Qwen variants,
+loading modes, hardware and current builds require separate checks.
 
 Native Modular execution has also been checked with Z-Image Turbo and FLUX.2
 Klein 4B using the same generic graph. An unchanged Z-Image rerun reused all

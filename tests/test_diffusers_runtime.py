@@ -678,6 +678,35 @@ class DiffusersRuntimeTests(unittest.TestCase):
                 checked = build_runtime_capabilities(hardware, torch_module=fake_torch,
                     package_available=lambda name: installed and name == "torchao")
                 self.assertEqual(checked["quantization_backends"]["torchao_float8"]["available"], installed)
+                if not installed:
+                    self.assertEqual(checked["quantization_backends"]["torchao_float8"]["reason"],
+                                     "TorchAO package is not installed")
+
+    def test_quantization_reasons_distinguish_missing_packages_from_compatible_devices(self):
+        fake_torch = types.SimpleNamespace(
+            __version__="test-cuda",
+            version=types.SimpleNamespace(hip=None, cuda="12.8"),
+            cuda=types.SimpleNamespace(
+                get_device_capability=lambda _index: (10, 0), is_bf16_supported=lambda: True,
+            ),
+        )
+        for packages in (set(), {"torchao"}, {"torchao", "mslk", "bitsandbytes"}):
+            choices = build_runtime_capabilities(
+                {"devices": [{"type": "cuda", "device": "cuda:0"}]},
+                torch_module=fake_torch, package_available=packages.__contains__,
+            )["quantization_backends"]
+            for mode, package in (
+                ("bnb_4bit", "bitsandbytes"), ("bnb_8bit", "bitsandbytes"),
+                ("torchao_float8", "TorchAO"), ("torchao_mxfp8", "TorchAO"),
+                ("torchao_nvfp4", "MSLK" if "torchao" in packages else "TorchAO"),
+            ):
+                with self.subTest(mode=mode, packages=packages):
+                    enabled = package.lower() in packages
+                    self.assertEqual(choices[mode]["available"], enabled)
+                    if enabled:
+                        self.assertIn("detected", choices[mode]["reason"])
+                    else:
+                        self.assertEqual(choices[mode]["reason"], f"{package} package is not installed")
 
     def test_native_flash_requires_actual_torch_build_support(self):
         for support in (False, True, None, "raises"):

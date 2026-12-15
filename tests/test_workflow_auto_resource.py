@@ -48,6 +48,237 @@ def setup(monkeypatch, tmp_path):
     return plan, candidate, hardware, requests
 
 
+def sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, mode='ip_adapter_image', *, bind_control=False):
+    """Real reviewed stage and task contracts, with a tiny stand-in on-disk inventory."""
+    import sys
+    from hashlib import sha256
+    from huggingface_hub import constants
+    from modiff import controlled_artifacts, model_artifact_catalog
+    from modiff.studio_execution_specs import studio_execution_spec_for_pair
+
+    _, candidate, hardware, _ = setup
+    model = 'StableDiffusionXLModularPipeline'
+    spec = studio_execution_spec_for_pair(model, mode)
+    profile = SimpleNamespace(id=spec['executionProfileId'], model_type=model, modes=(mode,),
+                              loader_module=spec['loaderModule'], loader_action=spec['loaderAction'],
+                              execution_path=spec['executionPath'])
+    monkeypatch.setattr(planner, 'resolve_execution_profiles_for_loader',
+                        lambda module, action, values: ((profile,), None) if action == 'ModelsLoader' else ((), None))
+    candidate.update(executionProfileId=profile.id, modelType=model, mode=mode, dtype='float16',
+                     modelRepo=spec['defaultRepo'])
+    hardware['accelerator']['freeBytes'] = hardware['systemMemory']['availableBytes'] = 64 * 1024 ** 3
+    workflow = next(item['workflowId'] for item in planner.REVIEWED_CLUSTER_EXECUTION_CANDIDATES
+                    if item['pipelineClass'] == model and item['studioMode'] == mode)
+    nodes = {}
+    for key, name, *_ in spec['roles']:
+        # Ordinary operation starters leave a separate auxiliary loader
+        # unbound. Named authoring recipes can supply both typed wires.
+        if key == 'controlnetModel' and not bind_control:
+            continue
+        module, action = name.rsplit('.', 1)
+        nodes[key] = dict(module=module, action=action, params={})
+    for source, socket, target, field in spec['edges']:
+        if source == 'controlnetModel' and not bind_control:
+            continue
+        nodes[target]['params'][field] = dict(sourceId=source, sourceKey=socket)
+    nodes['models']['params'].update(node('ModelsLoader', model_type=model, workflow_id=workflow,
+                                            repo_id=dict(source='hub', value=spec['defaultRepo']),
+                                            execution_profile_id=profile.id, dtype='float16', device='cuda:0',
+                                            offload_mode='none', auto_offload=False)['params'])
+    nodes['denoise']['params'].update(node('Denoise', width=1024, height=1024, num_inference_steps=30)['params'])
+    pin_for = model_artifact_catalog.catalog_repository_pin
+    pin = deepcopy(pin_for('h94/IP-Adapter'))
+    # Avoid importing the application or running extension discovery in an
+    # isolated planner unit test. Integration suites use the loaded registry.
+    if 'modules' not in sys.modules:
+        ports = {'image': dict(display='output', type='image'), 'width': dict(display='output', type='int'),
+                 'file': dict(display='filebrowser', type='str')}
+        monkeypatch.setitem(sys.modules, 'modules', SimpleNamespace(MODULE_MAP={
+            'modules.Image': {'Load': {'params': ports}},
+            'modules.MediaSource': {'ReadLocalMedia': {'params': {'image': ports['image']}}},
+        }))
+    if 'ipAdapter' in nodes:
+        nodes['ipAdapter']['params'].update(node('IPAdapter', adapter_model=dict(source='hub', value=pin['repo']),
+                                                 adapter_revision=pin['revision'], adapter_weight_name=pin['weightName'],
+                                                 adapter_scale=1.)['params'])
+    monkeypatch.setattr(constants, 'HF_HUB_CACHE', str(tmp_path / 'active'))
+    snapshot = ip_snapshot(tmp_path, pin)
+    for item in [pin, *pin['imageEncoderFiles']]:
+        name = item.get('filename', pin['weightName'])
+        data = name.encode()
+        (snapshot / name).parent.mkdir(parents=True, exist_ok=True)
+        (snapshot / name).write_bytes(data)
+        item.update(byteSize=len(data), sha256=sha256(data).hexdigest())
+
+    def local(repo, revision, name):
+        assert (repo, revision) == (pin['repo'], pin['revision'])
+        return snapshot / name if (snapshot / name).exists() else ip_snapshot(tmp_path, pin, 'other') / name
+
+    monkeypatch.setattr(controlled_artifacts, '_managed_hub_file', local)
+    monkeypatch.setattr(model_artifact_catalog, 'catalog_repository_pin',
+                        lambda name: pin if name == pin['repo'] else pin_for(name))
+    from graphlib import TopologicalSorter
+    order = TopologicalSorter({key: [p['sourceId'] for p in n['params'].values() if p.get('sourceId')]
+                               for key, n in nodes.items()})
+    return {'nodes': nodes, 'paths': [list(order.static_order())]}, pin
+
+
+def ip_snapshot(tmp_path, pin, root='active'):
+    return tmp_path / root / 'models--h94--IP-Adapter' / 'snapshots' / pin['revision']
+
+
+@pytest.mark.parametrize('output', ['bogus', 'width', 'file'])
+def test_sdxl_ip_adapter_needs_a_declared_image_output(setup, monkeypatch, tmp_path, output):
+    plan, *_ = setup
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path)
+    graph['nodes']['ipAdapter']['params']['ip_adapter_image']['sourceKey'] = output
+    graph['nodes']['loadIPAdapterImage']['params'][output] = {'display': 'output', 'type': 'image'}
+    result = plan(graph)
+    assert not result['canAutoRun'] and 'image output' in str(result['issues'])
+
+
+def test_sdxl_ip_adapter_accepts_another_registered_image_producer(setup, monkeypatch, tmp_path):
+    plan, *_ = setup
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path)
+    graph['nodes']['loadIPAdapterImage'].update(module='modules.MediaSource', action='ReadLocalMedia')
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+
+
+@pytest.mark.parametrize('moved', ['weight', 'encoder', 'all'])
+def test_sdxl_ip_adapter_files_must_share_the_active_hub_cache(setup, monkeypatch, tmp_path, moved):
+    plan, *_ = setup
+    graph, pin = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path)
+    for item in [pin, *pin['imageEncoderFiles']]:
+        if moved == 'weight' and item is not pin or moved == 'encoder' and item is pin:
+            continue
+        name = item.get('filename', pin['weightName'])
+        other = ip_snapshot(tmp_path, pin, 'other') / name
+        other.parent.mkdir(parents=True, exist_ok=True)
+        (ip_snapshot(tmp_path, pin) / name).rename(other)
+    result = plan(graph)
+    assert not result['canAutoRun'] and 'active' in str(result['issues'])
+
+
+@pytest.mark.parametrize('change_file', [False, True])
+def test_sdxl_ip_adapter_hashes_only_unchanged_files_once_per_placement_search(
+        setup, monkeypatch, tmp_path, change_file):
+    from modiff import controlled_artifacts
+    plan, candidate, hardware, _ = setup
+    graph, pin = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path)
+    size = pin['byteSize'] + sum(item['byteSize'] for item in pin['imageEncoderFiles'])
+    hardware['systemMemory']['availableBytes'] = size + 250
+    retry = dict(candidate, id='retry', placementAlternativeOf=candidate['id'],
+                 requirements=dict(candidate['requirements'], systemRamBytes=200))
+    monkeypatch.setattr(planner, '_native_weight_loading_candidates', lambda rows, **kw: [*rows, retry])
+    hashes = []
+    sha256 = controlled_artifacts._sha256_file
+    original = planner._build_workflow_auto_plan
+
+    def evaluate(*args, **kwargs):
+        if change_file and kwargs['_placement_choices']:
+            file = ip_snapshot(tmp_path, pin) / pin['weightName']
+            replacement = tmp_path / 'changed.safetensors'
+            replacement.write_bytes(b'x' * file.stat().st_size)
+            replacement.replace(file)
+        return original(*args, **kwargs)
+
+    def digest(path):
+        hashes.append(path.name)
+        return sha256(path)
+
+    monkeypatch.setattr(planner, '_build_workflow_auto_plan', evaluate)
+    monkeypatch.setattr(controlled_artifacts, '_sha256_file', digest)
+    result = plan(graph)
+    if change_file:
+        assert not result['canAutoRun']
+        assert hashes.count('ip-adapter_sdxl.safetensors') == 2
+    else:
+        assert result['canAutoRun'] and result['loaders'][0]['candidateId'] == 'retry', result['issues']
+        assert len(hashes) == 3
+        assert plan(graph)['canAutoRun'] and len(hashes) == 6
+
+
+@pytest.mark.parametrize('mode', ['ip_adapter_image', 'ip_adapter_edit_image', 'ip_adapter_inpaint'])
+def test_reviewed_sdxl_ip_adapter_owner_and_encoder_memory(setup, monkeypatch, tmp_path, mode):
+    plan, candidate, _, _ = setup
+    graph, pin = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, mode)
+    before = deepcopy(graph)
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+    assert graph == before
+    adapter, = result['adapters']
+    assert (adapter['nodeId'], adapter['loaderIds']) == ('ipAdapter', ['models'])
+    size = pin['byteSize'] + sum(item['byteSize'] for item in pin['imageEncoderFiles'])
+    for field in ('vramBytes', 'systemRamBytes'):
+        assert adapter[field] >= size
+        assert result['requirements'][field] == candidate['requirements'][field] + adapter[field]
+
+
+@pytest.mark.parametrize('mode', [
+    'control_image', 'control_edit_image', 'control_inpaint',
+    'control_union_image', 'control_union_edit_image', 'control_union_inpaint',
+    'ip_adapter_control_image', 'ip_adapter_control_edit_image', 'ip_adapter_control_inpaint',
+    'ip_adapter_control_union_image', 'ip_adapter_control_union_edit_image', 'ip_adapter_control_union_inpaint',
+])
+@pytest.mark.parametrize('bind_control', [False, True])
+def test_sdxl_control_requires_separate_auxiliary_owner(setup, monkeypatch, tmp_path, mode, bind_control):
+    plan, *_ = setup
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, mode, bind_control=bind_control)
+    before = deepcopy(graph)
+    result = plan(graph)
+    assert not result['canAutoRun']
+    assert ('SDXL ControlNet' if bind_control else 'Connect the ControlNet model') in str(result['issues'])
+    assert 'Qwen' not in str(result['issues'])
+    assert not any('adapter\'s model owners' in issue for issue in result['issues'])
+    assert graph == before
+
+
+@pytest.mark.parametrize('fault', [
+    'wrong_port', 'other_guider', 'other_owner', 'extra_output', 'wrong_input', 'unknown_adapter',
+    'wrong_revision', 'wrong_weight', 'connected_pin', 'missing_encoder', 'changed_encoder', 'changed_weight', 'ram',
+    'missing_image',
+])
+def test_sdxl_ip_adapter_rejects_unverified_scope_or_storage(setup, monkeypatch, tmp_path, fault):
+    plan, candidate, hardware, _ = setup
+    graph, pin = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path)
+    nodes = graph['nodes']
+    adapter = nodes['ipAdapter']['params']
+    if fault == 'wrong_port':
+        adapter['unet']['sourceKey'] = 'vae_out'
+    elif fault == 'other_guider':
+        nodes['denoise']['params']['guider']['sourceId'] = 'models'
+    elif fault == 'other_owner':
+        nodes['denoise']['params']['unet']['sourceId'] = 'guider'
+    elif fault == 'extra_output':
+        nodes['preview']['params']['other'] = dict(sourceId='ipAdapter', sourceKey='ip_adapter')
+    elif fault == 'wrong_input':
+        nodes['denoise']['params']['ip_adapter']['sourceKey'] = 'other'
+    elif fault == 'unknown_adapter':
+        adapter['adapter_model']['value']['value'] = 'untrusted/repo'
+    elif fault == 'wrong_revision':
+        adapter['adapter_revision']['value'] = 'a' * 40
+    elif fault == 'wrong_weight':
+        adapter['adapter_weight_name']['value'] = '../escape'
+    elif fault == 'connected_pin':
+        adapter['adapter_revision'].update(sourceId='models', sourceKey='revision')
+    elif fault == 'missing_image':
+        adapter['ip_adapter_image'] = {}
+    elif fault == 'missing_encoder':
+        (ip_snapshot(tmp_path, pin) / pin['imageEncoderFiles'][0]['filename']).unlink()
+    elif fault in {'changed_encoder', 'changed_weight'}:
+        path = ip_snapshot(tmp_path, pin) / (pin['imageEncoderFiles'][1]['filename'] if fault == 'changed_encoder' else pin['weightName'])
+        path.write_bytes(b'x' * path.stat().st_size)
+    elif fault == 'ram':
+        hardware['systemMemory']['availableBytes'] = candidate['requirements']['systemRamBytes'] + pin['byteSize']
+    result = plan(graph)
+    assert not result['canAutoRun']
+    if fault == 'ram':
+        assert 'systemRamBytes' in str(result['issues'])
+    else:
+        assert not result['adapters'] and any('ipAdapter' in issue for issue in result['issues'])
+
+
 def qwen_inpaint_policy_graph(monkeypatch, candidate):
     """Mock only the accepted memory recipe; use the adapter's real task identity."""
     profile = SimpleNamespace(id='test:qwen-inpaint', model_type='QwenImageEditModularPipeline',

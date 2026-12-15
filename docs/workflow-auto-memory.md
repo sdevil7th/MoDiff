@@ -905,6 +905,11 @@ Metal path attempted a single 16 GiB allocation on a 16 GiB Mac. The scoped
 fallback uses one attention head per slice and restores the original processors
 after sampling or cancellation. It applies to ordinary Diffusers processors
 and respects explicitly selected attention providers and specialized adapters.
-FP32 produced a full-size image on this Mac. The FP16 comparison returned a
-black frame. The requested precision and the checkpoint's safety checker
-remain active throughout.
+Slicing alone returned a black frame on a 16 GiB Mac with SD 1.5 in FP16.
+The text embeddings were finite, but the first denoising step produced
+non-finite values in self-attention. On this same sliced path, MoDiff now
+uses Diffusers' `upcast_attention` for FP16 UNets. Diffusers computes the
+scores in FP32 and returns the probabilities in the original precision.
+The weights stay in FP16, the checkpoint's safety checker stays enabled,
+and the original layer settings are restored even if sampling is cancelled.
+This uses more memory per slice. It does not qualify other models or sizes.

@@ -155,6 +155,39 @@ class DiffusersImageRegistryTests(unittest.TestCase):
                 unet.set_attention_slice.assert_not_called()
                 unet.set_attn_processor.assert_not_called()
 
+    def test_large_mps_half_attention_scores_stay_finite_and_restore_on_exit(self):
+        import torch
+        from diffusers.models.attention_processor import Attention
+        from modules.DiffusersImage.main import bounded_mps_unet_attention
+
+        layer = Attention(query_dim=4, heads=1, dim_head=4).half()
+        preset = Attention(query_dim=4, heads=1, dim_head=4, upcast_attention=True).half()
+        original = {"layer.processor": layer.processor, "preset.processor": preset.processor}
+        unet = Mock(config=SimpleNamespace(down_block_types=("CrossAttnDownBlock2D",)),
+                    dtype=torch.float16, attn_processors=original)
+        unet.modules.return_value = [layer, preset]
+        pipeline = SimpleNamespace(unet=unet, vae_scale_factor=8,
+                                   _modiff_runtime_config={"attention": {"requested": "auto"}})
+        # Inputs fit in half precision, but their dot products do not.
+        query = torch.full((1, 2, 4), 300.0, dtype=torch.float16)
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            with bounded_mps_unet_attention(pipeline, "mps:0", 1024, 1024):
+                scores = layer.get_attention_scores(query, query)
+                self.assertTrue(torch.isfinite(scores).all())
+                self.assertEqual(scores.dtype, torch.float16)
+                self.assertTrue(preset.upcast_attention)
+                raise RuntimeError("cancelled")
+        self.assertFalse(layer.upcast_attention)
+        self.assertTrue(preset.upcast_attention)
+        unet.set_attn_processor.assert_called_once_with(original)
+        for device, side, dtype in (("cpu", 1024, torch.float16), ("mps", 512, torch.float16),
+                                    ("mps", 1024, torch.float32), ("mps", 1024, torch.bfloat16)):
+            with self.subTest(device=device, side=side, dtype=dtype):
+                unet.dtype = dtype
+                with bounded_mps_unet_attention(pipeline, device, side, side):
+                    self.assertFalse(layer.upcast_attention)
+                    self.assertTrue(preset.upcast_attention)
+
     def test_inactive_conditioning_model_has_explicit_readiness_metadata(self):
         from modules.DiffusersImage.main import image_loader_field_params
 

@@ -96,9 +96,14 @@ In particular, re-audit advertised native variants (including previously
 equivalent-only ERNIE routes), quantized component bindings, conditioned/edit
 routes, repeated-run reuse and final continuous custom-node/model-switch
 journeys. Retain exact per-model blockers and whole-pipeline exceptions.
-Windows Qwen on a 16 GB VRAM / 32 GB RAM host remains unqualified unless an
-appropriate exact-route receipt proves otherwise; other machines' results
-cannot close that boundary.
+
+A recorded Windows Auto run on an RTX 4080 with 16 GiB VRAM and 32 GiB RAM
+generated a 1024 × 1024 image in 50 steps with original Qwen-Image
+(revision `75e0b4be04f60ec59a75f475837eced720f823b6`, BF16, SSD streaming).
+An unchanged repeat reused every stage and returned identical image bytes.
+Changing only the seed reused model loading and prompt encoding and produced a
+different image. This evidence covers that configuration. Other Qwen variants,
+loading modes, hardware and current builds require separate checks.
 
 ## Bounded execution, trust and publication
 

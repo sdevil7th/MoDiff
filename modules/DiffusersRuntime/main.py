@@ -1544,6 +1544,13 @@ def build_runtime_capabilities(
     torchao_fp8_device = vendor == "nvidia" and capability is not None and capability >= (8, 9)
     rocm_weight_only = vendor == "amd" and sys.platform == "linux" and accelerator.get("architecture") == "gfx1151"
     blackwell_device = vendor == "nvidia" and capability is not None and capability >= (10, 0)
+    mslk_installed = torchao_installed and blackwell_device and package_available("mslk")
+    bnb_reason = (
+        "MoDiff has not qualified this backend on the active platform" if vendor != "nvidia"
+        else "bitsandbytes detected on NVIDIA CUDA" if bitsandbytes_installed
+        else "bitsandbytes package is not installed"
+    )
+    torchao_missing = "TorchAO package is not installed"
     quantization = {
         "none": {
             "available": True,
@@ -1551,15 +1558,11 @@ def build_runtime_capabilities(
         },
         "bnb_4bit": {
             "available": bitsandbytes_installed and vendor == "nvidia",
-            "reason": "bitsandbytes detected on NVIDIA CUDA"
-            if vendor == "nvidia"
-            else "MoDiff has not qualified this backend on the active platform",
+            "reason": bnb_reason,
         },
         "bnb_8bit": {
             "available": bitsandbytes_installed and vendor == "nvidia",
-            "reason": "bitsandbytes detected on NVIDIA CUDA"
-            if vendor == "nvidia"
-            else "MoDiff has not qualified this backend on the active platform",
+            "reason": bnb_reason,
         },
         "quanto_float8": {
             "available": quanto_installed,
@@ -1571,24 +1574,28 @@ def build_runtime_capabilities(
         },
         "torchao_int8_weight_only": {
             "available": torchao_installed,
-            "reason": "TorchAO package detected" if torchao_installed else "TorchAO package is not installed",
+            "reason": "TorchAO package detected" if torchao_installed else torchao_missing,
         },
         "torchao_float8": {
             "available": torchao_installed and (torchao_fp8_device or rocm_weight_only),
-            "reason": "Weight-only FP8 on Radeon 8060S for reviewed profiles" if rocm_weight_only and torchao_installed
+            "reason": torchao_missing if (rocm_weight_only or torchao_fp8_device) and not torchao_installed
+            else "Weight-only FP8 on Radeon 8060S for reviewed profiles" if rocm_weight_only
             else "TorchAO detected on an FP8-capable NVIDIA device"
             if torchao_fp8_device
             else "Requires TorchAO and a qualified NVIDIA compute capability of at least 8.9",
         },
         "torchao_mxfp8": {
             "available": torchao_installed and blackwell_device,
-            "reason": "TorchAO MXFP8 detected on NVIDIA Blackwell"
+            "reason": torchao_missing if blackwell_device and not torchao_installed
+            else "TorchAO MXFP8 detected on NVIDIA Blackwell"
             if blackwell_device
             else "Requires TorchAO and NVIDIA compute capability 10.0 or newer",
         },
         "torchao_nvfp4": {
-            "available": torchao_installed and blackwell_device and package_available("mslk"),
-            "reason": "TorchAO NVFP4 and MSLK detected on NVIDIA Blackwell"
+            "available": mslk_installed,
+            "reason": torchao_missing if blackwell_device and not torchao_installed
+            else "MSLK package is not installed" if blackwell_device and not mslk_installed
+            else "TorchAO NVFP4 and MSLK detected on NVIDIA Blackwell"
             if blackwell_device
             else "Requires TorchAO, MSLK, and NVIDIA compute capability 10.0 or newer",
         },

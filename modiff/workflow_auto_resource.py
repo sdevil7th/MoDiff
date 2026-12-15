@@ -446,6 +446,123 @@ _REVIEWED_QWEN_CONTROLNET = {
 _REVIEWED_QWEN_CONTROLNET_WEIGHT_BYTES = 3536007168
 
 
+def _sdxl_auxiliary_inputs(nodes, loader_id, consumers, model, mode):
+    """Unbound ordinary starters are editable, but cannot run without their required components."""
+    from modiff.studio_execution_specs import studio_model_dependencies_for_pair
+
+    dependencies = studio_model_dependencies_for_pair(model, mode)
+    stages = {nodes[key]['action']: nodes[key]['params'] for key in consumers
+              if nodes[key]['module'] == 'modules.ModularDiffusers'}
+    if any(dep['id'] == 'sdxl-ip-adapter' for dep in dependencies) and 'IPAdapter' not in stages:
+        return 'Connect an IP-Adapter and its reference image to the denoising stage.'
+    if 'Controlnet' in stages or any(dep['kind'] == 'controlnet' for dep in dependencies):
+        source = nodes[loader_id]['params'].get('controlnet', {})
+        control = stages.get('Controlnet', {}).get('controlnet', {})
+        component = nodes.get(source.get('sourceId'), {})
+        if (not source.get('sourceId') or source.get('sourceId') != control.get('sourceId')
+                or source.get('sourceKey') != 'model' or control.get('sourceKey') != 'model'
+                or (component.get('module'), component.get('action')) != ('modules.ModularDiffusers', 'AutoModelLoader')):
+            return 'Connect the ControlNet model output to both the SDXL model loader and the ControlNet stage.'
+    return None
+
+
+def _verified_ip_adapter_size(pin, verified_files):
+    """Check one immutable snapshot under the Hub root used by both runtime loaders."""
+    from pathlib import Path
+    from huggingface_hub import constants, try_to_load_from_cache
+    from modiff.controlled_artifacts import _sha256_file
+    from modiff.hf_cache_layout import resolve_snapshot_cache_file
+
+    repo, revision = pin['repo'], pin['revision']
+    root = Path(constants.HF_HUB_CACHE)
+    snapshot = root / ('models--' + repo.replace('/', '--')) / 'snapshots' / revision
+    size = 0
+    for item in [pin, *pin['imageEncoderFiles']]:
+        name = item.get('filename', pin['weightName'])
+        alias = snapshot / name
+        try:
+            path = resolve_snapshot_cache_file(alias, snapshot=snapshot, cache_root=root, repository=repo)
+            cached = try_to_load_from_cache(repo, name, revision=revision, cache_dir=root)
+            if not isinstance(cached, str) or Path(cached) != alias:
+                raise ValueError('The Hub did not resolve the exact snapshot alias.')
+            stat = path.stat()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise ValueError(f'Install the reviewed SDXL IP-Adapter file {name} in the active Hub cache.') from error
+        # Re-resolve every alias on every pass. Only a successful digest of
+        # the same file and pin in this placement search is reusable.
+        identity = (repo, revision, name, item['byteSize'], item['sha256'], path,
+                    stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        if identity not in verified_files:
+            if stat.st_size != item['byteSize'] or _sha256_file(path) != item['sha256']:
+                raise ValueError(f'The installed SDXL IP-Adapter file {name} does not match its reviewed bytes.')
+            verified_files.add(identity)
+        size += item['byteSize']
+    return size
+
+
+def _ip_adapter_requirement(nodes, node_id, planned, verified_files):
+    """Charge the reviewed image encoder and UNet mutation to their shared loader."""
+    from modules import MODULE_MAP
+    from modiff.block_definition_v2 import _block_connection_types_v2
+    from modiff.model_artifact_catalog import catalog_repository_pin
+    from modiff.studio_execution_specs import studio_model_dependencies_for_pair
+    from modiff.workflow_task_identity import modular_graph_tasks
+
+    def source(key, field):
+        param = nodes[key]['params'].get(field, {})
+        return param.get('sourceId'), param.get('sourceKey')
+
+    image_id, socket = source(node_id, 'ip_adapter_image')
+    producer = nodes.get(image_id, {})
+    action = MODULE_MAP.get(producer.get('module'), {}).get(producer.get('action'), {})
+    output = action.get('params', {}).get(socket, {}) if isinstance(socket, str) else {}
+    if output.get('display') != 'output' or 'image' not in _block_connection_types_v2(output.get('type')):
+        raise ValueError('Connect a declared image output to the IP-Adapter reference image input.')
+    loader_id, port = source(node_id, 'unet')
+    owner = next((row for row in planned if row['nodeId'] == loader_id), None)
+    if (not owner or port != 'unet_out' or node_id not in owner['consumers']
+            or owner['modelType'] != 'StableDiffusionXLModularPipeline'
+            or (nodes[loader_id]['module'], nodes[loader_id]['action']) != ('modules.ModularDiffusers', 'ModelsLoader')):
+        raise ValueError('Connect the reviewed SDXL IP-Adapter to the model loader’s UNet output.')
+    consumers = [(key, field, param.get('sourceKey')) for key, node in nodes.items()
+                 for field, param in node['params'].items() if param.get('sourceId') == node_id]
+    if len(consumers) != 1 or consumers[0][1:] != ('ip_adapter', 'ip_adapter'):
+        raise ValueError('Connect IP-Adapter to exactly one denoising stage’s IP-Adapter input.')
+    denoise = consumers[0][0]
+    guider, key = source(node_id, 'guider')
+    if (guider not in nodes or key != 'guider_out'
+            or (nodes[guider]['module'], nodes[guider]['action']) != ('modules.ModularDiffusers', 'Guider')
+            or (nodes[denoise]['module'], nodes[denoise]['action']) != ('modules.ModularDiffusers', 'Denoise')
+            or source(denoise, 'unet') != (loader_id, port) or source(denoise, 'guider') != (guider, key)):
+        raise ValueError('IP-Adapter and denoising must share the same UNet and guider.')
+    model, mode = owner['modelType'], owner['mode']
+    workflows = {row['workflowId'] for row in REVIEWED_CLUSTER_EXECUTION_CANDIDATES
+                 if row['pipelineClass'] == model and row['studioMode'] == mode}
+    dependencies = [dep for dep in studio_model_dependencies_for_pair(model, mode)
+                    if dep['id'] == 'sdxl-ip-adapter' and dep['kind'] == 'adapter']
+    if (len(dependencies) != 1 or len(workflows) != 1
+            or modular_graph_tasks(nodes, loader_id, owner['consumers'], model) != workflows):
+        raise ValueError('This graph does not match the selected SDXL IP-Adapter workflow.')
+    dependency = dependencies[0]
+    repo, revision = dependency['repo'], dependency['revision']
+    pin = catalog_repository_pin(repo)
+    if (not pin or pin.get('purpose') != dependency['id'] or pin.get('revision') != revision
+            or pin.get('repo') != repo or len(pin.get('imageEncoderFiles', ())) != 2):
+        raise ValueError('The SDXL IP-Adapter and image encoder require a complete reviewed artifact pin.')
+    expected = {'adapter_model': {'source': 'hub', 'value': repo}, 'adapter_revision': revision,
+                'adapter_weight_name': pin['weightName']}
+    if any(source(node_id, field)[0] or _literal(nodes, node_id, field) != value
+           for field, value in expected.items()):
+        raise ValueError('Select the reviewed SDXL IP-Adapter repository, revision and weight file directly.')
+    size = _verified_ip_adapter_size(pin, verified_files)
+    # Reserve at least the whole pinned inventory even for half precision.
+    # Loading float32 can double storage. Shared-memory policy combines both pools.
+    settings = owner['settings']
+    size *= 1 if settings['dtype'] in {'float16', 'bfloat16'} else 2
+    return {'nodeId': node_id, 'loaderIds': [loader_id], 'systemRamBytes': size,
+            'vramBytes': 0 if settings['device'].startswith('cpu') else size}
+
+
 def _inspect_reviewed_controlnet_artifact():
     """Verify one immutable cached component, without importing/loading it."""
     from modiff.controlled_artifacts import _managed_hub_file, _sha256_file
@@ -470,6 +587,11 @@ def _inspect_reviewed_controlnet_artifact():
 
 def _controlnet_owner(nodes, node_id, planned, hardware):
     """Bound the published Qwen control route and its separate weight owner."""
+    if any(owner['modelType'] == 'StableDiffusionXLModularPipeline'
+           and nodes[owner['nodeId']]['params'].get('controlnet', {}).get('sourceId') == node_id
+           for owner in planned):
+        raise ValueError('Auto has no reviewed memory budget for this separate SDXL ControlNet model. '
+                         'Check the component and its memory needs before using Custom memory.')
     params = nodes[node_id]["params"]
     expected = {"model_type": "controlnet", "model_id": {"source": "hub", "value": _REVIEWED_QWEN_CONTROLNET["repository"]},
                 "revision": _REVIEWED_QWEN_CONTROLNET["revision"], "dtype": "bfloat16", "subfolder": "",
@@ -731,6 +853,7 @@ def _build_workflow_auto_plan(
     plan_recipe: Callable = build_auto_resource_plan, hardware: dict | None = None,
     cache_snapshot: dict | None = None,
     _placement_choices: dict | None = None, _placement_state: dict | None = None,
+    _placement_verified_files: set | None = None,
 ) -> dict:
     material = graph_material(graph)
     nodes = material["nodes"]
@@ -902,6 +1025,10 @@ def _build_workflow_auto_plan(
             mode = next(iter(modes)) if len(modes) == 1 else profile.modes[0] if not modes and len(profile.modes) == 1 else None
             if mode not in profile.modes:
                 raise ValueError("The model's task is ambiguous; select an explicit mode on its loader or consumer.")
+            if profile.model_type == 'StableDiffusionXLModularPipeline':
+                problem = _sdxl_auxiliary_inputs(nodes, loader_id, consumers, profile.model_type, mode)
+                if problem:
+                    issues.append(f'{loader_id}: {problem}')
             from modiff.flux3_auto_resource import PUBLIC_PROFILES
             if profile.id in PUBLIC_PROFILES:
                 from modiff.workflow_task_identity import modular_graph_tasks
@@ -1271,6 +1398,15 @@ def _build_workflow_auto_plan(
             try:
                 from modiff.auxiliary_lora import lora_resource_requirement
                 native = (node['module'], node['action']) == ('modules.ModularDiffusers', 'Lora')
+                if (node['module'], node['action']) == ('modules.ModularDiffusers', 'IPAdapter'):
+                    adapter = _ip_adapter_requirement(
+                        nodes, node_id, planned, _placement_verified_files if _placement_verified_files is not None else set(),
+                    )
+                    direct_adapter_owners.update(adapter['loaderIds'])
+                    for key in ('systemRamBytes', 'vramBytes'):
+                        total[key] += adapter[key]
+                    adapters.append(adapter)
+                    continue
                 if (node['module'], node['action']) == ('modules.DiffusersImage', 'LoadAdapter'):
                     from modiff.workflow_task_identity import direct_image_stage_owner
                     # Resolve the existing downstream resource scope backwards
@@ -1650,6 +1786,7 @@ def build_workflow_auto_plan(graph, **kwargs):
         kwargs['hardware'] = _hardware_snapshot(kwargs['runtime_fingerprint'], kwargs['data_dir'])
     recipe = kwargs.pop('plan_recipe', build_auto_resource_plan)
     recipes = {}
+    verified_files = set()
 
     def cached_recipe(payload, **recipe_kwargs):
         payload = {**payload, 'hardwareOverride': kwargs['hardware']}
@@ -1664,7 +1801,7 @@ def build_workflow_auto_plan(graph, **kwargs):
         try:
             result = _build_workflow_auto_plan(
                 graph, **kwargs, plan_recipe=cached_recipe,
-                _placement_choices=choices, _placement_state=state,
+                _placement_choices=choices, _placement_state=state, _placement_verified_files=verified_files,
             )
             result['resolvedFields'] = captured
             return result, state

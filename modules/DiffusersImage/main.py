@@ -5518,17 +5518,30 @@ def bounded_mps_unet_attention(pipeline, device, width, height):
         yield
         return
 
-    from diffusers.models.attention_processor import AttnProcessor, AttnProcessor2_0
+    import torch
+    from diffusers.models.attention_processor import Attention, AttnProcessor, AttnProcessor2_0
 
     processors = unet.attn_processors
     if not processors or any(type(proc) not in (AttnProcessor, AttnProcessor2_0) for proc in processors.values()):
         yield
         return
+    upcast_layers = []
     try:
         unet.set_attention_slice(1)
-        logger.info("Using sliced UNet attention for %sx%s sampling on MPS", width, height)
+        # The sliced processor computes scores explicitly. FP16 dot products
+        # can overflow before softmax, even with finite queries and keys.
+        # Diffusers casts the probabilities back to the original dtype.
+        if getattr(unet, "dtype", None) == torch.float16:
+            for layer in unet.modules():
+                if isinstance(layer, Attention) and layer.upcast_attention is False:
+                    upcast_layers.append(layer)
+                    layer.upcast_attention = True
+        logger.info("Using sliced UNet attention for %sx%s sampling on MPS (upcast scores in %d layers)",
+                    width, height, len(upcast_layers))
         yield
     finally:
+        for layer in upcast_layers:
+            layer.upcast_attention = False
         # Restore these exact objects, including after cancellation. The upstream
         # setter consumes its dictionary, so give it a private copy.
         unet.set_attn_processor(dict(processors))
