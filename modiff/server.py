@@ -281,6 +281,11 @@ def node_execution_phase(module: str, action: str) -> str:
     if "encode" in name or "embedding" in name:
         return "encoding"
     if "denoise" in name or "generate" in name or "inpaint" in name or "outpaint" in name:
+        # OutpaintCanvas and similar data suppliers can be reused while a
+        # downstream sampler produces a fresh image for a different seed.
+        from modiff.workflow_auto_values import DATA_ACTIONS, DATA_MODULES
+        if module in DATA_MODULES or (module, action) in DATA_ACTIONS:
+            return "unknown"
         return "denoising"
     if "decode" in name:
         return "decoding"

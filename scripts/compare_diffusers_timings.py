@@ -12,6 +12,10 @@ WARM_CASES = tuple(f"seed{i}" for i in range(1, 6))
 KEYS = ("model", "revision", "device", "dtype", "steps", "res")
 
 
+def _duration(value):
+    return type(value) in (float, int) and 0 < value < math.inf
+
+
 def _index(rows, *, worker):
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Expected an array of timing records.")
@@ -25,8 +29,12 @@ def _index(rows, *, worker):
                 or row["steps"] < 1 or type(row.get("res")) is not int or row["res"] < 1
                 or not re.fullmatch("[a-f0-9]{40}", str(row["revision"]))):
             raise ValueError("Invalid or changing warm generation settings.")
-        if type(row.get("wall")) not in (float, int) or not 0 < row["wall"] < math.inf:
+        if not _duration(row.get("wall")):
             raise ValueError("Missing or invalid wall seconds.")
+        if "observed" in row or "clock" in row:
+            if (not _duration(row.get("observed")) or not _duration(row.get("clock"))
+                    or abs(row["observed"] - row["clock"]) >= 1.0):
+                raise ValueError("Expected consistent wall and monotonic observation times.")
         if not re.fullmatch("[a-f0-9]{64}", str(row.get("rgb", ""))):
             raise ValueError("Expected a decoded RGB SHA-256.")
         timing = row.get("runtime", {})
@@ -34,9 +42,9 @@ def _index(rows, *, worker):
                 or timing.get("timingExcludedReason") or row.get("attention")):
             raise ValueError("Remove clock discontinuities, probes and reused outputs.")
         if worker:
-            if not row.get("id") or not timing.get("elapsedSeconds"):
+            if not row.get("id") or not _duration(timing.get("elapsedSeconds")):
                 raise ValueError("Missing completed task timing.")
-        elif "pipeline" not in row or "id" in row:
+        elif not _duration(row.get("pipeline")) or "id" in row:
             raise ValueError("Missing direct pipeline timing.")
     for key in ("seed", "rgb", "id") if worker else ("seed", "rgb"):
         if len({row[key] for row in keys}) != len(keys):

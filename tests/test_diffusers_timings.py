@@ -38,3 +38,23 @@ def test_unmatched_or_reused_trials_are_rejected(bad):
     worker[0].update(deepcopy(bad))
     with pytest.raises(ValueError):
         compare(reference, worker)
+
+
+@pytest.mark.parametrize("bad", [
+    {"clock": 1.0, "observed": 2.0}, {"clock": 3.5, "observed": 1.0},
+    {"clock": 1.0}, {"observed": 1.0}, {"clock": float("nan"), "observed": 1.0},
+    {"pipeline": True}, {"pipeline": -1}, {"pipeline": "1"}, {"pipeline": float("inf")},
+])
+def test_direct_timing_needs_valid_durations_and_consistent_clocks(bad):
+    reference, worker = timings()
+    reference[0].update(bad)
+    with pytest.raises(ValueError):
+        compare(reference, worker)
+
+
+@pytest.mark.parametrize("elapsed", [-1, False, True, float("nan"), float("inf"), "1"])
+def test_worker_needs_real_elapsed_seconds(elapsed):
+    reference, worker = timings()
+    worker[0]["runtime"]["elapsedSeconds"] = elapsed
+    with pytest.raises(ValueError):
+        compare(reference, worker)

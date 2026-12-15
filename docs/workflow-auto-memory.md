@@ -47,7 +47,8 @@ retained for diagnostics. It no longer decides which candidate is faster.
 The template browser uses the selected configuration's own observations.
 A cached generation, a decode-only recovery, a profiled denoiser or a clock
 discontinuity does not train speed comparisons. Reusing a loaded model while
-actually generating a new image is a valid timing sample.
+actually generating a new image is a valid timing sample. The same applies
+to reusing a prepared outpainting canvas when the sampler runs again.
 
 ### Compare with direct Diffusers
 
@@ -68,6 +69,10 @@ decoded RGB bytes after the same preview encoding. Include `promptSha256` and
 `guidance` in both logs for text-conditioned trials. Include `pipeline` seconds
 for direct calls. For MoDiff include `id` (task ID), `runtime` (the original
 `runtimeMeasurement`) and `attention` (the observation array, if present).
+Record `observed` (wall seconds) and `clock` (monotonic seconds) over the
+same interval on both paths to detect sleep or clock adjustments. When one
+is supplied, the other is required. A difference of one second or more
+invalidates the sample.
 Keep profiler runs separate. The tool checks these fields, not unrecorded
 pipeline options. It reports the median ratio and changed seeds and exits
 nonzero on pixel drift or invalid input. Only pass `--max-ratio` with a

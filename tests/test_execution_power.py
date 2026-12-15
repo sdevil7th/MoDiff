@@ -9,8 +9,12 @@ import time
 import pytest
 
 
-@pytest.mark.parametrize("wall_delta,cached", [(3, False), (85, False), (-5, False), (3, True)])
-def test_graph_reports_dispatched_wall_time_and_excludes_clock_jumps(tmp_path, monkeypatch, wall_delta, cached):
+@pytest.mark.parametrize("wall_delta,cached,canvas", [
+    (3, False, None), (85, False, None), (-5, False, None), (3, True, None),
+    (3, False, "modules.DiffusersImage"), (3, False, "modules.VideoConditioning"),
+    (3, True, "modules.DiffusersImage"),
+])
+def test_graph_reports_dispatched_wall_time_and_excludes_clock_jumps(tmp_path, monkeypatch, wall_delta, cached, canvas):
     import modiff.server as server_module
     from modiff.supervisor_control import compact_task_history
 
@@ -28,15 +32,21 @@ def test_graph_reports_dispatched_wall_time_and_excludes_clock_jumps(tmp_path, m
     clocks.monotonic.return_value = 300.0
     monkeypatch.setattr(server_module, "time", clocks)
 
-    def compute(*_args, **_kwargs):
+    def compute(node_id, *_args, **_kwargs):
+        if node_id == "canvas":
+            app.node_cache[node_id] = Mock(_cache_reason="unchanged_inputs")
+            return
         if cached:
             app.node_cache["x"] = Mock(_cache_reason="unchanged_inputs")
         clocks.monotonic.return_value += 3.0
         clocks.time.return_value += wall_delta
 
     app.execute_node = compute
-    app._execute_graph({"sid": "test", "paths": [["x"]], "nodes": {
-        "x": {"module": "modules.DiffusersImage", "action": "Generate", "params": {}}}})
+    nodes = {}
+    if canvas:
+        nodes["canvas"] = {"module": canvas, "action": "OutpaintCanvas", "params": {}}
+    nodes["x"] = {"module": "modules.DiffusersImage", "action": "Generate", "params": {}}
+    app._execute_graph({"sid": "test", "paths": [list(nodes)], "nodes": nodes})
     completed = next(args.args[0] for args in app.queue_message.call_args_list
                      if args.args[0]["type"] == "graph_completed")
     event = completed["runtimeMeasurement"]
