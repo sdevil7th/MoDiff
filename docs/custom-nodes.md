@@ -427,6 +427,31 @@ promoted to the built-in preplanning evaluator. Automatic memory retains model o
 graph containing custom code rather than assuming that Python has released every
 reference. Insufficient combined memory remains a blocker.
 
+## Image prompt previews
+
+An enabled custom action can offer a prompt rewrite in Generate Image
+and Edit Image. See the [offline example](../examples/ideogram_magic_prompt/README.md).
+Use a literal `params.pipeline.promptPreview` declaration with
+`schemaVersion: 1`, a display `label`, and the exact `pipelineClass`,
+`modelId`, `revision`, `profileId`, `modes`, `deviceTypes`, `dtypes`,
+`maxReferences`, `maxPromptCharacters` and `maxCaptionCharacters`.
+The declaration describes a capability. Validate the real pipeline and
+inputs again inside the action.
+
+The existing graph queue runs the provider with the connected
+`pipeline` (image_diffusion_pipeline), `prompt` (string), `width`,
+`height` and `seed` (integers). The optional `reference` (image) input
+receives the edit's ordered source images. Compare the incoming count to
+`expected_references`, the number of selected files, before rewriting.
+The prompt editor sends zero for generation. A manually inserted custom
+node may use the default of −1 to derive the count from its input.
+The output must be one
+`caption` (string). Use a fresh node ID for each preview, observe its
+own task, read the successful result at `GET /cache/{node}/caption/0`
+as UTF-8 text and release just the temporary node. The image action
+consumes the accepted text on its next run. Only the operator's explicit
+custom code approval grants execution on the selected backend.
+
 ## HTTP flow
 
 All code mutations use POST, are bounded, and retain the local single-user server

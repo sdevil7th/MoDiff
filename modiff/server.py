@@ -1511,6 +1511,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 web.post("/runs/{task_id}/retry_decode", self.retry_decode),
                 web.delete("/queue/{task_id}", self.delete_task),
                 web.post("/stop", self.stop_execution),
+                web.post("/stop/{task_id}", self.stop_execution),
                 web.get("/health", self.runtime_status),
                 web.get("/runtime/status", self.runtime_status),
                 web.get("/runtime/resources", self.runtime_resources),
@@ -11485,10 +11486,17 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         self._schedule_forced_restart_if_still_running(task_id)
 
     async def stop_execution(self, request):
-        # A sample must never stop a different task or clear queued workflow runs.
-        only = request.query.get("sample") if hasattr(request, "query") else None
-        if only is not None and (not self.current_task or self.current_task["task_id"] != only
-                                 or not hasattr(self.task_graphs.get(only), "sample") or self.queued_tasks):
+        # Separate route so that a client talking to an older server cannot
+        # accidentally issue an unscoped Stop by passing an unknown query key.
+        target = getattr(request, "match_info", {}).get("task_id")
+        sample = getattr(request, "query", {}).get("sample")
+        if (target is not None or sample is not None) and (
+            not self.current_task or self.queued_tasks
+            or (target is not None and self.current_task["task_id"] != target)
+            or (sample is not None and (
+                self.current_task["task_id"] != sample or not hasattr(self.task_graphs.get(sample), "sample")
+            ))
+        ):
             return web.json_response({"error": True, "message": "Cannot stop a different run or clear other queued work."}, status=409)
         # check if there is a current task or any queued task
         if not self.current_task and not self.queued_tasks:

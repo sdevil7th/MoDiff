@@ -2217,6 +2217,10 @@ supported model.
 ```
 
 The actual `params` schema is node-defined and can include display metadata, supported values, dynamic actions, input/output types, and model selectors. Use the live registry rather than hardcoding a parallel node schema.
+An enabled custom image prompt provider can publish a versioned
+[`params.pipeline.promptPreview` contract](custom-nodes.md#image-prompt-previews).
+The client matches it against the connected loader. Importing a saved node
+with this metadata cannot activate an extension.
 For a new library pipeline loader, a reviewed default Hub repository includes
 its catalogue revision in the initial field values. Saving immediately can
 therefore preserve that revision even while field updates are still in flight.
@@ -2333,6 +2337,12 @@ optional boolean `enableVaeTiling`. A successful response gives the new
 queued retry returns `409`. The ordinary queue runs the reviewed loader,
 decoder and retained video export for the new task. The original failed run
 and its input identity remain in history. [Recovery scope](large-media-models.md#hunyuanvideo-15-720p)
+
+`POST /stop/{task_id}` requests an interrupt only if that exact task is
+running and there is no other queued work. A stale target or a waiting
+task returns HTTP 409 without interrupting anything. Follow the selected
+task until its terminal event before starting another preview. Never fall
+back to the global `POST /stop` when a server lacks this endpoint.
 
 `DELETE /queue/{task_id}` removes only the specified waiting task. Accepted
 work becomes `cancelled` with the reason `Cancelled before execution.`, no

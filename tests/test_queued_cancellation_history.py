@@ -106,6 +106,22 @@ class QueuedCancellationHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("future", detail["task"])
         return detail
 
+    async def test_scoped_stop_never_interrupts_a_successor_or_drops_waiting_runs(self):
+        def request(key):
+            return SimpleNamespace(match_info={"task_id": key}, query={})
+
+        self.set_active()
+        self.assertEqual((await self.server.stop_execution(request("old-preview"))).status, 409)
+        waiting, _, _ = await self.admit("waiting")
+        self.assertEqual((await self.server.stop_execution(request("active"))).status, 409)
+        self.assertFalse(self.server.interrupt_flag)
+        self.assertIn(waiting, self.server.queued_tasks)
+        await self.server.delete_task(request(waiting))
+        with patch.object(self.server, "_schedule_forced_restart_if_still_running", return_value=None):
+            response = await self.server.stop_execution(request("active"))
+        self.assertEqual(json.loads(response.body)["task_id"], "active")
+        self.assertTrue(self.server.current_task["interrupt_requested"])
+
     async def test_delete_retains_receipt_for_fresh_observer_and_replacement_worker(self):
         self.set_active()
         active = deepcopy(self.server.current_task)

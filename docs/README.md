@@ -35,6 +35,7 @@ continuation/timeline examples with user-supplied media.
 | Understand generic image encoding, denoising, decoding and adapter ownership | [Image pipeline stages](image-pipeline-stages.md) |
 | Understand real audio stages, sources, selected adapters and playback | [Audio workflow stages](audio-workflows.md) |
 | Use ordinary image actions and their optional typed inputs               | [Ordinary Diffusers image nodes](../modules/DiffusersImage/README.md)                       |
+| Preview and apply an offline prompt rewrite in an image workflow | [Ideogram Magic Prompt example](../examples/ideogram_magic_prompt/README.md) |
 | Run the qualified image demo                                             | [Image demo checkpoint](image-demo.md)                                                      |
 | Migrate image templates and compare fresh generated outputs               | [Image template validation](image-template-validation.md)                                   |
 | Compare Mellon and plan simpler image nodes without losing graph capabilities | [Simpler image workflows](simpler-image-workflows-mellon-comparison.md)                       |

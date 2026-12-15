@@ -53,14 +53,13 @@ Reopening the template alone starts a new history.
 
 ## Magic Prompt
 
-The five examples send your prompt directly to the image action. A separate
-private test on December 12, 2026 used an explicitly approved custom rewriter
-with the [pinned publisher code and language head](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer/tree/5ef6adc5cf13499b92611e100b57c53d76f53838),
-the base checkpoint's adapter and a pinned Qwen3-VL processor. Both generation
-and editing ran offline on Linux ROCm. The image actions received the exact
-rewritten captions after the worker removed the adapter. The edit used the
-same source image for rewriting and sampling. Opening a template does not
-install or enable this private extension.
+The five examples use your original prompt by default. To preview a
+rewrite in **Generate Image** or **Edit Image**, first
+[prepare and review the private provider](../../ideogram_magic_prompt/README.md)
+on the backend. Keep the same source images connected for preview and
+editing. Check important lettering and details before applying the caption.
+You can regenerate the suggestion or recover the original prompt. Opening
+the template never installs or authorizes Python.
 
 ## Limits and verification
 
