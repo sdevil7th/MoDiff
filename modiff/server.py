@@ -217,6 +217,26 @@ def _file_descriptor_exhaustion(error):
     return False
 
 
+def _windows_disk_group_reload_failed(chain):
+    """Recognize the pinned disk read, even when NodeBase wraps its exception."""
+    if sys.platform != "win32":
+        return False
+    for error in chain:
+        if (type(error) is not RuntimeError or
+                str(error).partition("\n")[0] != "Attempted to access the data pointer on an invalid python storage."):
+            continue
+        # The same storage error outside a disk group is not evidence of this
+        # failure. Inspect the actual call chain without importing model code.
+        for frame, _ in traceback.walk_tb(error.__traceback__):
+            if (frame.f_globals.get("__name__") == "safetensors.torch"
+                    and frame.f_code.co_name == "load_file"
+                    and frame.f_back is not None
+                    and frame.f_back.f_globals.get("__name__") == "diffusers.hooks.group_offloading"
+                    and frame.f_back.f_code.co_qualname == "ModuleGroup._onload_from_disk"):
+                return True
+    return False
+
+
 def classify_hf_download_error(error: Exception) -> tuple[int, str, str, bool]:
     """Map Hub failures to stable, actionable API errors without discarding cache data."""
     if _file_descriptor_exhaustion(error):
@@ -7163,6 +7183,17 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                 "category": "interrupted",
                 "error_code": "run_interrupted",
                 "recovery_hint": "The run was interrupted. Retry when the backend queue is idle.",
+            }
+
+        if _windows_disk_group_reload_failed(chain):
+            return {
+                "category": "runtime_compatibility",
+                "error_code": "windows_disk_group_reload",
+                "message": "Windows could not reload model weights during SSD group offload.",
+                "recovery_hint": (
+                    "Free system memory, then choose RAM/CPU model offload in Model Setup. "
+                    "Check Workflow resources before running again."
+                ),
             }
 
         if any(isinstance(item, (ValueError, TypeError)) for item in chain):

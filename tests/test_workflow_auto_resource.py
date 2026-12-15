@@ -199,6 +199,42 @@ def test_sdxl_ip_adapter_hashes_only_unchanged_files_once_per_placement_search(
         assert plan(graph)['canAutoRun'] and len(hashes) == 6
 
 
+@pytest.mark.parametrize('mode', ['ip_adapter_image', 'ip_adapter_edit_image', 'ip_adapter_inpaint'])
+def test_windows_disk_preference_does_not_hide_an_admitted_cpu_placement(setup, monkeypatch, tmp_path, mode):
+    plan, candidate, hardware, _ = setup
+    graph, _ = sdxl_ip_adapter_graph(setup, monkeypatch, tmp_path, mode)
+    graph['nodes']['models']['params'].update(offload_mode={'value': 'group_disk'}, auto_offload={'value': True})
+    candidate.update(offloadMode='group_disk', autoOffload=True, parameterStorageLowerBound={
+        'proofScope': 'parameter_storage_lower_bound_only', 'revision': 'a' * 40, 'dtype': 'float16',
+        'components': {'unet': 4096, 'vae': 256}, 'totalBytes': 4352, 'largestComponentBytes': 4096,
+    })
+    hardware.update(platform='windows')
+    hardware['systemMemory']['pageFileAvailableBytes'] = 20 * 1024 ** 3
+    hardware['offloadDisk']['freeBytes'] = 64 * 1024 ** 3
+    cpu = dict(candidate, id='cpu', placementAlternativeOf=candidate['id'], offloadMode='model_cpu',
+               parameterConversionReserve=same_dtype_conversion_reserve(candidate['parameterStorageLowerBound']))
+    monkeypatch.setattr(planner, '_native_weight_loading_candidates', lambda rows, **kw: [*rows, cpu])
+    original = deepcopy(graph)
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+    assert result['loaders'][0]['candidateId'] == 'cpu'
+    assert result['patches'] == [dict(nodeId='models', field='offload_mode', value='model_cpu')]
+    assert graph == original
+    assert result['requirements']['systemCommitBytes'] == 20 * 1024 ** 3
+    for free in (None, 20 * 1024 ** 3 - 1):
+        hardware['systemMemory']['pageFileAvailableBytes'] = free
+        blocked = plan(graph, cache_snapshot={'reclaimable': {'systemRamBytes': 24 * 1024 ** 3}})
+        assert not blocked['canAutoRun'] and not blocked['patches']
+        assert 'Windows commit' in str(blocked['issues'])
+    hardware['systemMemory']['pageFileAvailableBytes'] = 20 * 1024 ** 3
+    hardware['systemMemory']['availableBytes'] = 1
+    blocked = plan(graph)
+    assert not blocked['canAutoRun'] and not blocked['patches']
+    hardware['systemMemory']['availableBytes'] = 64 * 1024 ** 3
+    hardware['platform'] = 'linux'
+    assert plan(graph)['loaders'][0]['settings']['offloadMode'] == 'group_disk'
+
+
 @pytest.mark.parametrize('mode', ['group_cpu', 'group_disk'])
 def test_grouped_sdxl_reserves_upcast_vae_and_refuses_missing_headers(setup, monkeypatch, tmp_path, mode):
     plan, candidate, hardware, _ = setup
@@ -213,11 +249,15 @@ def test_grouped_sdxl_reserves_upcast_vae_and_refuses_missing_headers(setup, mon
     assert result['loaders'][0]['parameterResidencyRequirements']['vramBytes'] == 512
     assert result['requirements']['vramBytes'] == 512 + result['adapters'][0]['vramBytes']
     hardware['platform'] = 'windows'
+    hardware['systemMemory']['pageFileAvailableBytes'] = 21 * 1024 ** 3
     windows = plan(graph)
     if mode == 'group_disk':
         assert not windows['canAutoRun'] and 'IP-Adapter' in str(windows['issues'])
     else:
         assert windows['canAutoRun'], windows['issues']
+        hardware['systemMemory']['pageFileAvailableBytes'] -= 1
+        blocked = plan(graph)
+        assert not blocked['canAutoRun'] and 'Windows commit' in str(blocked['issues'])
     hardware['platform'] = 'linux'
     hardware['accelerator']['freeBytes'] = result['requirements']['vramBytes'] - 1
     assert not plan(graph)['canAutoRun']

@@ -62,6 +62,36 @@ def resource_value_matches(expected, actual, *, module, action, field):
     return actual == expected
 
 
+def _load_auto_image(name, label, *, min_side, formats=None):
+    """Bound one managed source before decoding. The caller owns the returned image."""
+    from PIL import Image, ImageOps
+    from modiff.config import CONFIG
+    from modiff.path_identifiers import resolve_managed_path_identifier
+
+    if type(name) is not str or not name or '://' in name or name.replace('\\', '/').startswith('//'):
+        raise ValueError(f'{label} inspection requires existing local files; it never downloads media.')
+    if '..' in name.replace('\\', '/').split('/'):
+        raise ValueError(f'{label} inspection rejects path traversal.')
+    try:
+        path = resolve_managed_path_identifier(name, work_root=CONFIG.paths['work_dir'], data_root=CONFIG.paths['data'])
+        if path is None or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024**2:
+            raise ValueError(f'{label} files must exist inside configured work/data roots and be at most 32 MiB each.')
+        with Image.open(path, formats=formats) as original:
+            if any(not min_side <= side <= 1024 for side in original.size):
+                raise ValueError(f'{label} images must fit 1024 pixels per side before decoding.')
+            if getattr(original, 'n_frames', 1) != 1:
+                raise ValueError(f'{label} inspection requires one static frame per file.')
+            return ImageOps.exif_transpose(original)
+    except (OSError, EOFError, RuntimeError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+        raise ValueError(f'{label} could not safely inspect the selected local image; repair or replace it before Run.') from error
+
+
+def inspect_control_image_file(name):
+    """Check one local raster at its full source size before CPU Canny or any target resize."""
+    formats = ('PNG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'TIFF', 'ICO')
+    _load_auto_image(name, 'SDXL ControlNet Auto', min_side=1, formats=formats).close()
+
+
 def inspect_reference_image_workload(nodes, encoder_id):
     """Observe an actual prepared value or the exact bounded local Load source.
 
@@ -73,9 +103,6 @@ def inspect_reference_image_workload(nodes, encoder_id):
         return reference_image_resource_witness(inspect_resource_value(nodes, encoder_id, 'image'))
     except DeferredResourceValue:
         pass
-    from PIL import Image, ImageOps
-    from modiff.config import CONFIG
-    from modiff.path_identifiers import resolve_managed_path_identifier
     param = nodes[encoder_id]['params'].get('image') or {}
     source = nodes.get(param.get('sourceId'), {})
     if (source.get('module'), source.get('action'), param.get('sourceKey')) != ('modules.Image', 'Load', 'image'):
@@ -90,24 +117,8 @@ def inspect_reference_image_workload(nodes, encoder_id):
     images = []
     try:
         for name in files:
-            if type(name) is not str or name.startswith(('http://', 'https://')):
-                raise ValueError('Reference Auto inspection requires existing local files; it never downloads media.')
-            if '..' in name.replace('\\', '/').split('/'):
-                raise ValueError('Reference Auto inspection rejects path traversal.')
-            path = resolve_managed_path_identifier(name, work_root=CONFIG.paths['work_dir'], data_root=CONFIG.paths['data'])
-            if path is None or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024**2:
-                raise ValueError('Reference Auto files must exist inside configured work/data roots and be at most 32 MiB each.')
-            with Image.open(path) as original:
-                if any(not 16 <= side <= 1024 for side in original.size):
-                    raise ValueError('Reference Auto images must fit 1024 pixels per side before decoding.')
-                if getattr(original, 'n_frames', 1) != 1:
-                    raise ValueError('Reference Auto inspection requires one static frame per file.')
-                image = ImageOps.exif_transpose(original)
-                image.load()
-                images.append(image.copy())
+            images.append(_load_auto_image(name, 'Reference Auto', min_side=16))
         return reference_image_resource_witness(images)
-    except (OSError, EOFError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
-        raise ValueError('Reference Auto could not safely inspect the selected local image; repair or replace it before Run.') from error
     finally:
         for image in images:
             image.close()

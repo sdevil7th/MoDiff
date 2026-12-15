@@ -466,7 +466,7 @@ def _sdxl_auxiliary_inputs(nodes, loader_id, consumers, model, mode):
     return None
 
 
-def _verified_ip_adapter_size(pin, verified_files):
+def _verified_auxiliary_size(pin, files, verified_files, label):
     """Check one immutable snapshot under the Hub root used by both runtime loaders."""
     from pathlib import Path
     from huggingface_hub import constants, try_to_load_from_cache
@@ -477,7 +477,7 @@ def _verified_ip_adapter_size(pin, verified_files):
     root = Path(constants.HF_HUB_CACHE)
     snapshot = root / ('models--' + repo.replace('/', '--')) / 'snapshots' / revision
     size = 0
-    for item in [pin, *pin['imageEncoderFiles']]:
+    for item in [pin, *files]:
         name = item.get('filename', pin['weightName'])
         alias = snapshot / name
         try:
@@ -487,14 +487,14 @@ def _verified_ip_adapter_size(pin, verified_files):
                 raise ValueError('The Hub did not resolve the exact snapshot alias.')
             stat = path.stat()
         except (OSError, RuntimeError, ValueError) as error:
-            raise ValueError(f'Install the reviewed SDXL IP-Adapter file {name} in the active Hub cache.') from error
+            raise ValueError(f'Install the reviewed {label} file {name} in the active Hub cache.') from error
         # Re-resolve every alias on every pass. Only a successful digest of
         # the same file and pin in this placement search is reusable.
         identity = (repo, revision, name, item['byteSize'], item['sha256'], path,
                     stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
         if identity not in verified_files:
             if stat.st_size != item['byteSize'] or _sha256_file(path) != item['sha256']:
-                raise ValueError(f'The installed SDXL IP-Adapter file {name} does not match its reviewed bytes.')
+                raise ValueError(f'The installed {label} file {name} does not match its reviewed bytes.')
             verified_files.add(identity)
         size += item['byteSize']
     return size
@@ -554,7 +554,7 @@ def _ip_adapter_requirement(nodes, node_id, planned, verified_files):
     if any(source(node_id, field)[0] or _literal(nodes, node_id, field) != value
            for field, value in expected.items()):
         raise ValueError('Select the reviewed SDXL IP-Adapter repository, revision and weight file directly.')
-    size = _verified_ip_adapter_size(pin, verified_files)
+    size = _verified_auxiliary_size(pin, pin['imageEncoderFiles'], verified_files, 'SDXL IP-Adapter')
     # Reserve at least the whole pinned inventory even for half precision.
     # Loading float32 can double storage. Shared-memory policy combines both pools.
     settings = owner['settings']
@@ -585,13 +585,14 @@ def _inspect_reviewed_controlnet_artifact():
             "tensorCount": 181, "dtype": "bfloat16", "inferencePeakMeasured": False}
 
 
-def _controlnet_owner(nodes, node_id, planned, hardware):
-    """Bound the published Qwen control route and its separate weight owner."""
-    if any(owner['modelType'] == 'StableDiffusionXLModularPipeline'
-           and nodes[owner['nodeId']]['params'].get('controlnet', {}).get('sourceId') == node_id
-           for owner in planned):
-        raise ValueError('Auto has no reviewed memory budget for this separate SDXL ControlNet model. '
-                         'Check the component and its memory needs before using Custom memory.')
+def _controlnet_owner(nodes, node_id, planned, hardware, verified_files, patches):
+    """Bound a separate component to the reviewed pipeline that borrows it."""
+    sdxl = [owner for owner in planned if owner['modelType'] == 'StableDiffusionXLModularPipeline'
+            and nodes[owner['nodeId']]['params'].get('controlnet', {}).get('sourceId') == node_id]
+    if sdxl:
+        from modiff.sdxl_controlnet_auto import controlnet_owner
+        return controlnet_owner(nodes, node_id, sdxl, hardware, patches, literal=_literal,
+                                verify=_verified_auxiliary_size, verified_files=verified_files)
     params = nodes[node_id]["params"]
     expected = {"model_type": "controlnet", "model_id": {"source": "hub", "value": _REVIEWED_QWEN_CONTROLNET["repository"]},
                 "revision": _REVIEWED_QWEN_CONTROLNET["revision"], "dtype": "bfloat16", "subfolder": "",
@@ -1128,6 +1129,23 @@ def _build_workflow_auto_plan(
                 profile=profile, mode=mode, repository=repo, literal=_literal,
                 recipe_controls=recipe_controls, candidate_fields=_SETTINGS,
             )
+            # Exclude the unsafe reload before comparing the saved preference.
+            # A valid CPU placement may still fit the complete workflow.
+            if (hardware.get('platform') == 'windows' and profile.model_type == 'StableDiffusionXLModularPipeline'
+                    and mode.startswith('ip_adapter_') and not device.startswith('cpu')
+                    and any(item.get('offloadMode') == 'group_disk' for item in candidates)):
+                candidates = [item for item in candidates if item.get('offloadMode') != 'group_disk']
+                if not candidates:
+                    raise ValueError('SDXL IP-Adapter disk offload on Windows can fail while reloading UNet '
+                                     'weights. Free memory for model CPU offload and retry.')
+            if (profile.model_type == 'StableDiffusionXLModularPipeline'
+                    and nodes[loader_id]['params'].get('controlnet', {}).get('sourceId')):
+                # Both owners must share the same global policy. Only choose
+                # among candidates already admitted for the exact base model.
+                candidates = [item for item in candidates if item.get('offloadMode') == 'model_cpu'
+                              and item.get('autoOffload') is True]
+                if not candidates:
+                    raise ValueError('SDXL ControlNet Auto requires an admitted model CPU offload recipe.')
             candidates.sort(key=lambda candidate: (
                 candidate.get("offloadMode") != form["offloadMode"],
                 candidate.get("weight_loading_mode", "cpu") != form.get("weight_loading_mode", "cpu"),
@@ -1246,10 +1264,6 @@ def _build_workflow_auto_plan(
             if (requires_resident_upcast_vae(profile.model_type)
                     and candidate.get('offloadMode') in {'group_cpu', 'group_disk'}
                     and not device.startswith('cpu')):
-                if (hardware.get('platform') == 'windows' and mode.startswith('ip_adapter_')
-                        and candidate['offloadMode'] == 'group_disk'):
-                    raise ValueError('SDXL IP-Adapter disk offload on Windows can fail while reloading UNet '
-                                     'weights. Free memory for model CPU offload and retry.')
                 # A validated native lower bound reports bytes at the requested
                 # dtype. The VAE stays resident even when other components stream.
                 if not parameter_residency or 'vae' not in candidate['parameterStorageLowerBound']['components']:
@@ -1388,12 +1402,24 @@ def _build_workflow_auto_plan(
     for node_id in nodes:
         if node_id not in auxiliary_owners:
             continue
+        if (issues or preparation_nodes) and any(
+            getattr(profile, 'model_type', None) == 'StableDiffusionXLModularPipeline'
+            and nodes[key]['params'].get('controlnet', {}).get('sourceId') == node_id
+            and not any(owner['nodeId'] == key for owner in planned)
+            for key, profile in loaders.items()
+        ):
+            # A blocked or deferred base cannot identify a component budget.
+            # Do not diagnose its component as an unrelated Qwen workflow.
+            continue
         try:
             if nodes[node_id]['module'] == 'modules.HuggingFaceTransformers':
                 owner = _image_text_owner(graph, node_id, hardware)
+            elif nodes[node_id]["module"] == "modules.Spandrel":
+                owner = _upscaler_owner(nodes, node_id, planned, hardware)
             else:
-                owner = (_upscaler_owner if nodes[node_id]["module"] == "modules.Spandrel" else _controlnet_owner)(
-                    nodes, node_id, planned, hardware)
+                owner = _controlnet_owner(nodes, node_id, planned, hardware,
+                                          _placement_verified_files if _placement_verified_files is not None else set(),
+                                          patches)
             planned.append(owner)
             for key in total:
                 total[key] += owner["requirements"][key]
@@ -1671,11 +1697,27 @@ def _build_workflow_auto_plan(
         total = {**total, **schedule["peak"]}
         total['diskFreeBytes'] = retained_total['diskFreeBytes']
         reused = []  # The scheduled executor starts from an empty model cache.
-    if hardware.get("platform") == "windows" and streamed_owners:
-        # Keep a conservative commit demand across owners even when physical
-        # storage is scheduled or cached. Streaming schedules still read SSD
-        # mappings every time the model runs.
-        total["systemCommitBytes"] = sum(
+    # During 1024² SDXL IP-Adapter inpainting, Windows commit fell by
+    # 19.74 GiB with model CPU offload and 20.68 GiB with grouped CPU
+    # offload, while physical RAM was still available. Include the adapter
+    # once. Do not grant commit credit for forecast RAM or GPU reclamation.
+    commit_reserves = []
+    if hardware.get("platform") == "windows":
+        for adapter in adapters:
+            node = nodes[adapter['nodeId']]
+            if (node['module'], node['action']) != ('modules.ModularDiffusers', 'IPAdapter'):
+                continue
+            owner = next(item for item in planned if item['nodeId'] in adapter['loaderIds'])
+            placement = owner['settings']['offloadMode']
+            if placement not in {'model_cpu', 'group_cpu'} or owner['settings']['device'].startswith('cpu'):
+                continue
+            floor = (21 if placement == 'group_cpu' else 20) * 1024 ** 3
+            charged = owner['requirements']['systemRamBytes'] + adapter['systemRamBytes']
+            commit_reserves.append(max(0, floor - charged))
+    if hardware.get("platform") == "windows" and (streamed_owners or commit_reserves):
+        # Keep the cold commit demand even when physical storage is scheduled
+        # or cached. Streaming schedules still read SSD mappings on every run.
+        total["systemCommitBytes"] = sum(commit_reserves) + sum(
             owner["requirements"].get("systemCommitBytes", owner["requirements"]["systemRamBytes"])
             for owner in planned
         ) + sum(adapter["systemRamBytes"] * len(adapter["loaderIds"]) for adapter in adapters)

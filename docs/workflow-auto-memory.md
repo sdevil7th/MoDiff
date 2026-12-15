@@ -493,17 +493,71 @@ encoder and the reference image on different devices. The adapter projection
 and attention processors are added after the UNet's group hooks are installed.
 MoDiff places those new layers on the execution device before encoding.
 
+With model CPU offload, the reference image encoder joins the components
+manager after the base model. MoDiff checks the device, live manager and
+installed hook before recording ownership for that new encoder. Switching
+between Canny and Union can then reuse the worker. A conflicting owner or
+missing hook still stops the run.
+
+### SDXL ControlNet in Workflow Auto
+
+Connect the same ControlNet model output to both the SDXL loader and the
+ControlNet stage. Choose the pinned FP16 SDXL Base 1.0 and either the reviewed
+Canny weights or Union in Canny mode (3). The reviewed branches cover image
+generation, image editing and inpainting, with or without IP-Adapter.
+Auto verifies the configuration and weight files in the active Hub cache.
+It can set both loaders to model CPU offload on the primary CUDA or ROCm
+device when the base recipe and available memory allow it. It leaves the
+saved graph, model selections, prompt, seed, dimensions and wiring intact.
+
+Use a single local image for each required input, including the mask for
+inpainting and the reference for IP-Adapter. The guide can also come from
+the built-in CPU Canny filter with RGB output. Auto checks each source
+before resizing. Each must be a still image within 1024 pixels per side
+and 32 MiB. Select a batch of one, 1–30 whole steps and a size below.
+Other component classes, placements, LoRAs, quantization or unverified
+inputs require a separate memory review. An unconnected starter still
+needs both model connections before Run.
+
+| Render size | Base and ControlNet RAM floor | Base and ControlNet accelerator floor |
+| --- | ---: | ---: |
+| 512 × 512 | 10 GiB | 12 GiB |
+| 768 × 768, 1024 × 768 or 1024 × 1024 | 10 GiB | 15 GiB |
+
+These are joint working estimates for the pair. The ControlNet owner adds
+at least the pinned weight size even when the base already meets the floor.
+The planner still counts the IP-Adapter inventory separately in each pool,
+applies the normal headroom rules and checks the combined demand on shared
+memory. Larger free-memory requirements in Workflow resources are expected.
+On a shared-memory ROCm machine, the 1024-square runs reached 13.91 GiB
+reserved without IP-Adapter and 17.49 GiB with it. These measurements cover
+specific runs and cannot predict every driver or input.
+
+### SDXL offload and Windows memory
+
 Grouped SDXL placement keeps the VAE on the execution device. This lets
 Diffusers temporarily convert its weights to FP32 without a group hook
 restoring lower-precision weights mid-operation. Auto reserves the VAE's
 FP32 parameter size separately from adapter storage and runtime headroom.
 It declines grouped placement when the VAE size cannot be verified.
 
-On Windows, Auto excludes disk group offload for SDXL IP-Adapter workflows.
-Repeated live runs failed in the SafeTensors reload of a UNet group, including
-after several successful denoising steps. Freeing memory for model CPU
-offload allowed the same input to finish. Custom disk offload still carries
-this risk.
+On Windows, Auto excludes disk group offload for SDXL IP-Adapter before
+ranking placements. A saved SSD preference can still resolve to an admitted
+CPU placement. Auto checks Windows commit separately from physical RAM.
+The base and IP-Adapter together need at least 20 GiB of available commit
+for model CPU offload or 21 GiB for grouped CPU offload. Other owners add
+their own requirements. These floors round up the observed drops in
+available commit during 1024 × 1024 inpainting. If Windows commit is low,
+close memory-intensive apps and check Workflow resources again.
+
+Custom disk offload still carries a risk of failure during a SafeTensors
+UNet group reload. The issue was intermittent and its cause remains
+unconfirmed. For the recognized Windows storage error, MoDiff reports
+`windows_disk_group_reload`. Choose RAM/CPU model offload in Model Setup
+and recheck memory before retrying. MoDiff never retries a failed run
+automatically or silently changes a Custom selection.
+
+### Comparing eligible placements
 
 An already admitted default that needs no cache preparation keeps its
 placement. A proposal that depends on projected cache destruction must not
