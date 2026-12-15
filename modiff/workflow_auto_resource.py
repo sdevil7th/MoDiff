@@ -1792,7 +1792,13 @@ def _build_workflow_auto_plan(
         required = demand[key]
         free = _number(available[key])
         available_label = format_bytes(free) if free is not None else "unknown capacity"
-        issues.append(f"Combined {labels[key]} ({key}): needs {format_bytes(required)}; {available_label} available.")
+        required_label = format_bytes(required)
+        if free is not None and required_label == available_label:
+            shortage = math.ceil(required - free)
+            detail = f"needs {required_label}, short by {shortage:,} byte{'s' if shortage != 1 else ''}"
+        else:
+            detail = f"needs {required_label}; {available_label} available"
+        issues.append(f"Combined {labels[key]} ({key}): {detail}.")
     if _placement_state is not None:
         # Structured private diagnostics gate placement exploration. No error
         # message substring, user flag or client-selected candidate grants it.

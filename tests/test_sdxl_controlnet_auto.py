@@ -245,6 +245,7 @@ def test_windows_control_commit_preserves_additional_owners(setup, monkeypatch, 
     hardware['systemMemory']['pageFileAvailableBytes'] = required - 1
     blocked = plan(graph)
     assert not blocked['canAutoRun'] and 'Windows commit' in str(blocked['issues'])
+    assert 'short by 1 byte' in str(blocked['issues'])
     assert not blocked['patches']
     hardware['systemMemory']['pageFileAvailableBytes'] = required
     assert plan(graph)['canAutoRun']
