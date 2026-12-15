@@ -179,10 +179,32 @@ class NodeBaseDeepEqualTests(unittest.TestCase):
                 }}}}
                 with patch('modiff.NodeBase._module_map', return_value=definition):
                     node = SelectorConsumer('invalid-selector')
-                    supplied = {'device': 'cpu'}
-                    with self.assertRaisesRegex(ValueError, 'Invalid option for device.*cpu:0'):
+                    for invalid in ('cpu:1', 'cuda:1', 'unknown'):
+                        with self.subTest(device=invalid):
+                            supplied = {'device': invalid}
+                            with self.assertRaisesRegex(ValueError, 'Invalid option for device.*cpu:0'):
+                                node(**supplied)
+                            self.assertEqual(supplied, {'device': invalid})
+
+    def test_device_selector_accepts_cpu_alias_without_rewriting_the_saved_input(self):
+        class SelectorConsumer(NodeBase):
+            def execute(self, device):
+                self.received = device
+                return {}
+
+        module_name = '.'.join(SelectorConsumer.__module__.split('.')[:-1])
+        for options in (['cpu:0', 'cuda:0'], {'cpu:0': {'label': 'CPU'}, 'cuda:0': {'label': 'GPU'}}):
+            definition = {module_name: {'SelectorConsumer': {'params': {
+                'device': {'type': 'string', 'options': options, 'default': 'cpu:0'},
+            }}}}
+            with patch('modiff.NodeBase._module_map', return_value=definition):
+                for device in ('cpu', 'cpu:0', 'cuda:0'):
+                    with self.subTest(options=options, device=device):
+                        node = SelectorConsumer('declared-device')
+                        supplied = {'device': device}
                         node(**supplied)
-                    self.assertEqual(supplied, {'device': 'cpu'})
+                        self.assertEqual(node.received, 'cpu:0' if device == 'cpu' else device)
+                        self.assertEqual(supplied, {'device': device})
 
     def test_dispatch_captures_normalized_postprocessed_inputs_without_replaying_them(self):
         from modiff.server import WebServer
