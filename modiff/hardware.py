@@ -906,9 +906,11 @@ def is_device_option_field(field_name: str) -> bool:
     return name == "device" or name.endswith("_device")
 
 
-def resolve_device_option(value: str, choices: Container[str]) -> str:
+def resolve_device_option(value: str, choices: Container[str], *, allow_cpu_alias: bool = False) -> str:
     """Use the node's declared CPU or Metal spelling, preserving explicit indices."""
-    if value in {"cpu", "cpu:0", "mps", "mps:0"} and value not in choices:
+    # The registered Block catalog hashes both CPU options. Only collapse them
+    # at execution, once the target node's declared choices are known.
+    if (value in {"mps", "mps:0"} or (allow_cpu_alias and value in {"cpu", "cpu:0"})) and value not in choices:
         alternate = value.removesuffix(":0") if value.endswith(":0") else value + ":0"
         if alternate in choices:
             return alternate

@@ -47,7 +47,7 @@ class MpsDeviceChoicesTests(TestCase):
                 with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "Invalid option"):
                     node(**{**saved_inputs, **changed})
 
-    def test_cpu_picker_and_executor_use_the_same_declared_spelling(self):
+    def test_cpu_choices_preserve_catalog_identity_and_execute_with_the_declared_spelling(self):
         class EdgeFilter(NodeBase):
             def execute(self, **values):
                 self.received = values
@@ -61,10 +61,12 @@ class MpsDeviceChoicesTests(TestCase):
             patch("modiff.NodeBase._module_map", return_value={module: {"EdgeFilter": {"params": fields}}}),
         ):
             options = server.describe_node_params(fields)["device"]["options"]
-            self.assertEqual(set(options), {"cpu:0"})
-            stage = EdgeFilter("edge-test")
-            stage(device="cpu")
-            self.assertEqual(stage.received["device"], "cpu:0")
+            self.assertEqual(list(options), ["cpu:0", "cpu"])
+            for device in options:
+                with self.subTest(device=device):
+                    stage = EdgeFilter("edge-test")
+                    stage(device=device)
+                    self.assertEqual(stage.received["device"], "cpu:0")
 
     def test_transformers_accepts_either_spelling_only_for_a_discovered_mps_device(self):
         for devices in ({"cpu:0", "mps:0"}, {"cpu:0"}):

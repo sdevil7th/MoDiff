@@ -446,7 +446,7 @@ class NodeBase:
                     if not isinstance(options, (list, dict)):
                         raise ValueError(f"Module {self.module_name}.{self.class_name}: Invalid options format for {key}: {options}")
                     if isinstance(value, str) and value in {"cpu", "cpu:0", "mps", "mps:0"} and is_device_option_field(key):
-                        value = params[key] = resolve_device_option(value, options)
+                        value = params[key] = resolve_device_option(value, options, allow_cpu_alias=True)
                     value_list = [value] if not isinstance(value, list) else value
                     option_type = self.default_params[key].get('type')
                     if isinstance(option_type, list):
