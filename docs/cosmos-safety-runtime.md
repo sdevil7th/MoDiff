@@ -1,12 +1,12 @@
 # Cosmos supporting safety dependency
 
 Cosmos diffusion executes through the official Hugging Face Diffusers library,
-currently pinned to `diffusers==0.41.0` in `pyproject.toml` with distribution
+currently pinned to `diffusers==0.43.0` in `pyproject.toml` with distribution
 hashes in `uv.lock`. The separately pinned source-catalog commit is provenance
 for reviewed declarations; it is not the installed distribution identity.
 
-Diffusers 0.41.0 explicitly imports `cosmos_guardrail.CosmosSafetyChecker` in its
-[official Cosmos Omni pipeline](https://github.com/huggingface/diffusers/blob/v0.41.0/src/diffusers/pipelines/cosmos/pipeline_cosmos3_omni.py#L50).
+Diffusers 0.43.0 explicitly imports `cosmos_guardrail.CosmosSafetyChecker` in its
+[official Cosmos Omni pipeline](https://github.com/huggingface/diffusers/blob/v0.43.0/src/diffusers/pipelines/cosmos/pipeline_cosmos3_omni.py#L50).
 `cosmos-guardrail` is a separately published supporting safety package, not a
 Hugging Face library and not an automatically installed Diffusers dependency.
 Its PyPI project metadata attributes the code to NVIDIA; the reviewed package
@@ -52,7 +52,7 @@ Encode Inputs, Denoise, Decode Latents and Preview Image. TextEncode retains the
 mandatory text check; Decode retains Diffusers' mandatory output safety
 processing and the same owned
 checker configuration. The official
-[`Cosmos3ActionOutputStep`](https://github.com/huggingface/diffusers/blob/v0.41.0/src/diffusers/modular_pipelines/cosmos/after_decode.py)
+[`Cosmos3ActionOutputStep`](https://github.com/huggingface/diffusers/blob/v0.43.0/src/diffusers/modular_pipelines/cosmos/after_decode.py)
 returns `action=None` for this image task, so its AfterDecode side-output stage is
 omitted from fresh image operation/template declarations. The raw SDK source
 catalog retains the authoritative upstream hierarchy, including this block.
@@ -76,6 +76,44 @@ contract/CPU proofs. A fresh original-model cold run and changed-seed resident
 run on the reviewed device are still required to establish live output and
 lifecycle acceptance for the changed graph.
 
+
+## Nano and four-step workflows
+
+A new still-image starter sets **Frames** to 1. The video workflow keeps its
+own duration. Switching to a decoder that names the primary media output
+`image` in place of `images` can preserve an external Preview connection
+when the role is unambiguous and the target accepts the new type. The starter
+defaults apply on creation. For an older draft, inspect **Edit stages** and
+check the frame count and Preview connection before running.
+
+The pinned Nano index declares `Qwen2TokenizerFast` for the installed
+`AutoTokenizer` factory. Nano and original Super share the five expected
+component types. Each descriptor must resolve to its own reviewed repository,
+revision and component folder. The two four-step checkpoints also require
+`is_distilled` and their exact four-value `distilled_sigmas` schedule.
+MoDiff carries the validated schedule as an immutable tuple to each rebuilt
+stage. Diffusers constructs the timesteps. Other index settings gain no
+execution authority.
+
+### MI300X checks on 16 December 2026
+
+On one Linux ROCm MI300X VF, the packaged editor created and ran both
+still-image graphs in Custom mode with the reviewed safety runtime active.
+Each produced one 1280 × 720 image. The image-to-video graph used the exact
+saved Super 4-Step image as its starting frame through the ordinary file and
+graph APIs. The app reported these task-level measurements.
+
+| Checkpoint | Task | Settings | Wall time | Peak allocated |
+| --- | --- | --- | ---: | ---: |
+| Cosmos3-Nano | Text to image | 35 steps, guidance 6 | 37.09 s | 33.00 GiB |
+| Cosmos3-Super-Text2Image-4Step | Text to image | 4 steps, guidance 1 | 110.99 s | 128.98 GiB |
+| Cosmos3-Super-Image2Video-4Step | Image to video | 4 steps, 189 frames at 24 fps | 207.78 s | 152.15 GiB |
+
+The saved video decoded at 1280 × 720. A striped balloon drifted to the right
+and kept its shape and basket. All three outputs matched their task hashes.
+These single runs leave Auto, minimum device size, repeated execution,
+additional workflows and independent safety evaluation open. The original
+Super checkpoint has separate execution evidence.
 
 ## Selected text-to-image component adapters
 

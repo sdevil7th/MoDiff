@@ -14,6 +14,53 @@ def contracts():
     return build_operation_catalog(MODULE_MAP, [], catalog_resolver=lambda: {})[0]
 
 
+@pytest.mark.parametrize("profile,task", [
+    ("cosmos3-nano", "text_to_image"),
+    ("cosmos3-super-text-to-image", "text_to_image"),
+    ("cosmos3-distilled-text-to-image", "text_to_image"),
+    ("cosmos3-nano", "text_to_video"),
+    ("cosmos3-nano", "image_to_video"),
+    ("cosmos3-distilled-image-to-video", "image_to_video"),
+])
+def test_fresh_cosmos_frame_count_follows_selected_task(contracts, profile, task):
+    from modiff.diffusers_profiles import DIFFUSERS_EXECUTION_PROFILES
+
+    spec = DIFFUSERS_EXECUTION_PROFILES[profile + ":official-modular-workflow"]
+    draft = resolve_operation_starter(MODULE_MAP, contracts, {
+        "pipelineClass": spec.pipeline_class, "task": task, "executionProfileId": spec.id,
+    })
+    encoder = next(n for n in draft["nodes"] if n["action"].endswith("TextEncode"))
+    frames = encoder["params"]["num_frames"]
+    if task == "text_to_image":
+        assert encoder["values"].get("num_frames") == frames.get("value") == 1
+    else:
+        assert "num_frames" not in encoder["values"] and "value" not in frames
+    assert frames["default"] == 189
+
+
+@pytest.mark.parametrize("profile,steps", [
+    ("helios-base", 50), ("helios-pyramid", 10), ("helios-pyramid-distilled", 2),
+])
+@pytest.mark.parametrize("task", ["text_to_video", "image_to_video", "video_to_video"])
+def test_fresh_helios_steps_reach_the_consumed_stage_fields(contracts, profile, steps, task):
+    from modiff.diffusers_profiles import DIFFUSERS_EXECUTION_PROFILES
+
+    spec = DIFFUSERS_EXECUTION_PROFILES[profile + ":official-modular-workflow"]
+    draft = resolve_operation_starter(MODULE_MAP, contracts, {
+        "pipelineClass": spec.pipeline_class, "task": task, "executionProfileId": spec.id,
+    })
+    denoise = next(n for n in draft["nodes"] if n["action"] == "WorkflowVideoDenoise")
+    assert denoise["values"]["num_inference_steps"] == steps
+    for stage in (1, 2, 3):
+        name = f"pyramid_stage_{stage}_steps"
+        field = denoise["params"][name]
+        assert field["default"] == 10
+        if profile == "helios-pyramid-distilled":
+            assert denoise["values"].get(name) == field.get("value") == steps
+        else:
+            assert name not in denoise["values"] and "value" not in field
+
+
 @pytest.mark.parametrize("profile", [
     "animatediff-sd15-v2:direct", "animatediff-sd15-v2-pag:direct",
     "animatediff-sd15-v2-video-to-video:direct", "animatediff-sd15-v2-controlnet:direct",

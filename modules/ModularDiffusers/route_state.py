@@ -1100,7 +1100,19 @@ def _component_id_inventory(component):
 
 
 def _reviewed_workflow_config(model_type, model_index):
-    """Carry only checkpoint-owned reference geometry into rebuilt H3 image stages."""
+    """Carry reviewed checkpoint settings into stages rebuilt with block.init_pipeline()."""
+    if model_type == "Cosmos3DistilledModularPipeline":
+        # The two pinned four-step checkpoints share this exact schedule. Keep a
+        # frozen copy for the SDK's timestep block without forwarding arbitrary index fields.
+        sigmas = model_index.get("distilled_sigmas") if isinstance(model_index, Mapping) else None
+        if (
+            type(sigmas) is not list
+            or model_index.get("is_distilled") is not True
+            or sigmas != [1.0, 0.9375, 0.8333333333333334, 0.625]
+            or any(type(value) is not float for value in sigmas)
+        ):
+            raise ValueError("Cosmos 3 Distilled requires the reviewed four-step distilled_sigmas schedule.")
+        return (("distilled_sigmas", tuple(sigmas)),)
     if model_type != "MiniMaxH3ImageModularPipeline" or model_index is None:
         return ()
     if not isinstance(model_index, Mapping):

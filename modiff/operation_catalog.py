@@ -128,7 +128,8 @@ def seed_standard_operation_defaults(node, profile):
         }
     else:
         size = capability.get("defaultSize", {})
-        if node.get("operation", {}).get("task") == "outpaint":
+        task = node.get("operation", {}).get("task")
+        if task == "outpaint":
             size = capability.get("outpaintDefaults", size)
         defaults = {
             "num_inference_steps": capability.get("recommendedSteps"),
@@ -136,8 +137,16 @@ def seed_standard_operation_defaults(node, profile):
             "width": size.get("width"),
             "height": size.get("height"),
             "seed": capability.get("recommendedSeed"),
-            "num_frames": capability.get("recommendedFrames") if profile.id == "cosmos3-super-text-to-image:official-modular-workflow" else None,
         }
+        if (profile.model_type in {"Cosmos3OmniModularPipeline", "Cosmos3DistilledModularPipeline"}
+                and task == "text_to_image"):
+            # The shared video capability recommends 189 frames, but both
+            # still-image encoders and decoders require exactly one.
+            defaults["num_frames"] = 1
+        if profile.model_type == "HeliosPyramidDistilledModularPipeline":
+            # This denoiser consumes three stage counts, not the scalar step count.
+            for stage in (1, 2, 3):
+                defaults[f"pyramid_stage_{stage}_steps"] = capability["recommendedSteps"]
         if profile.id == "cosmos3-super-text-to-image:official-modular-workflow" and "prompt" in node["params"]:
             from pathlib import Path
             caption = (Path(__file__).resolve().parents[1] / "data/cosmos3-super-t2i-publisher-caption.v1.json").read_text(encoding="utf-8")

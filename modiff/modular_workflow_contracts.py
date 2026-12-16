@@ -182,9 +182,16 @@ PINNED_MODULAR_REPOSITORY_WORKFLOW_LIMITS = {
     ("Cosmos3OmniModularPipeline", COSMOS3_SUPER_T2I_REPOSITORY): frozenset({"text2image"}),
 }
 
-# The publisher's Super index points every executable component at this same
-# immutable checkpoint. Its outer classes and loading descriptors are part of
-# the artifact contract, rather than permission to fetch another Omni model.
+# The Nano and original Super indexes declare the same five component types.
+# Each descriptor must point back to its own checkpoint and reviewed revision.
+_COSMOS3_OMNI_COMPONENT_SOURCES = {
+    "text_tokenizer": ("transformers", "Qwen2TokenizerFast"),
+    "vae": ("diffusers", "AutoencoderKLWan"),
+    "transformer": ("diffusers", "Cosmos3OmniTransformer"),
+    "scheduler": ("diffusers", "UniPCMultistepScheduler"),
+    "sound_tokenizer": ("diffusers", "Cosmos3AVAEAudioTokenizer"),
+}
+
 PINNED_MODULAR_REPOSITORY_COMPONENT_SOURCES = {
     'black-forest-labs/flux-3-image-klein': {
         'text_encoder': ('transformers', 'Qwen3VLForConditionalGeneration'),
@@ -198,13 +205,8 @@ PINNED_MODULAR_REPOSITORY_COMPONENT_SOURCES = {
         'transformer': ('diffusers', 'Flux3Transformer2DModel'),
         'vae': ('diffusers', 'AutoencoderKLFlux2'),
     },
-    COSMOS3_SUPER_T2I_REPOSITORY: {
-        "text_tokenizer": ("transformers", "Qwen2TokenizerFast"),
-        "vae": ("diffusers", "AutoencoderKLWan"),
-        "transformer": ("diffusers", "Cosmos3OmniTransformer"),
-        "scheduler": ("diffusers", "UniPCMultistepScheduler"),
-        "sound_tokenizer": ("diffusers", "Cosmos3AVAEAudioTokenizer"),
-    },
+    COSMOS3_NANO_REPOSITORY: dict(_COSMOS3_OMNI_COMPONENT_SOURCES),
+    COSMOS3_SUPER_T2I_REPOSITORY: dict(_COSMOS3_OMNI_COMPONENT_SOURCES),
 }
 
 
@@ -317,6 +319,9 @@ PINNED_MODULAR_REPOSITORY_COMPONENT_TYPES = {
     # The official Cosmos 3 indexes serialize the concrete fast tokenizer,
     # while the pinned Modular blocks deliberately request AutoTokenizer.
     # Keep that factory-to-concrete compatibility exact and repository scoped.
+    COSMOS3_NANO_REPOSITORY: {
+        "text_tokenizer": ("transformers", "Qwen2TokenizerFast"),
+    },
     COSMOS3_DISTILLED_T2I_REPOSITORY: {
         "text_tokenizer": ("transformers", "Qwen2TokenizerFast"),
     },

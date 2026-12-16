@@ -71,6 +71,33 @@ def test_publisher_super_index_binds_exact_installed_component_signature(fault):
             assert result["transformer"][2]["pretrained_model_name_or_path"] == SUPER
 
 
+@pytest.mark.parametrize("fault", [None, "tokenizer", "repository", "revision"])
+def test_nano_index_requires_the_reviewed_concrete_tokenizer_and_local_components(fault):
+    # The two published indexes differ only in their five component owners.
+    raw = (Path(__file__).parent / "fixtures/cosmos3_super_t2i_modular_index.v1.json").read_bytes()
+    raw = raw.replace(SUPER.encode(), NANO.encode())
+    assert hashlib.sha256(raw).hexdigest() == "849634afcffb6958d8ed71e367a1d658b092c660e8ee97b65aa81458dbf54d33"
+    revision = catalog_repository_pin(NANO, model_type=PIPELINE)["revision"]
+    document = json.loads(raw)
+    tokenizer = document["text_tokenizer"]
+    if fault == "tokenizer":
+        tokenizer[1] = "T5TokenizerFast"
+        tokenizer[2]["type_hint"] = tokenizer[:2]
+    elif fault == "repository":
+        tokenizer[2]["pretrained_model_name_or_path"] = SUPER
+    elif fault == "revision":
+        tokenizer[2]["revision"] = "main"
+    with patch("modules.ModularDiffusers.loaders._load_reviewed_pipeline_index",
+               return_value=("modular_model_index.json", document)):
+        if fault:
+            with pytest.raises(ValueError):
+                _validate_reviewed_pipeline_index(PIPELINE, NANO, revision)
+        else:
+            name, result = _validate_reviewed_pipeline_index(PIPELINE, NANO, revision)
+            assert name == "modular_model_index.json"
+            assert result["text_tokenizer"][:2] == ["transformers", "Qwen2TokenizerFast"]
+
+
 def test_super_exact_inventory_keeps_the_thirty_weight_closure_without_qualification():
     pin = catalog_repository_pin(SUPER, model_type=PIPELINE)
     assert pin["revision"] == REVISION
