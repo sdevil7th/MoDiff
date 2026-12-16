@@ -1665,6 +1665,7 @@ def parameter_residency_candidate(candidate, hardware):
 @pytest.mark.parametrize('commit_gib,expected_mode', [(20, 'ssd_stream'), (5, None)])
 def test_windows_ssd_streaming_is_an_exact_auto_fallback(setup, monkeypatch, commit_gib, expected_mode):
     plan, candidate, hardware, _ = setup
+    monkeypatch.delenv('MODIFF_SSD_STREAM_RAM_CACHE_MIB', raising=False)
     gib = 1024**3
     profile = SimpleNamespace(id='test:qwen-stream', model_type='QwenImageModularPipeline',
         modes=('text_to_image',), loader_module='modules.ModularDiffusers', loader_action='ModelsLoader',
@@ -1712,10 +1713,35 @@ def test_windows_ssd_streaming_is_an_exact_auto_fallback(setup, monkeypatch, com
         assert result['loaders'][0]['settings']['weight_loading_mode'] == expected_mode
         assert result['requirements']['systemCommitBytes'] > result['requirements']['systemRamBytes']
         assert result['patches'] == [{'nodeId': 'load', 'field': 'weight_loading_mode', 'value': expected_mode}]
+        grant = result['loaders'][0]['ssdRamCacheBytes']
+        assert 0 < grant <= 4 * gib
+        with monkeypatch.context() as context:
+            context.setenv('MODIFF_SSD_STREAM_RAM_CACHE_MIB', '0')
+            uncached = plan(g)
+        assert uncached['loaders'][0]['ssdRamCacheBytes'] == 0
+        assert uncached['plannedGraphHash'] == result['plannedGraphHash']
+        for record in ('requirements', 'retainedRequirements'):
+            for field in ('systemRamBytes', 'systemCommitBytes'):
+                assert result[record][field] == uncached[record][field] + grant
+        hardware['systemMemory']['pageFileAvailableBytes'] = uncached['requirements']['systemCommitBytes']
+        tight = plan(g)
+        assert tight['canAutoRun'] and tight['loaders'][0]['ssdRamCacheBytes'] == 0
+        assert tight['patches'] == result['patches']
+        hardware['systemMemory']['pageFileAvailableBytes'] = commit_gib * gib
         hardware['systemMemory'].update(totalBytes=80 * gib, availableBytes=60 * gib)
         ordinary = plan(g)
         assert ordinary['canAutoRun'] and ordinary['patches'] == []
         assert ordinary['loaders'][0]['settings']['weight_loading_mode'] == 'cpu'
+        hardware.update(platform='linux', runtime={'hardware': {'devices': [{
+            'memory_kind': 'shared', 'type': 'cuda', 'shared_memory_free': 18 * gib, 'torch_vram_free': 16 * gib,
+        }]}})
+        hardware['accelerator'].update(backend='rocm', memoryKind='shared', freeBytes=2 * gib)
+        hardware['systemMemory'].update(availableBytes=20 * gib)
+        shared = plan(g)
+        assert shared['canAutoRun'] and shared['sharedMemory']
+        shared_grant = shared['loaders'][0]['ssdRamCacheBytes']
+        remaining = 20 * gib - sum(uncached['requirements'][k] for k in ('systemRamBytes', 'vramBytes'))
+        assert 0 < shared_grant <= remaining // 2
 
 
 @pytest.mark.parametrize('targets,unknown', [

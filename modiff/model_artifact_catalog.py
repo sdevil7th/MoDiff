@@ -14,6 +14,14 @@ COMMUNITY_DISPLAY_MIN_LIKES = 10
 IMMUTABLE_HUB_REVISION = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 
 
+def pipeline_layout_issue(repo: str) -> str | None:
+    """These pinned upstream files need component conversion before pipeline loading."""
+    if repo.casefold() in {"black-forest-labs/flux.1-dev-fp8", "black-forest-labs/flux.1-kontext-dev-nvfp4"}:
+        return (f"{repo} is a single checkpoint without a Diffusers model_index.json. "
+                "Choose the original pipeline and a supported offload mode.")
+    return None
+
+
 def read_model_artifact_catalog() -> dict[str, Any]:
     with CATALOG_PATH.open("r", encoding="utf-8") as handle:
         payload = json.load(handle)

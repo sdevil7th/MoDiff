@@ -1,5 +1,47 @@
 # Quantization Support Matrix
 
+## Select precision by component
+
+In **Pipeline Quantization Config V2**, choose a backend and only the
+components that should change. Connect its configuration to the execution
+recipe and the recipe to the matching pipeline loader. For example, select
+`transformer` with `bnb_4bit` and enter
+`{"text_encoder":{"backend":"bnb_8bit","excluded_modules":["pooler.dense"]},"vae":"none"}`
+in the component overrides. Only include module names that exist in the
+selected model. The text encoder uses the Transformers configuration class,
+the denoiser uses Diffusers, and the VAE keeps the pipeline precision.
+An omitted component keeps its original precision unless an override names
+it. Choose an already supported runtime for both methods. This mapping does
+not load two different checkpoints or change precision between sampling steps.
+
+Use **Model Setup → Runtime settings → Advanced → Stream weights from SSD**
+on eligible modular BF16 image workflows for [combined RAM and SSD
+backing](workflow-auto-memory.md#combined-ram-and-ssd-backing). This is a
+memory placement option independent of the quantization map. A quantized
+checkpoint does not inherit eligibility for dense weight streaming.
+
+## Install only the required files
+
+Use Model Manager for all Hub files. A missing GGUF file or base configuration
+stops execution before conversion. For the reviewed FLUX.1-schnell Q4_0 pair
+the size preview requests are
+
+```text
+GET /hf_download/plan?repo_id=city96/FLUX.1-schnell-gguf
+GET /hf_download/plan?repo_id=black-forest-labs/FLUX.1-schnell&prequantized_component=city96/FLUX.1-schnell-gguf
+```
+
+After reviewing any applicable model terms and sizes, submit the same
+parameters to `POST /hf_download`. The second request keeps both text encoders,
+both tokenizers, the scheduler, VAE and transformer configuration. It omits
+the replaced transformer weights and their shard index. An ordinary base install
+still selects the full pipeline. See the [Comfy component contracts](diffusers-december-2026.md)
+for the corresponding Z-Image and Qwen selections and the runtime restriction.
+
+The [Unsloth Qwen Image Layered inventory](https://huggingface.co/unsloth/Qwen-Image-Layered-GGUF/tree/4bb0a560b7a8fb190b10498992ea39af5a80ff04)
+uses the resolvable revision. Saved explicit revisions are preserved. Availability
+of a file on the Hub alone does not qualify it for pipeline assembly.
+
 In Studio, Qwen Image Layered's modular Expert 4-bit preset keeps the input,
 output, timestep and first image-modulation projections at BF16. The remaining
 eligible transformer and text-encoder weights use NF4 with single quantization.
@@ -52,8 +94,8 @@ turn that environment into a supported MoDiff runtime.
 | Model/artifact                                                                                      | Quantization            | Tier                                                     | App path and boundary                                                                                                                                                                                                                                            |
 | --------------------------------------------------------------------------------------------------- | ----------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `unsloth/Qwen-Image-2512-unsloth-bnb-4bit`                                                          | pre-quantized BnB 4-bit | Linux NVIDIA CUDA Auto declaration; Windows Auto refused | Studio Auto or Model Manager can request the immutable Hub snapshot. NVIDIA setup supplies `bitsandbytes`; the exact Qwen text-to-image profile admits this fallback. Other platforms remain blocked.                                                            |
-| `black-forest-labs/FLUX.1-dev-FP8`                                                                  | native FP8 artifact     | App-admitted on declared CUDA/ROCm paths                 | The exact FLUX Dev profiles admit the official immutable alternate and Auto can request it as the lower-memory artifact. Each platform/model recipe still requires a current live resource receipt.                                                              |
-| `black-forest-labs/FLUX.1-Kontext-dev-NVFP4`                                                        | native NVFP4 artifact   | App-admitted on NVIDIA Blackwell Linux                   | The exact Kontext edit/inpaint profiles admit the official immutable alternate. Preflight requires CUDA compute capability 10.0 or newer. It is not a generic FP4 fallback.                                                                                      |
+| `black-forest-labs/FLUX.1-dev-FP8`                                                                  | native FP8 artifact     | Single checkpoint only | The pinned repository has no Diffusers model_index.json. Auto skips it and the pipeline loader rejects it before loading. Use the original pipeline. |
+| `black-forest-labs/FLUX.1-Kontext-dev-NVFP4`                                                        | native NVFP4 artifact   | Single checkpoint only | The pinned repository has no Diffusers model_index.json. Auto skips it and the pipeline loader rejects it before loading. Use the original pipeline. |
 | official Qwen Image and Qwen Image Edit-family repositories                                         | on-load BnB 4-bit       | Expert contract on NVIDIA CUDA                           | Exact Qwen profiles expose only `bnb_4bit`, with reviewed component selection and offload policy. It is not Auto-defaulted where prior kernel failures are known.                                                                                                |
 | official FLUX Schnell, Dev, Krea, Depth, Canny, Redux, Kontext, Fill, and FLUX.2 Klein repositories | on-load BnB 4/8-bit     | Expert contract on NVIDIA CUDA                           | The NVIDIA application profile installs `bitsandbytes==0.50.0`. Exact model/mode profiles bound the choices; support is not inferred for arbitrary Diffusers pipelines.                                                                                          |
 | `city96/FLUX.1-schnell-gguf` / `flux1-schnell-Q4_0.gguf`                                            | GGUF Q4_0               | Expert exact-file contract; Linux ROCm canary passed     | Model Manager downloads the pinned 6,770,707,360-byte file; Setup installs the reviewed GGUF optional runtime; the component node verifies SHA-256, loads `FluxTransformer2DModel.from_single_file`, and assembles only the pinned FLUX.1-schnell bfloat16 base. |
@@ -209,9 +251,9 @@ an immutable discovery and review ledger, not an execution allowlist.
 | `LTXVideoPipeline`                 | `QuantStack/LTXV-13B-0.9.8-distilled-GGUF`   | GGUF 4-bit          | Community research                                      |
 | `AceStepAudioPipeline`             | `Serveurperso/ACE-Step-1.5-GGUF`             | GGUF 5-bit          | Popular unverified research                             |
 | `FluxSchnellPipeline`              | `city96/FLUX.1-schnell-gguf`                 | GGUF 4-bit          | Exact Q4_0 component contract; Linux ROCm canary passed |
-| `FluxDevPipeline`                  | `black-forest-labs/FLUX.1-dev-FP8`           | FP8                 | Official app-admitted alternate                         |
+| `FluxDevPipeline`                  | `black-forest-labs/FLUX.1-dev-FP8`           | FP8                 | Single checkpoint only, no full pipeline loader |
 | `FluxKreaPipeline`                 | `QuantStack/FLUX.1-Krea-dev-GGUF`            | GGUF 4-bit          | Popular unverified research                             |
-| `FluxKontextPipeline`              | `black-forest-labs/FLUX.1-Kontext-dev-NVFP4` | NVFP4 4-bit         | Official app-admitted Blackwell alternate               |
+| `FluxKontextPipeline`              | `black-forest-labs/FLUX.1-Kontext-dev-NVFP4` | NVFP4 4-bit         | Single checkpoint only, no full pipeline loader |
 | `FluxFillPipeline`                 | `YarvixPA/FLUX.1-Fill-dev-GGUF`              | GGUF 4-bit          | Popular unverified research                             |
 | `FluxDepthPipeline`                | `SporkySporkness/FLUX.1-Depth-dev-GGUF`      | GGUF 4-bit          | Community research                                      |
 | `FluxCannyPipeline`                | `SporkySporkness/FLUX.1-Canny-dev-GGUF`      | GGUF 4-bit          | Community research                                      |

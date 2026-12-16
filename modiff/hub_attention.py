@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import sys
 
-from modiff.attention_observation import HUB_PROCESSOR_BACKENDS
+from modiff.attention_observation import HUB_PROCESSOR_BACKENDS, scoped_attention_size_label
 
 
 _TARGETS = {"metal_flash_hub": ("darwin", "mps", "Metal"), "aiter_flash_hub": ("linux", "cuda", "AMD AITER")}
@@ -41,7 +41,8 @@ def availability(provider, device):
         validate_device(provider, device)
     except ValueError as exc:
         return {"available": False, "reason": str(exc)}
-    return {"available": True, "reason": "Active Hub kernel for SD 1.5, FP16, 512 × 512 text to image."}
+    sizes = scoped_attention_size_label(provider)
+    return {"available": True, "reason": f"Active Hub kernel for SD 1.5 FP16 text to image at {sizes}."}
 
 
 def _flash_attention(operation, provider, query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, **kwargs):

@@ -440,6 +440,43 @@ accelerator and Windows commit requirements. Execution rechecks current memory
 and source integrity. Cache reuse preserves the placement identity and still
 requires enough headroom for subsequent SSD reads.
 
+#### Combined RAM and SSD backing
+
+The three eligible modular image recipes can use RAM and SSD together for
+the same denoiser. The choice follows the existing **Stream weights from
+SSD** control in Model Setup. Auto first checks whether the complete workflow
+can run with ordinary streaming. Only after admission may it reserve spare
+RAM for repeated reads. Insufficient space for the optional cache leaves the
+original streaming strategy intact. Insufficient space for the required
+working sets still blocks the run.
+
+The allocation is limited to half the remaining host memory, half the
+remaining Windows commit where applicable, half the denoiser and a default
+ceiling of 4096 MiB. The smallest of these limits wins. On a shared GPU the
+host calculation already accounts for both working sets. There must also be
+free GPU headroom after its reserve. Multiple streaming loaders share the
+allowance. Custom nodes, deferred inputs, scheduled releases and projected
+cache reclamation cannot fund new cache allocations in an Auto plan.
+For a smaller ceiling set `MODIFF_SSD_STREAM_RAM_CACHE_MIB` before starting
+MoDiff. The allowed range is 0 through 65536 MiB. Zero requests pure SSD reads.
+
+The loader checks live memory again on dispatch. It copies whole tensors
+into independent CPU storage, prioritizing small complete shards. Accelerate
+gets each tensor from either that storage or the original safetensors file
+and places the active weights on the execution device. The text encoder
+continues to stream and the decoder keeps its original placement. Reusing
+the loaded denoiser reuses its RAM backing until the last owner releases it.
+An operator who sets a lower ceiling cannot reuse an owner above that ceiling.
+Standalone readers do not acquire this cache.
+
+The Auto plan reports the loader allowance as `ssdRamCacheBytes`. Run details
+record the denoiser's `placement` under `runtimePreparation.streamedWeights`
+by loader ID. `plannedRamBytes` is the original Auto grant (null for Expert),
+`cacheLimitBytes` the limit after live checks, and `ramBytes` and `diskBytes`
+the actual backing sizes. The corresponding tensor counts identify how many
+weights use each source. File-backed bytes can be served by the OS page
+cache, so they do not measure physical disk traffic or predict a speedup.
+
 Implementation uses the [Accelerate large-model placement APIs](https://huggingface.co/docs/accelerate/package_reference/big_modeling).
 
 Native image disk LoRAs require private reviewed component targets matching the

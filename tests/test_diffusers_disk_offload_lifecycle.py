@@ -636,8 +636,9 @@ def test_shutdown_cancellation_drains_owned_cleanup_before_executor_shutdown(dis
 def test_shutdown_preserves_delayed_shielded_control_builders_without_accelerator_probes(graph_runtime, monkeypatch, route):
     server, _, _, _, _ = graph_runtime
     if route == 'runtime_status':
-        # This successful cached status assumes PyAV was seen before cleanup.
+        # Warm both required codecs explicitly, independent of prior test order.
         assert server._package_status('av')['available']
+        assert server._package_status('cv2', 'opencv-python')['available']
     builder_started, builder_finish = threading.Event(), threading.Event()
     cleanup_started, cleanup_finish = threading.Event(), threading.Event()
     hardware = {'system': {'ram_total': 64 * 1024**3}, 'devices': []}

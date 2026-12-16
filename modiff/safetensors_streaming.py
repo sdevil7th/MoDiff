@@ -1,7 +1,10 @@
 """Reviewed, read-only placement of dense checkpoints directly from Hub shards."""
 from __future__ import annotations
 
+import os
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from modiff.artifact_weight_memory import _loading_json_file, _snapshot_file
@@ -9,6 +12,8 @@ from modiff.artifact_weight_memory import _loading_json_file, _snapshot_file
 
 SSD_STREAM = "ssd_stream"
 GIB = 1024**3
+_MIB = 1024**2
+_CACHE_PLAN = ContextVar("streaming_ram_cache_bytes", default=None)
 
 # Each class has a forward entry point that can use Accelerate's layer hooks.
 # Other architectures need an explicit review before joining this path.
@@ -34,7 +39,60 @@ def supports_streaming_profile(model_type, repository, workflow_id, dtype):
             and repository in STREAMABLE_PROFILES.get(model_type, ()))
 
 
-def require_streaming_capacity(budget, device):
+@contextmanager
+def streaming_cache_scope(plan, node_id):
+    """A dispatch plan can only reduce the cache allowed by the live check."""
+    limit = None
+    if plan is not None:
+        limit = 0
+        if plan.get("canAutoRun") is True:
+            owner = next((item for item in plan.get("loaders", ()) if item.get("nodeId") == node_id), {})
+            proposed = owner.get("ssdRamCacheBytes")
+            if type(proposed) is int and proposed >= 0:
+                limit = proposed
+    token = _CACHE_PLAN.set(limit)
+    try:
+        yield
+    finally:
+        _CACHE_PLAN.reset(token)
+
+
+def planned_cache_bytes():
+    return _CACHE_PLAN.get()
+
+
+def streaming_cache_limit(payload_bytes):
+    """Cache only part of the repeated denoiser, never the one-shot text encoder."""
+    raw = os.environ.get("MODIFF_SSD_STREAM_RAM_CACHE_MIB", "4096")
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 5 or int(raw) > 65536:
+        raise ValueError("MODIFF_SSD_STREAM_RAM_CACHE_MIB must be an integer between 0 and 65536.")
+    if type(payload_bytes) is not int or payload_bytes <= 0:
+        return 0
+    return min(int(raw) * _MIB, payload_bytes // 2)
+
+
+def spare_cache_bytes(budget, available, limit, *, shared=False):
+    """Spend at most half the measured spare RAM and Windows commit, rounded down."""
+    if not limit:
+        return 0
+    spare = []
+    for key in ("systemRamBytes", "vramBytes", "systemCommitBytes"):
+        if key == "systemCommitBytes" and key not in available:
+            continue
+        free = available.get(key)
+        required = budget.get(key)
+        # The shared GPU planner normalizes accessible bytes to a float.
+        if key == "vramBytes" and type(free) is float and free.is_integer():
+            free = int(free)
+        if type(free) is not int or type(required) is not int or required <= 0 or free <= required:
+            return 0
+        if key == "vramBytes":
+            continue
+        spare.append(free - required - (budget["vramBytes"] if shared and key == "systemRamBytes" else 0))
+    return max(0, min(limit, min(spare) // 2)) // _MIB * _MIB
+
+
+def require_streaming_capacity(budget, device, *, cache_limit=0):
     """Recheck live resources before constructing or reusing a streaming owner."""
     import torch
 
@@ -64,6 +122,10 @@ def require_streaming_capacity(budget, device):
     for key, free in available.items():
         if type(free) is not int or free < requirements[key]:
             raise ValueError(f"SSD streaming needs {requirements[key]} bytes of {key}, {free} available.")
+    planned = planned_cache_bytes()
+    if planned is not None:
+        cache_limit = min(cache_limit, planned)
+    return spare_cache_bytes(requirements, available, cache_limit)
 
 
 def streaming_weight_budget(census):
@@ -147,7 +209,36 @@ def _shard_index(snapshot, subfolder):
     return weights, paths
 
 
-def load_streamed_component(snapshot, subfolder, cls, library, dtype, device):
+def _cache_transformer_weights(index, params, limit):
+    """Build disjoint sources for Accelerate, favoring fully cached shards."""
+    from safetensors import safe_open
+
+    groups = defaultdict(list)
+    for name, record in index.items():
+        groups[record["safetensors_file"]].append(name)
+    cached = {}
+    remaining = limit
+    for filename, names in sorted(groups.items(), key=lambda pair: sum(params[n].nbytes for n in pair[1])):
+        if not remaining:
+            break
+        with safe_open(filename, framework="pt", device="cpu") as shard:
+            for name in names:
+                size = params[name].nbytes
+                if not 0 < size <= remaining:
+                    continue
+                weight = shard.get_tensor(index[name]["weight_name"])
+                if weight.dtype != params[name].dtype or weight.shape != params[name].shape:
+                    raise ValueError("The cached SSD weight changed after verification.")
+                # Keep independent storage. A view would retain a mapping of the
+                # entire source shard and violate the Windows commit budget.
+                cached[name] = weight.clone()
+                del weight
+                del index[name]
+                remaining -= size
+    return cached
+
+
+def load_streamed_component(snapshot, subfolder, cls, library, dtype, device, *, cpu_cache_bytes=0):
     """Create a single hook-owned component without materializing all its weights."""
     import torch
     from accelerate import dispatch_model, init_empty_weights
@@ -155,6 +246,10 @@ def load_streamed_component(snapshot, subfolder, cls, library, dtype, device):
 
     if (library, cls.__name__) not in STREAMABLE_CLASSES or dtype is not torch.bfloat16:
         raise ValueError("This class or precision has no reviewed SSD-streaming loader.")
+    if type(cpu_cache_bytes) is not int or cpu_cache_bytes < 0 or (
+        cpu_cache_bytes and (library != "diffusers" or subfolder != "transformer")
+    ):
+        raise ValueError("RAM caching is restricted to a reviewed streamed denoiser.")
     if (getattr(cls, "_keep_in_fp32_modules", None) or getattr(cls, "_keep_in_fp32_modules_strict", None)
             or getattr(cls, "_dtype_plan", None)):
         raise ValueError("SSD streaming requires components without per-layer precision overrides.")
@@ -222,8 +317,20 @@ def load_streamed_component(snapshot, subfolder, cls, library, dtype, device):
                 tensor = shard.get_slice(name)
                 if tuple(tensor.get_shape()) != tuple(shape) or tensor.get_dtype() != "BF16":
                     raise ValueError("SSD-streamed tensor shape or precision differs from its declaration.")
+    total_bytes = sum(p.nbytes for p in params.values())
+    limit = min(cpu_cache_bytes, total_bytes // 2)
+    cached = _cache_transformer_weights(resolved_index, params, limit) if limit else {}
+    # Every leaf still uses the same Accelerate onload/offload hook. The
+    # in-memory state dict supplies hot tensors, the original index the rest.
     dispatch_model(model.eval(), device_map={"": "disk"}, main_device=str(device),
-                   offload_index=resolved_index, skip_keys=getattr(model, "_skip_keys_device_placement", None))
+                   state_dict=cached or None, offload_index=resolved_index,
+                   skip_keys=getattr(model, "_skip_keys_device_placement", None))
+    ram_bytes = sum(t.nbytes for t in cached.values())
+    model._modiff_stream_placement = {
+        "cacheLimitBytes": limit, "plannedRamBytes": planned_cache_bytes(),
+        "ramBytes": ram_bytes, "diskBytes": total_bytes - ram_bytes,
+        "ramTensorCount": len(cached), "diskTensorCount": len(resolved_index),
+    }
     model._modiff_ssd_streamed = True
     return model
 

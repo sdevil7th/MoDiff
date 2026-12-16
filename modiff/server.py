@@ -1308,6 +1308,19 @@ def studio_download_files_for_repo(repo_id):
     return list(next(iter(normalized), ())) or reviewed_repository_download_files(repo_id)
 
 
+def _reviewed_download_request(repo_id, revision, files, prequantized_component):
+    """Keep Model Manager's size preview and write request on the same reviewed selection."""
+    from modiff.comfy_quantization import reviewed_download_selection
+    from modiff.joint_av_artifacts import reviewed_joint_av_download_selection
+
+    selection = reviewed_download_selection(repo_id, revision, files, prequantized_component=prequantized_component)
+    if selection is None:
+        selection = reviewed_joint_av_download_selection(repo_id, revision, files)
+    if selection is not None:
+        return selection["revision"], sorted(selection["downloadFiles"])
+    return revision, files or studio_download_files_for_repo(repo_id)
+
+
 class WebServer(CustomExtensionAPI, ServiceAPI):
     def __init__(
         self,
@@ -11319,10 +11332,22 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                             if decode_plan and id == decode_plan["decodeId"]:
                                 from modiff.material_decode_recovery import restored_decoder_node
                                 node = restored_decoder_node(self, node, decode_plan)
-                            if getattr(graph, "overrides", None):
-                                self.execute_node(id, node, sid, param_overrides=graph.overrides)
-                            else:
-                                self.execute_node(id, node, sid)
+                            from modiff.safetensors_streaming import streaming_cache_scope
+                            with streaming_cache_scope(workflow_auto_plan, id):
+                                if getattr(graph, "overrides", None):
+                                    self.execute_node(id, node, sid, param_overrides=graph.overrides)
+                                else:
+                                    self.execute_node(id, node, sid)
+                            if node["module"] == "modules.ModularDiffusers" and node["action"] == "ModelsLoader":
+                                # Capture before Auto releases an owner and its loader diagnostics.
+                                diagnostics = getattr(self.node_cache.get(id), "_loader_diagnostics", None) or {}
+                                placement = diagnostics.get("weight_loading", {}).get("placement")
+                                if placement:
+                                    if runtime_preparation is None:
+                                        runtime_preparation = {}
+                                    runtime_preparation.setdefault("streamedWeights", {})[id] = dict(placement)
+                                    if self.current_task:
+                                        self.current_task["runtimePreparation"] = runtime_preparation
                             if node_execution_phase(node["module"], node["action"]) == "denoising":
                                 cached_generation |= getattr(self.node_cache.get(id), "_cache_reason", None) in {
                                     "unchanged_inputs", "usage_changed"
@@ -17462,13 +17487,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             {item.strip() for raw in requested_files for item in str(raw or "").split(",") if item.strip()}
         )
         try:
-            from modiff.joint_av_artifacts import reviewed_joint_av_download_selection
-            selection = reviewed_joint_av_download_selection(repo_id, revision, requested_files)
-            if selection is not None:
-                revision = selection['revision']
-                requested_files = sorted(selection['downloadFiles'])
-            elif not requested_files:
-                requested_files = studio_download_files_for_repo(repo_id)
+            revision, requested_files = _reviewed_download_request(
+                repo_id, revision, requested_files, query.get("prequantized_component"),
+            )
         except ValueError as error:
             return web.json_response(
                 {'error': str(error), 'code': 'invalid_reviewed_model_selection', 'retryable': False}, status=400,
@@ -17830,13 +17851,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             revision = catalog_revision(repo_id)
 
         try:
-            from modiff.joint_av_artifacts import reviewed_joint_av_download_selection
-            selection = reviewed_joint_av_download_selection(repo_id, revision, requested_files)
-            if selection is not None:
-                revision = selection['revision']
-                requested_files = sorted(selection['downloadFiles'])
-            elif not requested_files:
-                requested_files = studio_download_files_for_repo(repo_id)
+            revision, requested_files = _reviewed_download_request(
+                repo_id, revision, requested_files, payload.get("prequantized_component", query.get("prequantized_component")),
+            )
         except ValueError as error:
             return web.json_response(
                 {'error': str(error), 'code': 'invalid_reviewed_model_selection', 'retryable': False}, status=400,

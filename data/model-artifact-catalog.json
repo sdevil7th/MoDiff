@@ -10305,7 +10305,7 @@
       "artifacts": [
         {
           "repo": "unsloth/Qwen-Image-Layered-GGUF",
-          "revision": "762a51bed1f76aec1d8fc9546ca9f705454393fa",
+          "revision": "4bb0a560b7a8fb190b10498992ea39af5a80ff04",
           "license": "apache-2.0",
           "format": "gguf",
           "bits": 4,

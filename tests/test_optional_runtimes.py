@@ -23,6 +23,7 @@ from modiff.optional_runtimes import (
     DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID,
     DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID,
     DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID,
+    DIFFUSERS_COMFY_RUNTIME_PROFILE_ID,
     GALLERY_MEDIA_RUNTIME_PROFILE_ID,
     OPTIONAL_RUNTIME_PROFILES,
     TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
@@ -106,6 +107,17 @@ def _cpu_hardware():
 
 
 class OptionalRuntimeContractTests(unittest.TestCase):
+    def test_comfy_component_provider_stays_separate_until_qualified(self):
+        from modiff.optional_runtimes import OPTIONAL_RUNTIME_PROFILES
+        profile = OPTIONAL_RUNTIME_PROFILES[DIFFUSERS_COMFY_RUNTIME_PROFILE_ID]
+        self.assertEqual([p.requirement for p in profile.packages],
+                         ["diffusers==0.44.0.dev0", "comfy-kitchen==0.2.43"])
+        self.assertIn("ComfyQuantizationConfig", profile.required_diffusers_symbols)
+        self.assertEqual(profile.satisfies_profiles, ())
+        self.assertTrue(profile.artifact_locks)
+        for target in profile.target_contracts:
+            self.assertFalse(target.cutover_ready or target.activation_available or target.install_action_available)
+
     def test_qwen21_runtime_is_artifact_locked_and_platform_scoped(self):
         profile = OPTIONAL_RUNTIME_PROFILES[TRANSFORMERS_517_PEFT_RUNTIME_PROFILE_ID]
         versions = {package.distribution: package.version for package in profile.packages}
@@ -667,6 +679,7 @@ class OptionalRuntimePublicationTests(unittest.IsolatedAsyncioTestCase):
                     DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID,
                     DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID,
                     DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID,
+                    DIFFUSERS_COMFY_RUNTIME_PROFILE_ID,
                     GALLERY_MEDIA_RUNTIME_PROFILE_ID,
                     TRANSFORMERS_517_PEFT_RUNTIME_PROFILE_ID,
                     TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID,

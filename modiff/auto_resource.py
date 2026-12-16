@@ -43,6 +43,7 @@ from modiff.diffusers_profiles import (
 )
 from modiff.hardware import disk_snapshot, get_hardware_snapshot, system_memory_snapshot
 from modiff.model_artifact_catalog import (
+    pipeline_layout_issue,
     AUTO_TRUST_LEVELS,
     catalog_artifact,
     catalog_model,
@@ -1885,6 +1886,10 @@ def _apply_catalog_hardware_support(
             continue
         artifact = catalog_artifact(str(item.get("modelType") or ""), str(item.get("artifact") or ""))
         missing: list[str] = []
+        layout_issue = pipeline_layout_issue(str(item.get("artifact") or ""))
+        if layout_issue:
+            missing.append(layout_issue)
+            item["installTarget"] = None
         if artifact:
             supported_platforms = {str(value).lower() for value in artifact.get("supportedPlatforms") or []}
             supported_architectures = {str(value).lower() for value in artifact.get("supportedArchitectures") or []}

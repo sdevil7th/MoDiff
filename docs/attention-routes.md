@@ -26,10 +26,15 @@ External flash-attn, SageAttention, xFormers and other local Expert selections r
 ## Manual SD 1.5 attention
 
 Use the direct Stable Diffusion 1.5 text-to-image workflow with the catalogued
-`stable-diffusion-v1-5/stable-diffusion-v1-5` revision, 512 × 512, FP16 and a
-fully resident, original UNet. Use **Expert** with no offload, compilation,
+`stable-diffusion-v1-5/stable-diffusion-v1-5` revision, FP16 and a fully
+resident, original UNet. Set **Memory policy → Custom** with no offload, compilation,
 adapters, quantization, denoiser caching, channels-last or casting. Leave the
 attention component field blank or select just `unet`.
+
+All three providers support 512 × 512. On Apple Silicon, Metal 4-head slicing
+and Metal Flash also support 384 × 512. For 512 × 384, choose Metal Flash
+or **Automatic**. Four-head slicing distorted some landscape images during
+testing. Choose **Automatic** for other sizes.
 
 1. For either Hub choice, use **Setup → Extra feature packages → Optional runtimes → Show other runtimes**. Install and activate the matching profile and restart the worker. Metal slicing needs no install.
 2. Open **Attention → Choose exact provider** in the connected execution recipe. Select one of the providers below.

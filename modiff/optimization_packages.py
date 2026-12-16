@@ -1093,8 +1093,8 @@ def _catalog() -> dict[str, dict[str, Any]]:
             "platforms": ["macos", "linux"],
             "automaticEligible": False,
             "summary": (
-                "Choose Metal or AMD AITER attention manually for SD 1.5 text to image at 512 × 512 "
-                "with FP16 weights on the GPU and no adapters."
+                "For SD 1.5 text to image, choose Metal or AMD AITER at 512 × 512. Metal also supports "
+                "512 × 384 and 384 × 512. Both require FP16 weights on the GPU and no adapters."
             ),
             "documentation": "https://huggingface.co/docs/kernels/main/installation",
         },

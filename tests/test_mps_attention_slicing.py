@@ -102,9 +102,12 @@ def test_scoped_pipeline_not_overwritten_by_second_control():
         runtime.ApplyPipelineRuntimeConfig("override").execute(pipeline=Pipeline())
 
 
-@pytest.mark.parametrize("provider", sorted(HUB_PROCESSOR_BACKENDS))
 @pytest.mark.parametrize("observed", [True, False])
-def test_hub_selection_requires_real_adapter_confirmation(monkeypatch, provider, observed):
+@pytest.mark.parametrize(("provider", "size"), [
+    ("metal_flash_hub", (512, 512)), ("metal_flash_hub", (512, 384)),
+    ("metal_flash_hub", (384, 512)), ("aiter_flash_hub", (512, 512)),
+])
+def test_hub_selection_requires_real_adapter_confirmation(monkeypatch, provider, observed, size):
     from modiff import hub_attention
 
     pipe, task = Pipeline(), {"task_id": "adapter"}
@@ -120,7 +123,7 @@ def test_hub_selection_requires_real_adapter_confirmation(monkeypatch, provider,
 
     monkeypatch.setattr(hub_attention, "hub_attention", fake_adapter)
     with observe_node(task, "hub", SimpleNamespace(), "modules.DiffusersImage"):
-        with image.bounded_mps_unet_attention(pipe, pipe.unet.device, 512, 512):
+        with image.bounded_mps_unet_attention(pipe, pipe.unet.device, *size):
             sample_pipeline(pipe)
     if observed:
         assert task["attentionObservations"][0]["providers"] == [provider]
@@ -139,12 +142,13 @@ def test_sampling_without_the_attention_layer_is_not_reported():
 
 
 @pytest.mark.parametrize("failure", [False, True])
-def test_explicit_slices_restored_and_observed_only_after_successful_forward(failure):
+@pytest.mark.parametrize("size", [(512, 512), (384, 512)])
+def test_explicit_slices_restored_and_observed_only_after_successful_forward(failure, size):
     pipe, task, node = Pipeline(), {"task_id": "fresh"}, SimpleNamespace()
     original = pipe.unet.layer.processor
     with observe_node(task, "sample", node, "modules.DiffusersImage"):
         try:
-            with image.bounded_mps_unet_attention(pipe, "mps:0", 512, 512):
+            with image.bounded_mps_unet_attention(pipe, "mps:0", *size):
                 assert type(pipe.unet.layer.processor) is SlicedAttnProcessor
                 assert pipe.unet.layer.processor.slice_size == 4
                 assert pipe.unet.layer.upcast_attention
@@ -163,8 +167,37 @@ def test_explicit_slices_restored_and_observed_only_after_successful_forward(fai
             providers=[OPTION], status="observed", coverage="first_forward",
         )]
     pipe._modiff_runtime_config["attention"]["requested"] = "auto"
-    with image.bounded_mps_unet_attention(pipe, "mps:0", 512, 512):
+    with image.bounded_mps_unet_attention(pipe, "mps:0", *size):
         assert pipe.unet.layer.processor is original
+
+
+@pytest.mark.parametrize("size", [(512, 384), (384, 512)])
+def test_metal_shapes_do_not_expand_aiter_support(size):
+    pipe = Pipeline()
+    pipe.unet.device = "cuda:0"
+    pipe._modiff_runtime_config["attention"]["requested"] = "aiter_flash_hub"
+    with pytest.raises(ValueError, match="512 × 512") as exc:
+        with image.bounded_mps_unet_attention(pipe, "cuda:0", *size):
+            pytest.fail("An unreviewed AITER size reached sampling")
+    assert "384" not in str(exc.value)
+
+
+def test_four_head_landscape_refused_even_when_portrait_has_same_token_count():
+    pipe = Pipeline()
+    with pytest.raises(ValueError, match="384 × 512") as exc:
+        with image.bounded_mps_unet_attention(pipe, "mps", 512, 384):
+            pytest.fail("Distorted four-head landscape mode reached sampling")
+    assert "512 × 384" not in str(exc.value)
+
+
+@pytest.mark.parametrize("provider", [OPTION, "metal_flash_hub"])
+@pytest.mark.parametrize("size", [(384, 384), (448, 512), (512, 768)])
+def test_unreviewed_metal_size_refuses_before_sampling(provider, size):
+    pipe = Pipeline()
+    pipe._modiff_runtime_config["attention"]["requested"] = provider
+    with pytest.raises(ValueError, match="384 × 512"):
+        with image.bounded_mps_unet_attention(pipe, "mps", *size):
+            pytest.fail("An unreviewed size reached sampling")
 
 
 @pytest.mark.parametrize("incompatible", [

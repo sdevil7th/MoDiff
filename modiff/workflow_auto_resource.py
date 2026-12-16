@@ -22,7 +22,9 @@ from modiff.auto_resource import READY_PROOF_STATUSES, build_auto_resource_plan,
 from modiff.artifact_weight_memory import native_cpu_parameter_phase, native_cpu_parameter_residency, native_disk_lora_loading_floor, native_gpu_parameter_residency, native_primary_cuda_parameter_owner, native_parameter_conversion_reserve
 from modiff.native_image_auto_placement import declared_image_owner
 from modiff.native_weight_loading import declared_cuda_weight_loaders, native_disk_lora_conversion_reserve, normalize_weight_loading_mode
-from modiff.safetensors_streaming import SSD_STREAM, streaming_weight_budget, supports_streaming_profile
+from modiff.safetensors_streaming import (
+    SSD_STREAM, spare_cache_bytes, streaming_cache_limit, streaming_weight_budget, supports_streaming_profile,
+)
 from modiff.runtime_environment import diffusers_parallel_loading_enabled
 from modiff.diffusers_profiles import resolve_execution_profiles_for_loader
 from modiff.studio_execution_specs import studio_capability_definition
@@ -95,10 +97,12 @@ def _native_weight_loading_candidates(candidates, *, node, profile, repository, 
                 and (not control.get("sourceId") or selected == SSD_STREAM)):
             budget = streaming_weight_budget(reserve)
             if budget:
+                transformer = reserve["components"].get("transformer", {})
                 result.append({
                     **candidate, "id": candidate["id"] + "-ssd-stream",
                     "placementAlternativeOf": candidate.get("placementAlternativeOf") or candidate["id"],
                     "weight_loading_mode": SSD_STREAM,
+                    "streamedTransformerBytes": transformer.get("requestedPayloadBytes"),
                     "requirements": {**budget, "diskFreeBytes": 0},
                 })
         if selected == SSD_STREAM:
@@ -1399,9 +1403,12 @@ def _build_workflow_auto_plan(
                     if nodes[loader_id]["params"][field].get("sourceId"):
                         raise ValueError(f"Connected {field} must select the planned value {settings[key]}.")
                     patches.append({"nodeId": loader_id, "field": field, "value": settings[key]})
+            cache = {}
+            if candidate.get("weight_loading_mode") == SSD_STREAM:
+                cache["ssdRamCacheBytes"] = streaming_cache_limit(candidate.get("streamedTransformerBytes"))
             planned.append({"nodeId": loader_id, "modelType": profile.model_type, "mode": mode, "repository": repo,
                             "candidateId": candidate["id"], "proofStatus": candidate["proof"]["status"],
-                            "consumers": consumers, "requirements": requirements,
+                            "consumers": consumers, "requirements": requirements, **cache,
                             "capacityRequirements": capacity, "workingMemoryPolicy": working_policy,
                             **({"parameterResidencyRequirements": parameter_residency,
                                 "parameterResidencyPhase": parameter_phase} if parameter_residency else {}),
@@ -1817,6 +1824,28 @@ def _build_workflow_auto_plan(
         _placement_state['coldCpuBytes'] = sum(owner['requirements']['systemRamBytes'] for owner in planned)
         _placement_state['coldGpuBytes'] = sum(owner['requirements']['vramBytes'] for owner in planned)
         _placement_state['mayExplore'] = not custom_nodes and not preparation_nodes
+    # Only after admission, reserve spare physical RAM and Windows commit.
+    # Never rely on a projected release, replace a fitting recipe, or alter
+    # a graph field for this discardable optimization.
+    if streamed_owners:
+        cache_allowed = not (
+            issues or custom_nodes or preparation_nodes or use_schedule or requires_cache_preparation
+        )
+        for owner in planned:
+            if owner["nodeId"] not in streamed_owners:
+                continue
+            extra = 0
+            if cache_allowed:
+                spare = spare_cache_bytes(demand, available, owner["ssdRamCacheBytes"])
+                extra = spare // len(streamed_owners)
+            owner["ssdRamCacheBytes"] = extra
+            owner["requirements"] = dict(owner["requirements"])
+            for key in ("systemRamBytes", "systemCommitBytes"):
+                if key in total:
+                    total[key] += extra
+                    retained_total[key] += extra
+                if key in owner["requirements"]:
+                    owner["requirements"][key] += extra
     # The hash must describe exactly the patches returned to the client. Any
     # deferred supplier postpones all mutations until dispatch-time replanning.
     patches = patches if not issues and not preparation_nodes else []

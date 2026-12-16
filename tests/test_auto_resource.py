@@ -1538,7 +1538,7 @@ class AutoResourcePlanTests(unittest.TestCase):
         self.assertEqual(selected["generation"]["guidanceScale"], 0.0)
         self.assertIn(selected["proof"]["status"], READY_PROOF_STATUSES)
 
-    def test_flux_dev_on_16gb_targets_quantized_artifact_for_install(self):
+    def test_flux_dev_on_16gb_does_not_install_a_single_file_as_a_pipeline(self):
         plan = self._plan(
             {"form": {"modelType": "FluxDevPipeline", "mode": "text_to_image"}},
             runtime=self._runtime(vram_gib=16, free_gib=14),
@@ -1547,10 +1547,11 @@ class AutoResourcePlanTests(unittest.TestCase):
         )
 
         self.assertEqual(plan["status"], "needs_setup")
-        candidate = next(item for item in plan["candidates"] if item["modelType"] == "FluxDevPipeline")
-        self.assertEqual(candidate["resolvedArtifact"], FLUX_DEV_FP8_REPO)
-        self.assertEqual(candidate["installTarget"]["repo"], FLUX_DEV_FP8_REPO)
-        self.assertEqual(candidate["installTarget"]["actionLabel"], "Install quantized artifact")
+        candidate = next(item for item in plan["candidates"] if item["resolvedArtifact"] == FLUX_DEV_FP8_REPO)
+        self.assertNotEqual((plan["selectedInstallTarget"] or {}).get("repo"), FLUX_DEV_FP8_REPO)
+        self.assertIsNone(candidate["installTarget"])
+        self.assertIn("model_index.json", candidate["skipReason"])
+        self.assertFalse(candidate["canAutoRun"])
         self.assertEqual(candidate["quantizationMode"], "none")
         self.assertEqual(candidate["loadedQuantization"], "fp8")
         self.assertEqual(candidate["artifactResolution"]["resolved"]["format"], "fp8")
@@ -1571,7 +1572,7 @@ class AutoResourcePlanTests(unittest.TestCase):
         self.assertEqual(candidate["healthBadge"], "Not suitable locally")
         self.assertIn("Blackwell", candidate["skipReason"])
 
-    def test_flux_kontext_nvfp4_can_be_offered_on_blackwell_linux(self):
+    def test_flux_kontext_nvfp4_requires_a_pipeline_layout_even_on_blackwell_linux(self):
         plan = self._plan(
             {"form": {"modelType": "FluxKontextPipeline", "mode": "edit_image"}},
             runtime=self._runtime(vram_gib=16, free_gib=14),
@@ -1585,7 +1586,10 @@ class AutoResourcePlanTests(unittest.TestCase):
             ),
         )
 
-        self.assertEqual(plan["selectedInstallTarget"]["repo"], FLUX_KONTEXT_NVFP4_REPO)
+        self.assertIsNone(plan["selectedInstallTarget"])
+        candidate = next(item for item in plan["candidates"] if item["resolvedArtifact"] == FLUX_KONTEXT_NVFP4_REPO)
+        self.assertIn("model_index.json", candidate["skipReason"])
+        self.assertFalse(candidate["canAutoRun"])
 
     def test_flux_krea_does_not_runtime_quantize_in_auto(self):
         plan = self._plan(

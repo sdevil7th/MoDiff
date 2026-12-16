@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 from modiff.attention_observation import (
-    HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS, record_attention_processor, sample_pipeline,
+    HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS, SCOPED_ATTENTION_SIZES,
+    record_attention_processor, sample_pipeline, scoped_attention_size_label,
 )
 from modiff.NodeBase import NodeBase
 from modules.DiffusersImage.captions import caption_guide, scene_with_regions
@@ -45,6 +46,7 @@ from modiff.diffusers_offload_modes import packed_transformer_disk_provider
 from modiff.diffusers_packed_disk import fp8_config, prepare_packed_transformer, supports_packed_disk
 from modiff.model_artifact_catalog import (
     IMMUTABLE_HUB_REVISION,
+    pipeline_layout_issue,
     catalog_artifact_file,
     catalog_repository_pin,
     catalog_revision,
@@ -4073,21 +4075,33 @@ def pipeline_class_from_name(name: str):
     return pipeline_class
 
 
-def quant_config_for(method: str, dtype: Any, modules_to_not_convert: list[str] | None = None):
+def quant_config_for(method: str, dtype: Any, modules_to_not_convert: list[str] | None = None,
+                     *, component: str | None = None):
+    """Build a fresh configuration in the library that owns the component."""
     excluded = list(dict.fromkeys(modules_to_not_convert or [])) or None
-    if method == "bnb_4bit":
-        from diffusers import BitsAndBytesConfig
-
+    encoder = component in {"text_encoder", "text_encoder_2", "text_encoder_3"}
+    if method in {"bnb_4bit", "bnb_8bit"}:
+        if encoder:
+            from transformers import BitsAndBytesConfig
+        else:
+            from diffusers import BitsAndBytesConfig
+        if method == "bnb_8bit":
+            return BitsAndBytesConfig(load_in_8bit=True, llm_int8_skip_modules=excluded)
         return BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_compute_dtype=dtype,
             llm_int8_skip_modules=excluded,
         )
-    if method == "bnb_8bit":
-        from diffusers import BitsAndBytesConfig
-
-        return BitsAndBytesConfig(load_in_8bit=True, llm_int8_skip_modules=excluded)
+    if encoder and method in {"quanto_float8", "quanto_int8"}:
+        from transformers import QuantoConfig
+        return QuantoConfig(weights=method.removeprefix("quanto_"), modules_to_not_convert=excluded)
+    if encoder and method.startswith("torchao_"):
+        from transformers import TorchAoConfig
+        config = quant_config_for(method, dtype, excluded)
+        if config is None:
+            return None
+        return TorchAoConfig(quant_type=config.quant_type, modules_to_not_convert=excluded)
     if method in {"quanto_float8", "torchao_float8"}:
         return fp8_config(method, excluded)
     if method == "quanto_int8":
@@ -4174,12 +4188,12 @@ def reviewed_flux_schnell_gguf_component(component: Any) -> Any:
 def build_pipeline_quantization_config(method: str, components: list[str], dtype: Any):
     if method == "none" or not components:
         return None
-    config = quant_config_for(method, dtype)
-    if config is None:
+    mapping = {name: quant_config_for(method, dtype, component=name) for name in components}
+    if any(config is None for config in mapping.values()):
         return None
     from diffusers.quantizers import PipelineQuantizationConfig
 
-    return PipelineQuantizationConfig(quant_mapping={component: config for component in components})
+    return PipelineQuantizationConfig(quant_mapping=mapping)
 
 
 def coerce_pipeline_quantization_config(quant_config: Any):
@@ -4580,7 +4594,8 @@ def _scoped_attention_error(provider):
     platform = "ROCm" if provider == "aiter_flash_hub" else "Apple Metal"
     return ValueError(
         f"This {platform} attention option requires the pinned SD 1.5 FP16 text-to-image model at "
-        "512 × 512, fully resident, with its original UNet and no adapters. Choose Automatic for other settings."
+        f"{scoped_attention_size_label(provider)}, fully resident, with its original UNet and no adapters. "
+        "Choose Automatic for other settings."
     )
 
 
@@ -4759,6 +4774,16 @@ class LoadPipeline(NodeBase):
         values["mode"] = requested_mode
         values["model_id"] = resolve_image_model_selection(adapter, values.get("model_id"))
         values["revision"] = resolve_image_pipeline_revision(values["model_id"], values.get("revision"))
+        if kwargs.get("prequantized_transformer") is not None and adapter.pipeline_class in (
+            "ZImagePipeline", "QwenImagePipeline",
+        ):
+            from modiff.comfy_quantization import check_base
+
+            check_base(
+                kwargs["prequantized_transformer"], pipeline_class=adapter.pipeline_class,
+                base_repo=repo_value(kwargs.get("model_id")) or values["model_id"]["value"],
+                base_revision=values["revision"],
+            )
         conditioning_selection, conditioning_revision = _loader_conditioning_selection(adapter, values)
         if adapter.conditioning_kind is not None:
             values["conditioning_kind"] = adapter.conditioning_kind
@@ -4939,6 +4964,8 @@ class LoadPipeline(NodeBase):
         model_selection = resolve_image_model_selection(adapter, kwargs.get("model_id"))
         model_id = repo_value(model_selection)
         model_source = model_selection["source"]
+        if model_source == "hub" and (issue := pipeline_layout_issue(model_id)):
+            raise ValueError(issue)
         dtype = str_to_dtype(kwargs.get("dtype") or "bfloat16")
         revision = resolve_image_pipeline_revision(model_selection, kwargs.get("revision"))
         conditioning_selection, conditioning_revision = _loader_conditioning_selection(adapter, kwargs)
@@ -4960,22 +4987,37 @@ class LoadPipeline(NodeBase):
             raise ValueError(f"{pipeline_class_name} evaluation supports unquantized weights with resident or model CPU offload.")
         prequantized_transformer = kwargs.get("prequantized_transformer")
         if prequantized_transformer is not None:
-            if (
-                pipeline_class_name != "FluxPipeline"
-                or requested_mode != "text_to_image"
+            unsupported_component_settings = (
+                requested_mode != "text_to_image"
                 or model_source != "hub"
-                or model_id != FLUX_SCHNELL_REPO
-                or revision != require_catalog_revision(FLUX_SCHNELL_REPO)
                 or conditioning_selection is not None
                 or quantization_mode != "none"
                 or quantized_components
                 or execution_recipe.get("quantization_config") is not None
                 or str(kwargs.get("dtype") or "bfloat16") != "bfloat16"
-            ):
-                raise ValueError(
-                    "The reviewed GGUF assembly supports only the pinned bfloat16 FLUX.1-schnell text-to-image base with no second quantizer."
+            )
+            if pipeline_class_name in ("ZImagePipeline", "QwenImagePipeline"):
+                from modiff.comfy_quantization import reviewed_component
+
+                if (unsupported_component_settings or repo_value(kwargs.get("model_id")) not in ("", model_id)
+                        or offload_mode not in (OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU)
+                        or recipe_offload not in (None, OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU)
+                        or any(execution_recipe.get(key) for key in ("layerwise_casting", "regional_compile"))
+                        or any(values.get("device_map") not in (None, "", "none") for values in (kwargs, execution_recipe))):
+                    raise ValueError(
+                        "Comfy components require the pinned BF16 text-to-image base, resident or model CPU offload, "
+                        "and no additional quantizer, compilation, casting or placement override."
+                    )
+                prequantized_transformer = reviewed_component(
+                    prequantized_transformer, pipeline_class=pipeline_class_name, base_repo=model_id, base_revision=revision,
                 )
-            prequantized_transformer = reviewed_flux_schnell_gguf_component(prequantized_transformer)
+            else:
+                if (unsupported_component_settings or pipeline_class_name != "FluxPipeline"
+                        or model_id != FLUX_SCHNELL_REPO or revision != require_catalog_revision(FLUX_SCHNELL_REPO)):
+                    raise ValueError(
+                        "The reviewed GGUF assembly supports only the pinned bfloat16 FLUX.1-schnell text-to-image base with no second quantizer."
+                    )
+                prequantized_transformer = reviewed_flux_schnell_gguf_component(prequantized_transformer)
         if model_id == QWEN_IMAGE_2512_PREQUANTIZED_REPO:
             quantization_mode = "none"
             quantized_components = []
@@ -5606,7 +5648,7 @@ def bounded_mps_unet_attention(pipeline, device, width, height):
     if explicit:
         devices = ("cuda", "cuda:0") if requested == "aiter_flash_hub" else ("mps", "mps:0")
         if (str(device) not in devices or str(getattr(unet, "device", None)) not in devices
-                or not standard_unet or scale != 8 or (width, height) != (512, 512)
+                or not standard_unet or scale != 8 or (width, height) not in SCOPED_ATTENTION_SIZES[requested]
                 or not _pinned_sd15(
                     getattr(pipeline, "_modiff_image_pipeline_class", None), getattr(pipeline, "_modiff_image_mode", None),
                     getattr(pipeline, "_modiff_image_source", None), getattr(pipeline, "_modiff_image_repo", None),

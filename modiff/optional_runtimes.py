@@ -27,6 +27,7 @@ DIFFUSERS_FLUX3_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1"
 DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID = "huggingface-diffusers-video-d0b9b1b"
 DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID = "huggingface-diffusers-h3-image-875373a"
 DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID = "huggingface-diffusers-ideogram46-7db8167"
+DIFFUSERS_COMFY_RUNTIME_PROFILE_ID = "huggingface-diffusers-comfy-7db8167-kitchen-0243"
 DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1-bitsandbytes-0.50.0"
 TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-peft-5.14.1-0.20.0"
 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0"
@@ -1969,6 +1970,34 @@ _DIFFUSERS_IDEOGRAM46_PROFILE = _diffusers_source_profile(
 )
 
 
+# A helper wheel is not a standalone model provider. Its presence beside a
+# different activated Diffusers build must never grant execution authority.
+_COMFY_SOURCE = _diffusers_source_profile(
+    DIFFUSERS_COMFY_RUNTIME_PROFILE_ID,
+    "Official Diffusers with Comfy Kitchen quantized components",
+    "diffusers-ideogram46-source-build.v1.json",
+    ("ZImagePipeline", "QwenImagePipeline"),
+    ("ZImageTransformer2DModel", "QwenImageTransformer2DModel", "ComfyQuantizationConfig"),
+    methods=(("__call__", ("prompt", "num_inference_steps", "generator")),),
+)
+_COMFY_KITCHEN = OptionalRuntimePackageContract(
+    distribution="comfy-kitchen", import_name="comfy_kitchen", version="0.2.43",
+    publisher="Comfy-Org", project_url="https://github.com/Comfy-Org/comfy-kitchen",
+    distribution_url="https://pypi.org/project/comfy-kitchen/0.2.43/",
+    license="Apache-2.0", role="runtime_dependency", required_symbols=(),
+)
+_DIFFUSERS_COMFY_PROFILE = replace(
+    _COMFY_SOURCE, packages=(*_COMFY_SOURCE.packages, _COMFY_KITCHEN),
+    artifact_locks=tuple({
+        "distribution": "comfy-kitchen", "version": "0.2.43",
+        "filename": "comfy_kitchen-0.2.43-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/fa/9b/eee4f475f865411820552de4905aa2baacd906de1f34410bd59825aabe54/comfy_kitchen-0.2.43-py3-none-any.whl",
+        "sha256": "946482a0496c4d13cdfaf2614b74ef6fab7d900f77d030e645f7277a965adc7d", "byteSize": 380194,
+        "platform": system, "pythonTag": tag, "machine": machine,
+    } for system, tag, machine in _OPTIONAL_RUNTIME_TARGETS),
+)
+
+
 OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyType(
     {
         _TRANSFORMERS_517_PEFT_PROFILE.id: _TRANSFORMERS_517_PEFT_PROFILE,
@@ -1986,6 +2015,7 @@ OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyTy
         _DIFFUSERS_VIDEO_PROFILE.id: _DIFFUSERS_VIDEO_PROFILE,
         _DIFFUSERS_H3_IMAGE_PROFILE.id: _DIFFUSERS_H3_IMAGE_PROFILE,
         _DIFFUSERS_IDEOGRAM46_PROFILE.id: _DIFFUSERS_IDEOGRAM46_PROFILE,
+        _DIFFUSERS_COMFY_PROFILE.id: _DIFFUSERS_COMFY_PROFILE,
     }
 )
 

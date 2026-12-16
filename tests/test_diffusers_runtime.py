@@ -4,6 +4,7 @@ import sys
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from modules import MODULE_MAP
@@ -122,13 +123,14 @@ class DiffusersRuntimeTests(unittest.TestCase):
                 calls["component"] = (path, kwargs)
                 return cls()
 
-        with tempfile.NamedTemporaryFile(suffix=".gguf") as artifact_file:
+        with tempfile.TemporaryDirectory() as cache:
             node = LoadPrequantizedDiffusersComponent("gguf-revision-probe")
             node.progress = lambda *args, **kwargs: None
             with (
                 patch("diffusers.FluxTransformer2DModel", FakeComponent),
                 patch("diffusers.GGUFQuantizationConfig", return_value=object()),
-                patch("huggingface_hub.hf_hub_download", return_value=artifact_file.name) as download,
+                patch("huggingface_hub.hf_hub_download", side_effect=AssertionError("network")) as download,
+                patch("utils.huggingface.exact_cached_snapshot_path", side_effect=[Path(cache), Path(cache)]) as lookup,
                 patch("modules.DiffusersRuntime.main.verify_cataloged_artifact_file"),
             ):
                 result = node.execute(
@@ -138,8 +140,13 @@ class DiffusersRuntimeTests(unittest.TestCase):
                     config_model="black-forest-labs/FLUX.1-schnell",
                 )
 
+        download.assert_not_called()
+        self.assertTrue(calls["component"][1]["local_files_only"])
+        self.assertEqual(calls["component"][1]["config"], cache)
+        self.assertEqual(lookup.call_args_list[1].args[2], "transformer/config.json")
+        self.assertEqual(lookup.call_args_list[1].args[1], calls["component"][1]["config_revision"])
         self.assertEqual(
-            download.call_args.kwargs["revision"],
+            lookup.call_args_list[0].args[1],
             "f495746ed9c5efcf4661f53ef05401dceadc17d2",
         )
         self.assertEqual(
@@ -151,6 +158,52 @@ class DiffusersRuntimeTests(unittest.TestCase):
             result["component"]._modiff_prequantized_component_contract["sha256"],
             "90a393d3a44bec691c707003f434fdde06064b870bb3c206eb7a4f109b25ff4e",
         )
+
+    def test_gguf_missing_cache_never_downloads_at_run(self):
+        node = LoadPrequantizedDiffusersComponent("gguf-cache")
+        request = dict(artifact={"source": "hub", "value": "city96/FLUX.1-schnell-gguf"},
+                       filename="flux1-schnell-Q4_0.gguf", component_class="FluxTransformer2DModel")
+        with (
+            patch("huggingface_hub.hf_hub_download", side_effect=AssertionError("network")),
+            patch("modules.DiffusersRuntime.main.verify_cataloged_artifact_file"),
+            patch("diffusers.GGUFQuantizationConfig", return_value=object()),
+            patch("diffusers.FluxTransformer2DModel.from_single_file", side_effect=AssertionError("loader")),
+        ):
+            for existing in ([], [Path("cached")]):
+                with patch("utils.huggingface.exact_cached_snapshot_path",
+                           side_effect=[*existing, FileNotFoundError("missing")]):
+                    with self.assertRaisesRegex(FileNotFoundError, "missing"):
+                        node.execute(**request)
+            with self.assertRaisesRegex(ValueError, "artifact revision"):
+                node.execute(**request, revision="a" * 40)
+
+    def test_real_quantization_classes_match_component_library(self):
+        import diffusers
+        import transformers
+        import torch
+        from modules.DiffusersImage.main import build_pipeline_quantization_config
+
+        for method, family in [("bnb_8bit", "BitsAndBytesConfig"), ("quanto_int8", "QuantoConfig"),
+                               ("quanto_float8", "QuantoConfig")]:
+            names = ["transformer", "text_encoder", "text_encoder_2"]
+            direct = build_pipeline_quantization_config(method, names, torch.bfloat16)
+            advanced, summary = build_quantization_config_v2(
+                backend=method, components=[*names, "vae"], dtype=torch.bfloat16,
+                component_overrides={"vae": "none"}, excluded_modules="proj_out",
+            )
+            self.assertNotIn("vae", summary)
+            for config in (direct, advanced):
+                self.assertIsNone(config._resolve_quant_config(is_diffusers=True, module_name="vae"))
+                for name in names:
+                    owner = diffusers if name == "transformer" else transformers
+                    item = config._resolve_quant_config(is_diffusers=owner is diffusers, module_name=name)
+                    self.assertIsInstance(item, getattr(owner, family))
+                    if config is advanced:
+                        attr = "llm_int8_skip_modules" if method == "bnb_8bit" else "modules_to_not_convert"
+                        self.assertEqual(getattr(item, attr), ["proj_out"])
+                    if owner is transformers and method.startswith("quanto"):
+                        self.assertEqual(item.weights, method.removeprefix("quanto_"))
+                self.assertIsNot(config.quant_mapping["text_encoder"], config.quant_mapping["text_encoder_2"])
 
     def test_runtime_nodes_are_registered(self):
         runtime = MODULE_MAP["modules.DiffusersRuntime"]
@@ -167,8 +220,8 @@ class DiffusersRuntimeTests(unittest.TestCase):
     def test_quantization_v2_builds_component_specific_configs_and_exclusions(self):
         calls = []
 
-        def fake_config(backend, dtype, excluded):
-            calls.append((backend, dtype, excluded))
+        def fake_config(backend, dtype, excluded, *, component):
+            calls.append((backend, dtype, excluded, component))
             return {"backend": backend, "excluded": excluded}
 
         with (
@@ -194,8 +247,8 @@ class DiffusersRuntimeTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                ("bnb_4bit", "bf16", ["proj_out", "norm_out"]),
-                ("quanto_float8", "bf16", ["final_layer_norm"]),
+                ("bnb_4bit", "bf16", ["proj_out", "norm_out"], "transformer"),
+                ("quanto_float8", "bf16", ["final_layer_norm"], "text_encoder"),
             ],
         )
         self.assertEqual(set(config.quant_mapping), {"transformer", "text_encoder"})
@@ -214,7 +267,7 @@ class DiffusersRuntimeTests(unittest.TestCase):
         with (
             patch(
                 "modules.DiffusersRuntime.main.quant_config_for",
-                side_effect=lambda backend, dtype, excluded: {"backend": backend, "dtype": dtype},
+                side_effect=lambda backend, dtype, excluded, *, component: {"backend": backend, "dtype": dtype},
             ),
             patch(
                 "diffusers.quantizers.PipelineQuantizationConfig",

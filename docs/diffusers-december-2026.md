@@ -11,7 +11,7 @@ MoDiff's ordinary installation pins Diffusers 0.43.0. There are 75 commits from 
 | HunyuanVideo musubi-tuner LoRA, FLUX.2 scale/shift remapping, Kolors PAG and safer weight loading | Existing adapter stage | Three upstream tensor-conversion tests passed for FLUX Control, FLUX.2 and HunyuanVideo, including the final-layer scale/shift halves. End-to-end checks with trained LoRAs and Kolors PAG remain open. Preserve existing adapter licenses and model identities. [HunyuanVideo](https://github.com/huggingface/diffusers/pull/15346) · [FLUX.2](https://github.com/huggingface/diffusers/pull/15276) · [Kolors](https://github.com/huggingface/diffusers/pull/15350) |
 | PAB, FasterCache and TaylorSeer cache contexts | Existing Runtime Settings | Upstream tests with small CogVideoX and Qwen components passed for all three caches. Qualify speed, memory and image quality per model and device. [Cache contexts](https://github.com/huggingface/diffusers/pull/14900) · [TaylorSeer](https://github.com/huggingface/diffusers/pull/15328) |
 | Group offload for wrapper tensors, disk buffer preservation and reuse of pinned transfer buffers | Existing offload controls | All eight upstream accelerator buffer-parity cases passed on Windows CUDA, covering leaf/block, memory/disk and streaming on/off. Wrapper subclasses and peak-memory improvements need separate checks. [Wrapper tensors](https://github.com/huggingface/diffusers/pull/15383) · [Buffers on disk](https://github.com/huggingface/diffusers/pull/15333) · [Pinned transfers](https://github.com/huggingface/diffusers/pull/15396) |
-| EntroPack, Comfy INT8 ConvRot and Comfy Kitchen INT8 attention | Quantization and attention settings | These need reviewed binary packages, compatible hardware, an appropriate checkpoint and a run that observes the actual provider. Ordinary setup does not install these packages. [EntroPack](https://github.com/huggingface/diffusers/pull/15385) · [ConvRot](https://github.com/huggingface/diffusers/pull/15209) · [INT8 attention](https://github.com/huggingface/diffusers/pull/15448) |
+| EntroPack, Comfy INT8 ConvRot and Comfy Kitchen INT8 attention | Quantization and attention settings | Two opt-in Comfy weight formats have a guarded component loader. INT8 attention and EntroPack still need their own integration and execution checks. Ordinary setup does not install these packages. [EntroPack](https://github.com/huggingface/diffusers/pull/15385) · [ConvRot](https://github.com/huggingface/diffusers/pull/15209) · [INT8 attention](https://github.com/huggingface/diffusers/pull/15448) |
 | Cosmos 3 tensor parallelism, conditional layers, mixed precision and distributed RNG | Model Setup and resource management | Multi-device execution needs placement and reproducibility checks on multiple compatible devices. [Cosmos parallelism](https://github.com/huggingface/diffusers/pull/15137) |
 | FLUX.2 crop/overlay, DiffusionGemma masks, Anima checkpoint keys, RoPE copies and ROCm SDPA | Existing pipelines | The FLUX.2 inpaint test pipeline passed with a local chat template for its small test tokenizer. A separate pixel comparison found zero differences from the reference composite and zero changes outside the mask. Check the remaining model and GPU fixes before promoting the base dependency. The SDPA fix targets gfx1100. [Overlay](https://github.com/huggingface/diffusers/pull/15186) · [ROCm](https://github.com/huggingface/diffusers/pull/15291) |
 
@@ -36,6 +36,54 @@ single-file converter. This path reads weights and has no graph importer.
 [Diffusers quantization guide](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/docs/source/en/quantization/comfy.md)
 and [converter registry](https://github.com/huggingface/diffusers/blob/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8/src/diffusers/loaders/single_file_model.py).
 
+The existing **Load Pre-quantized Diffusers Component** action can supply
+the **Pre-quantized Transformer** input on the image pipeline loader. This
+Expert path requires the activated, reviewed Diffusers provider with
+[Comfy Kitchen 0.2.43](https://pypi.org/project/comfy-kitchen/0.2.43/).
+The ordinary runtime and the Ideogram provider alone cannot execute it.
+**This provider is a qualification candidate.** Installation and activation
+are disabled in ordinary builds. Use the original base until the provider
+is available. The following instructions describe the candidate and its
+file selection for testing. Opening a workflow installs nothing.
+
+| Component file | Exact base and class | Selected files before cache reuse |
+| --- | --- | --- |
+| [Z-Image Turbo INT8 ConvRot](https://huggingface.co/Comfy-Org/Z-Image-Turbo/blob/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors) | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/tree/f332072aa78be7aecdf3ee76d5c247082da564a6) · `ZImageTransformer2DModel` · `ZImagePipeline` | One 6.20 GB component and 15 base files, 14.43 GB total |
+| [Qwen Image mixed FP8](https://huggingface.co/Comfy-Org/Qwen-Image/blob/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8mixed.safetensors) | [Qwen/Qwen-Image](https://huggingface.co/Qwen/Qwen-Image/tree/75e0b4be04f60ec59a75f475837eced720f823b6) · `QwenImageTransformer2DModel` · `QwenImagePipeline` | One 20.53 GB component and 17 base files, 37.38 GB total |
+
+Selecting the component repository in **Artifact** fills the relative
+filename, revision, architecture, configuration and compute dtype.
+Reopening a saved workflow preserves its fields. Use text-to-image,
+BF16 compute, the `transformer` configuration subfolder,
+default device placement and either resident weights or model CPU offload.
+For Qwen, select the original Qwen Image base explicitly. The 2512 release
+has a different checkpoint. Leave runtime quantization, layerwise casting
+and regional compilation off. File sizes above describe storage only.
+The selected base keeps the text encoder, tokenizer, VAE, scheduler,
+pipeline index and transformer configuration. It omits the original
+transformer weights and shard index.
+
+Model Manager plans the transformer and its base in two requests. For
+example, these read-only planning requests select Z-Image Turbo.
+
+```http
+GET /hf_download/plan?repo_id=Comfy-Org/Z-Image-Turbo
+GET /hf_download/plan?repo_id=Tongyi-MAI/Z-Image-Turbo&prequantized_component=Comfy-Org/Z-Image-Turbo
+```
+
+For Qwen, use `Comfy-Org/Qwen-Image` and `Qwen/Qwen-Image` respectively.
+To install after reviewing the space estimates, use the same parameters
+with `POST /hf_download` for each request. The `prequantized_component` parameter
+identifies the transformer replacing the base's original weights. Omitting
+it on a base request preserves the ordinary model selection.
+
+MoDiff verifies the exact repository, commit, relative filename, byte size
+and SHA-256 before conversion. It checks the loaded layer markers and the
+component identity again during assembly. The [component declarations](../modiff/comfy_quantization.py)
+contain the hashes. Offline tests exercise the loader boundary and assembly
+with small test doubles, including missing or changed metadata and files.
+Neither of the trained checkpoints has a qualified output from this path.
+
 In an isolated Windows evaluation with Comfy Kitchen 0.2.43 the upstream
 quantization suite passed 28 tests on the CUDA PyTorch build. In a separate
 CPU build, 24 passed and four NVFP4/MXFP8 cases failed on unsupported CPU
@@ -49,8 +97,7 @@ The [Ideogram Comfy distribution](https://huggingface.co/ideogram-ai/Ideogram-4.
 uses separate quantized diffusion and Qwen3-VL weights. The reviewed Diffusers
 converter registry lacks the Ideogram transformer. The publisher's separate
 [FP8 and NF4 variants](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev#model-zoo)
-also lack a supported Diffusers path. Keep the existing BF16 profile. Before
-exposing a quantized component on another profile, review its package and
-artifact pins, loader and base compatibility, layer placement, offload and
-reload, and compare a trained image with the baseline. No Comfy dependency
-is installed by the ordinary MoDiff setup.
+also lack a supported Diffusers path. Keep the existing BF16 profile.
+Before promoting either Comfy component to a default, test placement,
+offload and reload with the trained weights, then compare a generated image
+with its baseline. No Comfy dependency is installed by ordinary setup.

@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from modiff.NodeBase import NodeBase
-from modiff.attention_observation import HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS
+from modiff.attention_observation import (
+    HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS, scoped_attention_size_label,
+)
 from modiff.diffusers_offload_modes import packed_transformer_disk_provider, validate_disk_quantizers
 from modiff.runtime_compilation import cached_compilation_status, require_compilation
 from modiff.modular_runtime_policy import ROCM_BF16_VISION_MATH
@@ -317,7 +319,7 @@ def build_quantization_config_v2(
             raise TypeError(f"Override for {component} must be a backend string or object.")
         if component_backend == "none":
             continue
-        config = quant_config_for(component_backend, dtype, component_excluded)
+        config = quant_config_for(component_backend, dtype, component_excluded, component=component)
         if config is None:
             raise ValueError(f"Unsupported quantization backend {component_backend!r} for {component}.")
         quant_mapping[component] = config
@@ -1509,7 +1511,7 @@ def build_runtime_capabilities(
     attention = {
         MPS_SLICE_4: {
             "available": backend == "mps",
-            "reason": "Requires Apple Metal with resident SD 1.5 FP16 text to image at 512 × 512.",
+            "reason": f"Requires Apple Metal with resident SD 1.5 FP16 text to image at {scoped_attention_size_label(MPS_SLICE_4)}.",
         },
         **{name: availability(name, compile_device) for name in sorted(HUB_PROCESSOR_BACKENDS)},
         "native": {"available": True, "reason": "PyTorch SDPA fallback"},
@@ -2069,7 +2071,7 @@ class DiffusersComponentInventory(NodeBase):
 
 
 class LoadPrequantizedDiffusersComponent(NodeBase):
-    """Load a Diffusers-native or GGUF denoiser component without quantizing at runtime."""
+    """Load an existing GGUF or reviewed Comfy denoiser with its native Diffusers converter."""
 
     label = "Load Pre-quantized Diffusers Component"
     category = "Diffusers Runtime"
@@ -2080,9 +2082,10 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
             "display": "modelselect",
             "type": "string",
             "value": {"source": "hub", "value": "city96/FLUX.1-schnell-gguf"},
-            "fieldOptions": {"noValidation": True, "sources": ["hub", "local"]},
+            "fieldOptions": {"noValidation": True, "sources": ["hub", "local"], "suppressInitialFieldAction": True},
+            "onChange": "update_artifact",
         },
-        "filename": {"label": "GGUF Filename", "type": "string", "default": "flux1-schnell-Q4_0.gguf"},
+        "filename": {"label": "Artifact filename", "type": "string", "default": "flux1-schnell-Q4_0.gguf"},
         "revision": {
             "label": "Revision",
             "type": "string",
@@ -2094,6 +2097,7 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
             "options": [
                 "FluxTransformer2DModel",
                 "QwenImageTransformer2DModel",
+                "ZImageTransformer2DModel",
                 "WanTransformer3DModel",
                 "LTXVideoTransformer3DModel",
             ],
@@ -2123,13 +2127,44 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
         "quantization": {"label": "Quantization", "display": "output", "type": "string"},
     }
 
+    def update_artifact(self, values, ref):
+        """Populate immutable metadata only on an explicit choice, never during graph execution."""
+        from modiff.comfy_quantization import COMFY_COMPONENTS
+
+        if (ref.get("key") if isinstance(ref, dict) else ref) != "artifact":
+            return
+        selected = values.get("artifact")
+        if isinstance(selected, dict) and selected.get("source") != "hub":
+            return
+        declared = type(self).params
+        repo = _model_value(selected)
+        if repo in COMFY_COMPONENTS:
+            self.set_field_value(COMFY_COMPONENTS[repo].loader_fields())
+        elif repo == _model_value(declared["artifact"]["value"]):
+            for spec in COMFY_COMPONENTS.values():
+                if values.get("filename") == spec.filename:
+                    self.set_field_value({key: declared[key]["default"] for key in spec.loader_fields()})
+                    break
+
     def execute(self, **kwargs):
-        import diffusers
+        from modiff.comfy_quantization import COMFY_COMPONENTS, load_component
 
         artifact_selection = kwargs.get("artifact")
         artifact = _model_value(artifact_selection)
         filename = str(kwargs.get("filename") or "").strip()
         artifact_source = artifact_selection.get("source") if isinstance(artifact_selection, dict) else None
+        if artifact in COMFY_COMPONENTS:
+            if not isinstance(artifact_selection, (str, dict)) or artifact_source not in (None, "hub"):
+                raise ValueError("Choose the reviewed Comfy component from the Hub.")
+            self.progress(-1, phase="loading", message=f"Checking {COMFY_COMPONENTS[artifact].label} weights")
+            return load_component(
+                artifact, filename=filename, revision=kwargs.get("revision"),
+                component_class=kwargs.get("component_class"), config_model=kwargs.get("config_model"),
+                config_revision=kwargs.get("config_revision"), subfolder=kwargs.get("subfolder", "transformer"),
+                compute_dtype=kwargs.get("compute_dtype", "bfloat16"),
+            )
+        import diffusers
+
         artifact_pin = catalog_repository_pin(artifact) if artifact_source in {None, "hub"} else None
         file_contract = catalog_artifact_file(artifact, filename) if artifact_pin is not None else None
         if artifact_pin is not None and artifact_pin.get("format") == "gguf" and file_contract is None:
@@ -2140,6 +2175,8 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
             source=artifact_source,
         )
         class_name = str(kwargs.get("component_class") or "FluxTransformer2DModel")
+        if class_name == "ZImageTransformer2DModel":
+            raise ValueError("Choose the reviewed Comfy component for this architecture.")
         allowed = set(self.default_params["component_class"]["options"])
         if class_name not in allowed:
             raise ValueError(f"Unsupported component architecture {class_name!r}.")
@@ -2151,24 +2188,17 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
         if file_contract is not None and class_name != file_contract["componentClass"]:
             raise ValueError("The selected GGUF file does not match the reviewed component architecture.")
 
+        from utils.huggingface import exact_cached_snapshot_path
+
         source = Path(artifact).expanduser()
-        if source.is_file():
+        if artifact_source != "hub" and artifact_pin is None and source.is_file():
             resolved = source
         else:
             if not filename.lower().endswith(".gguf"):
                 raise ValueError("Hub GGUF artifacts require an explicit .gguf filename.")
-            from huggingface_hub import hf_hub_download
-            from modiff.config import CONFIG
-
-            resolved = Path(
-                hf_hub_download(
-                    repo_id=artifact,
-                    filename=filename,
-                    revision=revision,
-                    token=CONFIG.hf.get("token"),
-                    cache_dir=CONFIG.hf.get("cache_dir"),
-                )
-            )
+            if file_contract is not None and revision != artifact_pin["revision"]:
+                raise ValueError("The selected GGUF file requires its reviewed immutable artifact revision.")
+            resolved = exact_cached_snapshot_path(artifact, revision, filename) / filename
         if resolved.suffix.lower() != ".gguf":
             raise ValueError(f"Expected a GGUF artifact, got {resolved.name!r}.")
         if file_contract is not None:
@@ -2180,6 +2210,7 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
         load_kwargs: dict[str, Any] = {
             "quantization_config": GGUFQuantizationConfig(compute_dtype=dtype),
             "torch_dtype": dtype,
+            "local_files_only": True,
         }
         config_model = str(kwargs.get("config_model") or "").strip()
         subfolder = str(kwargs.get("subfolder") or "transformer").strip()
@@ -2193,12 +2224,15 @@ class LoadPrequantizedDiffusersComponent(NodeBase):
                 raise ValueError("The selected GGUF file requires its reviewed subfolder and compute dtype.")
             config_model = reviewed_config
         if config_model:
-            load_kwargs["config"] = config_model
             config_revision = resolve_model_revision(config_model, kwargs.get("config_revision"))
             if file_contract is not None and config_revision != file_contract["baseConfigRevision"]:
                 raise ValueError("The selected GGUF file requires its reviewed immutable base configuration revision.")
-            if config_revision:
+            if config_revision or not Path(config_model).is_dir():
+                marker = f"{subfolder}/config.json" if subfolder else "config.json"
+                load_kwargs["config"] = str(exact_cached_snapshot_path(config_model, config_revision, marker))
                 load_kwargs["config_revision"] = config_revision
+            else:
+                load_kwargs["config"] = config_model
             if subfolder:
                 load_kwargs["subfolder"] = subfolder
         self.progress(-1, phase="loading", message=f"Loading {class_name} GGUF artifact")

@@ -42,7 +42,7 @@ from modiff.diffusers_offload import (
     normalize_offload_mode,
     offload_mode_param,
 )
-from modiff.model_artifact_catalog import catalog_repository_pin, require_catalog_revision, resolve_model_revision
+from modiff.model_artifact_catalog import catalog_repository_pin, pipeline_layout_issue, require_catalog_revision, resolve_model_revision
 from modiff.modular_workflow_discovery import reviewed_modular_workflow_contract
 from modiff.modular_workflow_contracts import (
     HELIOS_MID_REPOSITORY,
@@ -1549,7 +1549,8 @@ def _cuda_weight_loading_census(snapshot, repository, revision):
 
 def _prepare_ssd_weight_loading(model_type, repository, revision, index_filename, workflow_id, controls):
     from modiff.safetensors_streaming import (
-        STREAMABLE_CLASSES, require_streaming_capacity, streaming_weight_budget, supports_streaming_profile,
+        STREAMABLE_CLASSES, require_streaming_capacity, streaming_cache_limit, streaming_weight_budget,
+        supports_streaming_profile,
     )
 
     device = controls.get('device')
@@ -1566,11 +1567,13 @@ def _prepare_ssd_weight_loading(model_type, repository, revision, index_filename
     budget = streaming_weight_budget(census)
     if budget is None:
         raise ValueError('SSD streaming requires complete, supported safetensors component metadata.')
-    require_streaming_capacity(budget, device)
     weighted = census['components']
+    limit = streaming_cache_limit(weighted.get('transformer', {}).get('requestedPayloadBytes'))
+    cache_bytes = require_streaming_capacity(budget, device, cache_limit=limit)
     streamed = {name for name, item in weighted.items()
                 if (item['loaderLibrary'], item['loaderClass']) in STREAMABLE_CLASSES}
     return {'snapshot': snapshot, 'repository': repository, 'revision': revision, 'device': device,
+            'cache_limit': limit, 'cache_bytes': cache_bytes,
             'weighted': weighted, 'streamed': streamed, 'resident': set(weighted) - streamed, 'budget': budget}
 
 
@@ -1919,6 +1922,7 @@ def load_components_strict(
                         component = load_streamed_component(
                             ssd_weight_loading['snapshot'], name, spec.type_hint, item['loaderLibrary'],
                             load_kwargs['torch_dtype'], ssd_weight_loading['device'],
+                            cpu_cache_bytes=ssd_weight_loading['cache_bytes'] if name == 'transformer' else 0,
                         )
                         component._diffusers_load_id = spec.load_id
                     else:
@@ -3153,6 +3157,7 @@ class ModelsLoader(NodeBase):
             kwargs['_reviewed_stream_identity'] = (
                 str(streaming['snapshot']),
                 tuple(sorted((name, item['layoutSha256']) for name, item in streaming['weighted'].items())),
+                streaming['cache_limit'],
             )
         elif kwargs.get('_reviewed_stream_identity') is not None:
             raise ValueError('SSD-streaming identity requires the corresponding weight-loading mode.')
@@ -3385,6 +3390,8 @@ class ModelsLoader(NodeBase):
         if selected_repository not in reviewed_repositories:
             raise ValueError(f"Registered Modular pipeline {model_type!r} requires reviewed repository selection.")
         reviewed_revision = require_catalog_revision(selected_repository, model_type=model_type)
+        if issue := pipeline_layout_issue(selected_repository):
+            raise ValueError(issue)
         if revision is not None and not isinstance(revision, str):
             raise ValueError("A built-in Modular Diffusers revision must be a string when provided.")
         selected_revision = str(revision or "").strip()
@@ -3984,7 +3991,7 @@ class ModelsLoader(NodeBase):
             )
             witness = (str(ssd_weight_loading['snapshot']), tuple(sorted(
                 (name, item['layoutSha256']) for name, item in ssd_weight_loading['weighted'].items()
-            )))
+            )), ssd_weight_loading['cache_limit'])
             if _reviewed_stream_identity not in (None, witness):
                 raise ValueError('SSD-streaming checkpoint changed after cache validation.')
             component_modes = {**component_modes, **dict.fromkeys(ssd_weight_loading['resident'], 'none')}
@@ -4114,6 +4121,15 @@ class ModelsLoader(NodeBase):
                     node_id=self.node_id,
                     runtime_policy=runtime_policy,
                 )
+                if ssd_weight_loading and comp_name == 'transformer':
+                    # The operator can lower the ceiling or request pure SSD.
+                    # Retained memory is already reflected in the live free
+                    # counters, so a warm owner need not pay its cold cost twice.
+                    comp_ids_to_reuse = [
+                        key for key in comp_ids_to_reuse
+                        if (placement := getattr(components.get_one(component_id=key), '_modiff_stream_placement', None))
+                        and placement['ramBytes'] <= ssd_weight_loading['cache_limit']
+                    ]
 
                 if not comp_ids_to_reuse:
                     components_to_reload.append(comp_name)
@@ -4198,6 +4214,8 @@ class ModelsLoader(NodeBase):
             )
         self.loader.update_components(**components_to_update)
 
+        if ssd_weight_loading:
+            self._loader_diagnostics['weight_loading']['placement'] = dict(self.loader.transformer._modiff_stream_placement)
         self._loader_diagnostics['runtime_policy'] = apply_modular_runtime_policy(
             self.loader, runtime_policy,
             owned_component_names=self._loader_diagnostics.get('components_loaded', ()),

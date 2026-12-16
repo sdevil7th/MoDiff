@@ -11,6 +11,19 @@ DENOISER_COMPONENT_NAMES = ('unet', 'transformer', 'transformer_2', 'prior')
 MPS_SLICE_4 = "mps_slice_4"
 HUB_PROCESSOR_BACKENDS = frozenset({"metal_flash_hub", "aiter_flash_hub"})
 SCOPED_ATTENTION_BACKENDS = (MPS_SLICE_4, *sorted(HUB_PROCESSOR_BACKENDS))
+SCOPED_ATTENTION_SIZES = {
+    # Landscape four-head slicing produced distorted frames on MPS even at
+    # the same token count as portrait. Never widen by pixel count alone.
+    MPS_SLICE_4: ((512, 512), (384, 512)),
+    "metal_flash_hub": ((512, 512), (512, 384), (384, 512)),
+    "aiter_flash_hub": ((512, 512),),
+}
+
+
+def scoped_attention_size_label(provider):
+    """Keep the displayed SD 1.5 dimensions aligned with the execution gate."""
+    sizes = [f"{w} × {h}" for w, h in SCOPED_ATTENTION_SIZES[provider]]
+    return sizes[0] if len(sizes) == 1 else ", ".join(sizes[:-1]) + " or " + sizes[-1]
 
 
 def record_attention_processor(provider):
