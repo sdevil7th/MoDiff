@@ -1018,6 +1018,43 @@ class DiffusersRuntimeTests(unittest.TestCase):
             ],
         )
 
+    def test_automatic_compile_uses_unet_and_skips_empty_model_mixin(self):
+        pipeline = FakePipeline()
+        pipeline.transformer._repeated_blocks = []
+        pipeline.unet = FakeAttentionComponent()
+        pipeline.unet._repeated_blocks = ["BasicTransformerBlock"]
+        with patch("modules.DiffusersRuntime.main.require_compilation") as probe:
+            result = apply_execution_recipe_to_pipeline(pipeline, {
+                "device": "cuda:0", "regional_compile": True, "compile_components": "",
+            })
+        probe.assert_called_once_with(device="cuda:0", backend="inductor")
+        self.assertEqual(result["compile"]["applied"], ["unet"])
+        self.assertEqual(result["compile"]["unsupported"], ["transformer"])
+        self.assertEqual(pipeline.transformer.compile_calls, [])
+        self.assertEqual(len(pipeline.unet.compile_calls), 1)
+
+    def test_missing_explicit_compile_component_suggests_unet_before_probing(self):
+        pipeline = FakePipeline()
+        pipeline.unet = pipeline.transformer
+        pipeline.transformer = None
+        with patch("modules.DiffusersRuntime.main.require_compilation") as probe:
+            for components in ("transformer", "unet,transformer"):
+                with self.assertRaisesRegex(RuntimeError, "Set Compile Components to unet"):
+                    configure_regional_compile(pipeline, enabled=True, components=components)
+        probe.assert_not_called()
+        self.assertEqual(pipeline.unet.compile_calls, [])
+
+    def test_no_repeated_blocks_fails_before_compilation(self):
+        pipeline = FakePipeline()
+        pipeline.transformer._repeated_blocks = []
+        with (
+            patch("modules.DiffusersRuntime.main.require_compilation") as probe,
+            self.assertRaisesRegex(RuntimeError, "Turn off Regional Compile"),
+        ):
+            configure_regional_compile(pipeline, enabled=True)
+        probe.assert_not_called()
+        self.assertEqual(pipeline.transformer.compile_calls, [])
+
     def test_loader_recipe_probes_target_before_cpu_pipeline_placement(self):
         pipeline = FakePipeline()
         pipeline._execution_device = "cpu"

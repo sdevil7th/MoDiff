@@ -32,6 +32,14 @@ TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-peft-5.14.1-0.2
 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0"
 GALLERY_MEDIA_RUNTIME_PROFILE_ID = "gallery-media-opencv-5.0.0.93-pyav-18.1.0"
 TORCHAO_RUNTIME_PROFILE_ID = "pytorch-torchao-0.17.0"
+WINDOWS_TRITON_RUNTIME_PROFILE_ID = "triton-windows-3.6.0.post26"
+METAL_KERNELS_RUNTIME_PROFILE_ID = "huggingface-metal-kernels-0.16.0"
+AITER_KERNELS_RUNTIME_PROFILE_ID = "huggingface-aiter-kernels-0.16.0"
+HUB_KERNEL_PROFILES = MappingProxyType({
+    METAL_KERNELS_RUNTIME_PROFILE_ID: "metal_flash_hub",
+    AITER_KERNELS_RUNTIME_PROFILE_ID: "aiter_flash_hub",
+})
+_WINDOWS_TRITON_TORCH = "2.11.0+cu128"
 TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-quanto-0.2.7"
 TRANSFORMERS_MAIN_PEFT_GGUF_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0"
 TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID = (
@@ -490,6 +498,7 @@ class OptionalRuntimeProfile:
     incompatible_distributions: tuple[str, ...] = ()
     provides_diffusers: bool = False
     qualification_workload: str | None = None
+    hub_kernel: dict | None = None
 
     def __post_init__(self) -> None:
         if type(self.provides_diffusers) is not bool:
@@ -580,6 +589,9 @@ class OptionalRuntimeProfile:
         }
         if self.provides_diffusers:
             spec["providesDiffusers"] = True
+        if self.hub_kernel is not None:
+            # Bind the Hub code as well as the wheel set to install consent.
+            spec["hubKernel"] = deepcopy(self.hub_kernel)
         if self.qualification_workload is not None:
             spec["qualificationWorkload"] = self.qualification_workload
         if self.satisfies_profiles:
@@ -1613,6 +1625,104 @@ _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE = _native_base_auxiliary_profile(
     diffusers_symbols=("QuantoConfig",),
     linux_installation_qualified=True,
 )
+# The Windows port publishes a distinct wheel that owns the same import as
+# upstream Triton. Only the tested CPython, CUDA and PyTorch combination may
+# stage it. A successful install alone does not establish compiler readiness.
+_WINDOWS_TRITON_PROFILE = OptionalRuntimeProfile(
+    id=WINDOWS_TRITON_RUNTIME_PROFILE_ID,
+    label="Triton for Windows · PyTorch 2.11 CUDA 12.8",
+    packages=(OptionalRuntimePackageContract(
+        distribution="triton-windows", import_name="triton", version="3.6.0.post26",
+        publisher="Triton Windows maintainers",
+        project_url="https://github.com/triton-lang/triton-windows",
+        distribution_url="https://pypi.org/project/triton-windows/3.6.0.post26/",
+        license="MIT", role="runtime_root", required_symbols=("jit", "compile"),
+    ),),
+    base_packages=(
+        OptionalRuntimeBaseContract("packaging", "packaging", ">=20.0"),
+        OptionalRuntimeBaseContract("torch", "torch", f"=={_WINDOWS_TRITON_TORCH}"),
+    ),
+    incompatible_distributions=("triton", "pytorch-triton", "pytorch-triton-rocm"),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    artifact_locks=({
+        "distribution": "triton-windows", "version": "3.6.0.post26",
+        "platform": "windows", "machine": "x86_64", "pythonTag": "cp312",
+        "filename": "triton_windows-3.6.0.post26-cp312-cp312-win_amd64.whl",
+        "url": "https://files.pythonhosted.org/packages/62/1e/8d9814e67ba3f20094cf3c69e7815a491f20beb86469a647550ba86728b0/"
+               "triton_windows-3.6.0.post26-cp312-cp312-win_amd64.whl",
+        "sha256": "189d8c57911aa9d2ff983a715e5c967b325f576307db60924cab22b501a36515", "byteSize": 47_402_104,
+    },),
+    target_contracts=tuple(
+        OptionalRuntimeTargetContract(
+            platform=platform_name, machine=machine,
+            contract_state="qualified" if qualified else "candidate_unqualified",
+            cutover_ready=qualified, install_action_available=qualified, activation_available=qualified,
+        )
+        for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+        for qualified in [(platform_name, machine) == ("windows", "x86_64")]
+    ),
+)
+
+
+def _hub_kernel_profiles() -> dict[str, OptionalRuntimeProfile]:
+    """Reviewed client and signature verifier wheels, with one exact payload per OS."""
+    catalog = json.loads(
+        (Path(__file__).resolve().parent.parent / "data/hub-kernel-artifacts.v1.json").read_text(encoding="utf-8")
+    )
+    packages = tuple(
+        OptionalRuntimePackageContract(
+            distribution=name, import_name=item["module"], version=item["version"],
+            publisher="Hugging Face" if name in {"kernels", "kernels-data"} else item["project"].split("/")[0],
+            project_url=f"https://github.com/{item['project']}",
+            distribution_url=f"https://pypi.org/project/{name}/{item['version']}/",
+            license=item["license"], role="runtime_root" if name == "kernels" else "dependency",
+            required_symbols=("get_local_kernel", "kernels.verify:GitHubWorkflowPolicy") if name == "kernels" else (),
+        )
+        for name, item in catalog["wheels"].items()
+    )
+    base = (
+        OptionalRuntimeBaseContract("huggingface-hub", "huggingface_hub", ">=1.31.0,<2.0"),
+        OptionalRuntimeBaseContract("packaging", "packaging", ">=20.0"),
+        OptionalRuntimeBaseContract("pyyaml", "yaml", ">=6"),
+        OptionalRuntimeBaseContract("requests", "requests", ">=2.27"),
+        OptionalRuntimeBaseContract("rich", "rich", ">=13"),
+        OptionalRuntimeBaseContract("typing-extensions", "typing_extensions", ">=4.14.1"),
+    )
+    profiles = {}
+    for profile_id, provider in HUB_KERNEL_PROFILES.items():
+        if profile_id == METAL_KERNELS_RUNTIME_PROFILE_ID:
+            os_name, arch, label = "macos", "arm64", "Metal Flash SDPA · Apple Silicon"
+            hardware = (OptionalRuntimeBaseContract("torch", "torch", "==2.11.0"),)
+        else:
+            os_name, arch, label = "linux", "x86_64", "AITER FlashAttention · ROCm Triton"
+            hardware = (
+                OptionalRuntimeBaseContract("torch", "torch", "==2.9.1+rocm7.2.0.lw.git7e1940d4"),
+                OptionalRuntimeBaseContract("triton", "triton", "==3.5.1+rocm7.2.0.gita272dfa8"),
+            )
+        locks = []
+        for name, item in catalog["wheels"].items():
+            wheel = item.get("any") or item[os_name]
+            locks.append({
+                "distribution": name, "version": item["version"], "platform": os_name, "machine": arch,
+                "pythonTag": "cp312", "filename": wheel["url"].rsplit("/", 1)[1], **wheel,
+            })
+        profiles[profile_id] = OptionalRuntimeProfile(
+            id=profile_id, label=label, packages=packages, base_packages=base + hardware,
+            artifact_locks=tuple(locks), hub_kernel=catalog["kernels"][provider],
+            excluded_qualification_symbols=("add_weighted_adapter",),
+            target_contracts=tuple(
+                OptionalRuntimeTargetContract(
+                    platform=platform_name, machine=machine,
+                    contract_state="qualified" if eligible else "candidate_unqualified",
+                    cutover_ready=eligible, install_action_available=eligible, activation_available=eligible,
+                )
+                for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+                for eligible in [(platform_name, machine) == (os_name, arch)]
+            ),
+        )
+    return profiles
+
+
 _TORCHAO_PROFILE = OptionalRuntimeProfile(
     id=TORCHAO_RUNTIME_PROFILE_ID,
     label="TorchAO 0.17.0",
@@ -1721,6 +1831,28 @@ _COSMOS_SAFETY_PROFILE = OptionalRuntimeProfile(
 def assert_optional_runtime_distribution_compatibility(profile, *, version_resolver=None):
     """An optional package must not silently replace another provider's import namespace."""
     resolve_version = version_resolver or metadata.version
+    if profile.id in HUB_KERNEL_PROFILES:
+        try:
+            compatible = (
+                sys.implementation.cache_tag == "cpython-312"
+                and (profile.id != METAL_KERNELS_RUNTIME_PROFILE_ID or int(platform.mac_ver()[0].split(".")[0]) >= 26)
+                and all(resolve_version(dep.distribution) == dep.specifier[2:]
+                        for dep in profile.base_packages if dep.distribution in {"torch", "triton"})
+            )
+        except (metadata.PackageNotFoundError, ValueError, TypeError, OSError):
+            compatible = False
+        if not compatible:
+            raise RuntimeError(f"{profile.label} requires its reviewed CPython, OS and accelerator build.")
+    if profile.id == WINDOWS_TRITON_RUNTIME_PROFILE_ID:
+        try:
+            compatible = (
+                sys.implementation.cache_tag == "cpython-312"
+                and resolve_version("torch") == _WINDOWS_TRITON_TORCH
+            )
+        except (metadata.PackageNotFoundError, ValueError, TypeError, OSError):
+            compatible = False
+        if not compatible:
+            raise RuntimeError(f"Triton for Windows requires CPython 3.12 and PyTorch {_WINDOWS_TRITON_TORCH}.")
     for distribution in profile.incompatible_distributions:
         try:
             resolve_version(distribution)
@@ -1844,6 +1976,8 @@ OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyTy
         _TRANSFORMERS_MAIN_PEFT_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE,
         _TORCHAO_PROFILE.id: _TORCHAO_PROFILE,
+        _WINDOWS_TRITON_PROFILE.id: _WINDOWS_TRITON_PROFILE,
+        **_hub_kernel_profiles(),
         _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE,
         _GALLERY_MEDIA_PROFILE.id: _GALLERY_MEDIA_PROFILE,
@@ -2069,6 +2203,14 @@ def public_optional_runtime_profiles(
             platform_name=platform_name,
             machine=machine,
         )
+        if (profile.id == WINDOWS_TRITON_RUNTIME_PROFILE_ID or profile.id in HUB_KERNEL_PROFILES) and target_contract.cutover_ready:
+            try:
+                assert_optional_runtime_distribution_compatibility(profile, version_resolver=resolve_version)
+            except (RuntimeError, ValueError, TypeError, OSError):
+                target_contract = replace(
+                    target_contract, contract_state="candidate_unqualified",
+                    cutover_ready=False, install_action_available=False, activation_available=False,
+                )
         root_packages = [package for package in profile.packages if package.role == "runtime_root"]
         package_statuses = [_package_status(package, version_resolver=resolve_version) for package in root_packages]
         package_states = {package["status"] for package in package_statuses}

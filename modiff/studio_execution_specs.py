@@ -19816,6 +19816,15 @@ def _execution_spec_role_params(
     }:
         # These fixed-family compositions never switch a connected recognizer.
         params["model"].pop("signal", None)
+    if node_key == "modules.DiffusersRuntime.DiffusersExecutionRecipe":
+        from modiff.attention_observation import SCOPED_ATTENTION_BACKENDS
+        # Runtime choices belong to the installed server. Preserve the fixed
+        # recipe's original Block definition and its registered digest.
+        selector = params.get("attention_backend")
+        if isinstance(selector, dict) and isinstance(selector.get("options"), list):
+            selector["options"] = [
+                choice for choice in selector["options"] if choice not in SCOPED_ATTENTION_BACKENDS
+            ]
     if (node_key == 'modules.DiffusersVideo.LoadPipeline'
             and public['pipelineClass'] != 'WanTI2VImageToVideoPipeline'):
         # The new manual loader option belongs to the new image recipe. Old

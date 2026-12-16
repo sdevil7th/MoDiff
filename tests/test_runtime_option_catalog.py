@@ -82,6 +82,25 @@ class RuntimeOptionCatalogTests(unittest.TestCase):
         self.assertEqual(params["model"]["runtimeOptions"], "choices")
         self.assertEqual([row["value"] for row in described["device"]["options"]], ["cpu", "cuda:0"])
 
+    def test_scoped_attention_is_live_only_on_the_execution_recipe(self):
+        from modiff.attention_observation import SCOPED_ATTENTION_BACKENDS
+        from modiff.server import RUNTIME_ATTENTION_BACKENDS
+
+        actions = self.server.modules["modules.DiffusersRuntime"]
+        authored = actions["DiffusersExecutionRecipe"]["params"]
+        options = {name: {"available": name == "mps_slice_4", "reason": "Wrong device"}
+                   for name in SCOPED_ATTENTION_BACKENDS}
+        for capabilities in ({}, {"attention_backends": options}):
+            with patch.object(self.server, "_runtime_choice_capabilities", return_value=capabilities):
+                field = self.server.describe_node_params(authored)["attention_backend"]
+                self.assertEqual(field["runtimeOptions"], "choices")
+                rows = {row["value"]: row["compatibility"] for row in field["options"]}
+                for name in SCOPED_ATTENTION_BACKENDS:
+                    self.assertIn(name, RUNTIME_ATTENTION_BACKENDS)
+                    self.assertEqual(rows[name], "compatible" if capabilities and name == "mps_slice_4"
+                                     else "incompatible")
+                    self.assertNotIn(name, actions["ApplyPipelineRuntimeConfig"]["params"]["attention_backend"]["options"])
+
 
 if __name__ == "__main__":
     unittest.main()

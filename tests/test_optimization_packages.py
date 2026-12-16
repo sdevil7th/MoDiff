@@ -11,7 +11,11 @@ from unittest import mock
 
 from modiff import optimization_packages as optimizations
 from modiff import runtime_overlays
-from modiff.optional_runtimes import DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID
+from modiff.optional_runtimes import (
+    AITER_KERNELS_RUNTIME_PROFILE_ID,
+    DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID,
+    METAL_KERNELS_RUNTIME_PROFILE_ID,
+)
 
 
 class OptimizationPackageTests(unittest.TestCase):
@@ -285,6 +289,104 @@ class OptimizationPackageTests(unittest.TestCase):
                     ),
                     [],
                 )
+
+    def test_hub_attention_requires_the_matching_active_local_kernel(self):
+        for target, machine, runtime, profile_id, backend in (
+            ("macos", "arm64", "apple-mps", METAL_KERNELS_RUNTIME_PROFILE_ID, "metal_flash_hub"),
+            ("linux", "x86_64", "amd-rocm-linux", AITER_KERNELS_RUNTIME_PROFILE_ID, "aiter_flash_hub"),
+        ):
+            declared = optimizations.OPTIONAL_RUNTIME_PROFILES[profile_id]
+            profile = {
+                "id": profile_id, "platform": target, "machine": machine,
+                "specDigest": declared.spec_digest, "contractState": "qualified",
+                "cutoverReady": True, "installActionAvailable": True, "activationAvailable": True,
+                "overlayStatus": "active", "status": "present_unqualified",
+            }
+            for change, ready, explanation in (
+                ({}, True, None),
+                ({}, False, "Repair"),
+                ({"overlayStatus": "missing"}, True, "Install"),
+                ({"overlayStatus": "staged_unchecked"}, True, "Activate"),
+                ({"overlayStatus": "repair_required"}, True, "Repair"),
+                ({"specDigest": "sha256:" + "0" * 64}, True, "Automatic"),
+                ({"installActionAvailable": False}, True, "Automatic"),
+            ):
+                with (
+                    self.subTest(target=target, change=change, ready=ready),
+                    mock.patch.object(optimizations, "_normalized_platform", return_value=target),
+                    mock.patch.object(optimizations, "_package_version", return_value="0.16.0"),
+                    mock.patch("modiff.optional_runtimes.optional_runtime_target", return_value=(target, machine)),
+                    mock.patch("modiff.hub_kernel_artifacts.kernel_ready", return_value=ready) as check,
+                    mock.patch("modiff.hub_kernel_artifacts.load_kernel", side_effect=AssertionError("imported")),
+                ):
+                    catalog = optimizations.public_catalog(
+                        runtime_profile={"installed": runtime},
+                        hardware={"torch": {"version": "2.9.1+rocm7.2.0.git7e1940d4" if target == "linux" else "2.11.0"}},
+                        optional_runtime_catalog={"schemaVersion": 1, "profiles": [{**profile, **change}]},
+                    )
+                    item = next(i for i in catalog["capabilities"] if i["id"] == "hub_attention_kernels")
+                    self.assertFalse(item["automaticEligible"])
+                    self.assertFalse(item["canEnable"])
+                    self.assertFalse(item["canInstall"])
+                    self.assertIn("SD 1.5", item["summary"])
+                    self.assertEqual(item["availableForExecution"], explanation is None)
+                    self.assertEqual(item["deliveryQualified"], explanation is None)
+                    if explanation is None:
+                        self.assertTrue(item["compatible"])
+                        self.assertIsNone(item["disabledReason"])
+                        self.assertFalse(item["requiresRestart"])
+                        self.assertEqual(item["delivery"], "optional_overlay")
+                    else:
+                        self.assertIn(explanation, item["disabledReason"])
+                    if explanation != "Automatic":
+                        self.assertEqual(item["optionalRuntimeProfileId"], profile_id)
+                    if not change:
+                        check.assert_called_once_with(backend)
+                    else:
+                        check.assert_not_called()
+
+    def test_hub_attention_declines_an_unreviewed_machine_even_with_kernels_present(self):
+        for target, runtime in (("windows", "nvidia-cuda"), ("linux", "apple-mps"), ("macos", "amd-rocm-linux")):
+            with (
+                self.subTest(target=target, runtime=runtime),
+                mock.patch.object(optimizations, "_normalized_platform", return_value=target),
+                mock.patch.object(optimizations, "_package_version", return_value="0.16.0"),
+                mock.patch("modiff.hub_kernel_artifacts.kernel_ready") as check,
+            ):
+                catalog = optimizations.public_catalog(runtime_profile={"installed": runtime})
+                item = next(i for i in catalog["capabilities"] if i["id"] == "hub_attention_kernels")
+                self.assertFalse(item["compatible"])
+                self.assertFalse(item["availableForExecution"])
+                self.assertFalse(item["deliveryQualified"])
+                self.assertIsNone(item["optionalRuntimeProfileId"])
+                self.assertIn("Automatic", item["disabledReason"])
+                check.assert_not_called()
+
+    def test_hub_attention_explicit_selection_is_observed_but_never_promoted_to_auto(self):
+        common = {
+            "runtime_fingerprint": "runtime-a", "model_type": "sd15", "mode": "text_to_image",
+            "artifact": "sd15", "workload_key": "workload-a",
+        }
+        for provider in ("metal_flash_hub", "aiter_flash_hub"):
+            with self.subTest(provider=provider):
+                selections = optimizations.optimization_selections_from_graph(
+                    {"nodes": [{"fields": {"attention_backend": provider}}]}
+                )
+                self.assertEqual(selections, [{"capabilityId": "hub_attention_kernels", "attentionBackend": provider}])
+                receipt = optimizations.record_workload_observation(
+                    capability_id="hub_attention_kernels", **common,
+                    selection={"attentionBackend": provider}, measurement={"elapsedSeconds": 2.0},
+                )
+                with self.assertRaisesRegex(ValueError, "not eligible"):
+                    optimizations.qualify_receipt(receipt["id"], output_reviewed=True)
+                # A stale enabled flag and a pre-existing receipt cannot re-enable a manual-only provider.
+                with (
+                    mock.patch.object(optimizations, "read_state", return_value={"enabledCapabilities": ["hub_attention_kernels"]}),
+                    mock.patch.object(optimizations, "read_receipts", return_value={
+                        "receipts": [{**receipt, "status": "qualified", "autoEligible": True}],
+                    }),
+                ):
+                    self.assertEqual(optimizations.qualified_auto_overrides(**common), {})
 
     def test_locked_requirements_keep_windows_file_hash_out_of_url_path(self):
         wheel = optimizations.OPTIMIZATION_ROOT / "demo_pkg-1.0.0-py3-none-any.whl"

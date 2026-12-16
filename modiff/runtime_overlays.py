@@ -2591,6 +2591,40 @@ for contract in payload["packages"]:
             raise RuntimeError(f"overlay module {contract['importName']!r} resolved a non-callable symbol")
     observed.append({"distribution": name, "version": str(distribution.version)})
 
+for spec_record in payload["specs"]:
+    kernel = spec_record["spec"].get("hubKernel")
+    if not kernel:
+        continue
+    # The HF verification policy and Sigstore trust roots are themselves from
+    # the attested wheels. Keep TUF offline and isolated from user data.
+    from kernels.verify import GitHubWorkflowPolicy
+    from kernels_data import Digest, Metadata
+    from sigstore.models import Bundle
+    from sigstore.verify import Verifier
+    variant = site.parent / "hub-kernel" / kernel["variant"]
+    def read_locked(filename):
+        lock = next(item for item in kernel["files"] if item["name"] == filename)
+        path = variant / filename
+        if path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path:
+            raise RuntimeError("unexpected Hub kernel signature path")
+        with path.open("rb") as stream:
+            data = stream.read(lock["bytes"] + 1)
+        if len(data) != lock["bytes"] or hashlib.sha256(data).hexdigest() != lock["sha256"]:
+            raise RuntimeError("Hub kernel metadata changed during validation")
+        return data
+    data = read_locked("metadata.json")
+    bundle = Bundle.from_json(read_locked("metadata.json.sigstore"))
+    signer = "https://github.com/huggingface/kernels-community/.github/workflows/" + kernel["workflow"]
+    Verifier.production(offline=True).verify_artifact(
+        data, bundle, GitHubWorkflowPolicy(
+            repo_id="huggingface/kernels-community", signer_uris=[signer + "@refs/heads/main"]
+        )
+    )
+    signed_digest = Metadata.from_bytes(data).digest
+    if signed_digest is None:
+        raise RuntimeError("The Hub kernel metadata has no signed digest.")
+    signed_digest.validate(Digest.hash_variant(signed_digest.algorithm, variant))
+
 for base in payload["binding"]["basePackages"]:
     name = base["distribution"]
     if name in overlay_distributions:
@@ -2849,6 +2883,9 @@ def run_fresh_validation(
     )
     with tempfile.TemporaryDirectory(prefix="modiff-overlay-validation-") as temporary:
         validation_root = Path(temporary).resolve(strict=True)
+        if any(record["spec"].get("hubKernel") for record in spec_list):
+            for key in ("HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+                validation_environment[key] = str(validation_root)
         payload_path = validation_root / "payload.json"
         payload_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         if len(payload_body) > 4 * 1024 * 1024:

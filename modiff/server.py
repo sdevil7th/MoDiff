@@ -508,6 +508,7 @@ from modiff.huggingface_cluster_runtime import (
 from modiff.modular_conditional_contracts import reviewed_modular_conditional_collection
 from modiff.modular_composition import rebuild_reviewed_modular_composition
 from modiff.runtime_profile import runtime_profile
+from modiff.attention_observation import SCOPED_ATTENTION_BACKENDS
 from modiff.auto_resource import (
     AUTO_RESOURCE_SCHEMA_VERSION,
     PROVEN_PROOF_STATUSES,
@@ -648,6 +649,7 @@ QWEN_MODULAR_OFFLOAD_SUPPORT = {
 # startup; that module owns model-runtime imports which remain lazy.
 RUNTIME_ATTENTION_BACKENDS = {
     "auto",
+    *SCOPED_ATTENTION_BACKENDS,
     "native",
     "_native_flash",
     "_native_efficient",
@@ -2942,6 +2944,8 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             if normalized_value == "auto":
                 return True, None
             option = (capabilities.get("attention_backends") or {}).get(normalized_value)
+            if normalized_value in SCOPED_ATTENTION_BACKENDS and not isinstance(option, dict):
+                return False, "Could not verify this device. Refresh capabilities or choose Automatic."
             if isinstance(option, dict) and not option.get("available", False):
                 return False, str(option.get("reason") or "This attention backend is unavailable.")
         quantization_fields = {"backend", "quant_type", "quantization_mode"}
@@ -3056,11 +3060,13 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     normalized = str(field_name or "").strip().lower()
                     if is_device_option_field(field_name):
                         field_definition["runtimeOptions"] = "choices"
-                    elif normalized == "attention_backend" and {"inherit", "_native_flash", "_native_cudnn"} <= {
-                        option.get("value") for option in option_descriptors if isinstance(option, dict)
-                    }:
-                        # The installed Modular loader owns its provider list, including on saved cards.
-                        field_definition["runtimeOptions"] = "choices"
+                    elif normalized == "attention_backend":
+                        # The installed Modular loader and execution recipe
+                        # own their respective provider lists on saved cards.
+                        values = {option.get("value") for option in option_descriptors if isinstance(option, dict)}
+                        live = ({"inherit", "_native_flash", "_native_cudnn"} <= values
+                                or values.issuperset(SCOPED_ATTENTION_BACKENDS))
+                        field_definition["runtimeOptions"] = "choices" if live else "availability"
                     elif normalized == "weight_loading_mode" and any(
                         option.get("value") == "ssd_stream" for option in option_descriptors if isinstance(option, dict)
                     ):
@@ -3069,7 +3075,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                         field_definition["runtimeOptions"] = "choices"
                     elif normalized in {
                         "dtype", "compute_dtype", "bnb_4bit_compute_dtype",
-                        "attention_backend", "backend", "quant_type", "quantization_mode",
+                        "backend", "quant_type", "quantization_mode",
                     }:
                         field_definition["runtimeOptions"] = "availability"
         return described

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from modiff.NodeBase import NodeBase
+from modiff.attention_observation import HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS
 from modiff.diffusers_offload_modes import packed_transformer_disk_provider, validate_disk_quantizers
 from modiff.runtime_compilation import cached_compilation_status, require_compilation
 from modiff.modular_runtime_policy import ROCM_BF16_VISION_MATH
@@ -47,6 +48,9 @@ ATTENTION_BACKENDS = [
     "xformers",
 ]
 
+# The registry resolves module names but does not expand starred list items
+# in the node class AST. Keep the sampler-only choices off runtime mutation.
+RECIPE_ATTENTION_BACKENDS = [*ATTENTION_BACKENDS, *SCOPED_ATTENTION_BACKENDS]
 ATTENTION_COMPONENTS = (
     "transformer",
     "transformer_2",
@@ -385,7 +389,24 @@ class AttentionProviderUnavailable(RuntimeError):
     modiff_recovery_hint = "Choose Automatic in the active attention setting or select a compatible model and GPU."
 
 
+def _require_scoped_device(backend, device):
+    if backend == MPS_SLICE_4:
+        if str(device) not in {"mps", "mps:0"}:
+            raise ValueError("Four-head slicing requires Apple Metal. Choose Automatic for this device.")
+    elif backend in HUB_PROCESSOR_BACKENDS:
+        from modiff.hub_attention import validate_device
+
+        validate_device(backend, device)
+
+
 def require_attention_backend(backend: str, *, device=None, model_type=None) -> None:
+    if backend in SCOPED_ATTENTION_BACKENDS:
+        if model_type != "StableDiffusionPipeline":
+            raise AttentionProviderUnavailable(
+                "This processor requires the SD 1.5 text-to-image pipeline. Choose Automatic for this model."
+            )
+        _require_scoped_device(backend, device)
+        return
     if backend in HUB_ATTENTION_BACKENDS:
         # The installed kernels package is a client, not a reviewed executable
         # artifact. Diffusers otherwise resolves a version range at model load.
@@ -722,6 +743,37 @@ def configure_regional_compile(
 ) -> dict[str, Any]:
     if not enabled:
         return {"requested": False, "applied": []}
+    # ModelMixin exposes the method even on models with no repeated blocks.
+    # Resolve every target before starting a compiler or mutating the pipeline.
+    defaults = ("transformer", "transformer_2", "unet", "prior")
+    requested = _string_list(components)
+
+    def repeated_block_compiler(name):
+        component = getattr(pipeline, name, None)
+        compile_regions = getattr(component, "compile_repeated_blocks", None)
+        if not callable(compile_regions) or not getattr(component, "_repeated_blocks", True):
+            return None
+        return compile_regions
+
+    targets = {}
+    unsupported = []
+    for name in requested or defaults:
+        compiler = repeated_block_compiler(name)
+        if compiler is None:
+            if requested or getattr(pipeline, name, None) is not None:
+                unsupported.append(name)
+        else:
+            targets[name] = compiler
+    if not targets or (requested and unsupported):
+        available = [name for name in defaults if repeated_block_compiler(name) is not None]
+        if available:
+            raise RuntimeError(
+                "Regional compilation is unavailable for the selected components. "
+                f"Set Compile Components to {', '.join(available)} or clear it for automatic selection."
+            )
+        raise RuntimeError(
+            "The selected model has no supported repeated blocks. Turn off Regional Compile to run it."
+        )
     # Loader recipes are applied before placement/offload hooks. Their target
     # must take precedence over a freshly loaded pipeline's CPU device.
     execution_device = device or getattr(pipeline, "_execution_device", None)
@@ -730,17 +782,8 @@ def configure_regional_compile(
 
         execution_device = "cuda:0" if torch.cuda.is_available() else "cpu"
     require_compilation(device=str(execution_device), backend=str(backend or "inductor"))
-    requested_components = _string_list(components) or ["transformer", "transformer_2", "unet", "prior"]
     applied = []
-    unsupported = []
-    for name in requested_components:
-        component = getattr(pipeline, name, None)
-        if component is None:
-            continue
-        compile_regions = getattr(component, "compile_repeated_blocks", None)
-        if not callable(compile_regions):
-            unsupported.append(name)
-            continue
+    for name, compile_regions in targets.items():
         try:
             compile_regions(
                 backend=str(backend or "inductor"),
@@ -751,8 +794,6 @@ def configure_regional_compile(
         except Exception as exc:
             raise RuntimeError(f"Could not regionally compile {name}: {exc}") from exc
         applied.append(name)
-    if not applied:
-        raise RuntimeError("Regional compilation is not supported by the selected pipeline components.")
     return {
         "requested": True,
         "applied": applied,
@@ -1017,7 +1058,9 @@ def build_execution_recipe(
     if not packed_disk:
         validate_disk_quantizers(normalized_offload, quantization_config)
     normalized_attention_backend = str(attention_backend or "auto")
-    if normalized_attention_backend not in ATTENTION_BACKENDS:
+    if normalized_attention_backend in SCOPED_ATTENTION_BACKENDS:
+        _require_scoped_device(normalized_attention_backend, device or DEFAULT_DEVICE)
+    elif normalized_attention_backend not in ATTENTION_BACKENDS:
         raise ValueError(f"Unsupported attention backend {normalized_attention_backend!r}.")
     if quantization_config is not None and (
         (normalized_offload != "none" and not packed_disk) or normalized_device_map not in {"none", "cuda"}
@@ -1461,7 +1504,14 @@ def build_runtime_capabilities(
     if vendor == "nvidia":
         cudnn_reason = ("NVIDIA cuDNN is present; verify the selected workload."
                         if native_cudnn_available else "Requires NVIDIA CUDA with cuDNN.")
+    from modiff.hub_attention import availability
+
     attention = {
+        MPS_SLICE_4: {
+            "available": backend == "mps",
+            "reason": "Requires Apple Metal with resident SD 1.5 FP16 text to image at 512 × 512.",
+        },
+        **{name: availability(name, compile_device) for name in sorted(HUB_PROCESSOR_BACKENDS)},
         "native": {"available": True, "reason": "PyTorch SDPA fallback"},
         "_native_math": {"available": True, "reason": "Portable PyTorch math fallback"},
         "_native_flash": {
@@ -2220,7 +2270,7 @@ class DiffusersExecutionRecipe(NodeBase):
         "attention_backend": {
             "label": "Attention Backend",
             "type": "string",
-            "options": ATTENTION_BACKENDS,
+            "options": RECIPE_ATTENTION_BACKENDS,
             "default": "auto",
         },
         "attention_components": {"label": "Attention Components", "type": "string", "default": ""},
@@ -2413,6 +2463,9 @@ class ApplyPipelineRuntimeConfig(NodeBase):
         pipeline = kwargs.get("pipeline")
         if pipeline is None:
             raise ValueError("Apply Pipeline Runtime Config needs a pipeline input.")
+        existing = getattr(pipeline, "_modiff_runtime_config", None) or {}
+        if (existing.get("attention") or {}).get("requested") in SCOPED_ATTENTION_BACKENDS:
+            raise ValueError("Change the attention setting on the connected execution recipe instead.")
         attention = apply_attention_backend(
             pipeline,
             kwargs.get("attention_backend") or "auto",

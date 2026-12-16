@@ -8,6 +8,18 @@ from logging import getLogger
 log = getLogger(__name__)
 _dispatch = ContextVar('modiff_attention_observation', default=None)
 DENOISER_COMPONENT_NAMES = ('unet', 'transformer', 'transformer_2', 'prior')
+MPS_SLICE_4 = "mps_slice_4"
+HUB_PROCESSOR_BACKENDS = frozenset({"metal_flash_hub", "aiter_flash_hub"})
+SCOPED_ATTENTION_BACKENDS = (MPS_SLICE_4, *sorted(HUB_PROCESSOR_BACKENDS))
+
+
+def record_attention_processor(provider):
+    """Report a scoped UNet processor only after its first forward was witnessed."""
+    state = _dispatch.get()
+    if state is not None and state['sampled'] and provider in SCOPED_ATTENTION_BACKENDS:
+        state['components']['unet'] = dict(component='unet', requested=provider, providers=[provider],
+                                          status='observed', coverage='first_forward')
+        state['confirmed_processor'] = True
 
 
 def sample_host_resources():
@@ -69,7 +81,7 @@ def observe_node(task, node_id, node, module):
             if source:
                 node._modiff_sampling_task = None
             rows = []
-        if rows and (enabled or rows[0]['status'] == 'cached'):
+        if rows and (enabled or state.get('confirmed_processor') or rows[0]['status'] == 'cached'):
             receipts = task.setdefault('attentionObservations', [])
             for row in rows[:max(0, 128 - len(receipts))]:
                 receipts.append(dict(nodeId=str(node_id), stage='denoiser', **row))

@@ -32,20 +32,42 @@ def _key(device: str, backend: str, require_flex: bool) -> tuple:
         (name, os.environ.get(name))
         for name in ("PATH", "CC", "CXX", "CUDA_PATH", "ROCM_PATH", "LIB", "INCLUDE", "TORCHINDUCTOR_CACHE_DIR",
                      "CUDA_VISIBLE_DEVICES", "ZE_AFFINITY_MASK", "ONEAPI_DEVICE_SELECTOR",
+                     "MODIFF_OPTIMIZATION_ENVIRONMENT", "TORCH_COMPILE_DISABLE", "TRITON_CACHE_DIR",
                      "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF")
     )
     return (sys.executable, platform.system(), platform.machine(), tuple(versions), toolchain, device, backend, require_flex)
 
 
 def compilation_probe_script(*, device: str = "auto", backend: str = "inductor", require_flex: bool = False) -> str:
+    # The worker activates overlays with sys.path.insert. Child interpreters
+    # do not inherit that change. Never copy the full parent path or run .pth
+    # files, and never turn a missing CUDA device into a passing CPU probe.
+    windows_triton = None
+    if sys.platform == "win32" and backend == "inductor" and (device == "auto" or device.startswith("cuda")):
+        from modiff.optimization_packages import windows_triton_probe_site
+
+        windows_triton = windows_triton_probe_site()
     return f'''
 import json
+windows_triton = {windows_triton!r}
+if windows_triton:
+    from importlib import metadata
+    from pathlib import Path
+    import sys
+    site, version = windows_triton
+    sys.path.insert(0, site)
+    import triton
+    if (Path(triton.__file__).resolve() != Path(site) / "triton" / "__init__.py"
+            or metadata.version("triton-windows") != version):
+        raise RuntimeError("The Windows compiler did not resolve to the reviewed package")
 import torch
 device = {device!r}
 backend = {backend!r}
 require_flex = {require_flex!r}
 if device == "auto":
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
+if windows_triton and not device.startswith("cuda"):
+    raise RuntimeError("Triton for Windows requires an available CUDA device")
 if device.startswith("cpu:"):
     device = "cpu"
 if not callable(getattr(torch, "compile", None)):
@@ -54,7 +76,15 @@ def operation(value):
     return value.sin() + value.cos()
 value = torch.arange(8, device=device, dtype=torch.float32)
 compiled = torch.compile(operation, backend=backend, fullgraph=True)
-actual = compiled(value)
+if windows_triton:
+    # The exact PyTorch 2.11 profile exposes generated source. Check that
+    # Inductor actually emitted a Triton kernel, even when eager is usable.
+    from torch._inductor.utils import run_and_get_code
+    actual, code = run_and_get_code(compiled, value)
+    if not any("@triton.jit" in source for source in code):
+        raise RuntimeError("No CUDA Triton kernel was produced by Inductor")
+else:
+    actual = compiled(value)
 torch.testing.assert_close(actual, operation(value))
 if require_flex:
     from torch.nn.attention.flex_attention import flex_attention
@@ -69,6 +99,7 @@ if device.startswith("cuda"):
 elif device.startswith("xpu"):
     torch.xpu.synchronize(device)
 print(json.dumps({{"supported": True, "executed": True, "device": device,
+    **({{"tritonWindows": version}} if windows_triton else {{}}),
     "backend": backend, "flexExecuted": require_flex, "torch": str(torch.__version__),
     "compileAvailable": True, "cudaAvailable": bool(torch.cuda.is_available()),
     "deviceCount": int(torch.cuda.device_count()) if torch.cuda.is_available() else 0}}))

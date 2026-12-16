@@ -3,7 +3,7 @@ import inspect
 import logging
 import math
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
@@ -12,7 +12,9 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
-from modiff.attention_observation import sample_pipeline
+from modiff.attention_observation import (
+    HUB_PROCESSOR_BACKENDS, MPS_SLICE_4, SCOPED_ATTENTION_BACKENDS, record_attention_processor, sample_pipeline,
+)
 from modiff.NodeBase import NodeBase
 from modules.DiffusersImage.captions import caption_guide, scene_with_regions
 from modules.DiffusersImage.call_inputs import (
@@ -4574,6 +4576,23 @@ def load_cached_image_component(factory, model_id: str, **load_kwargs):
         ) from error
 
 
+def _scoped_attention_error(provider):
+    platform = "ROCm" if provider == "aiter_flash_hub" else "Apple Metal"
+    return ValueError(
+        f"This {platform} attention option requires the pinned SD 1.5 FP16 text-to-image model at "
+        "512 × 512, fully resident, with its original UNet and no adapters. Choose Automatic for other settings."
+    )
+
+
+def _pinned_sd15(pipeline_class, mode, source, repo, revision, dtype):
+    return (
+        pipeline_class == "StableDiffusionPipeline" and mode == "text_to_image"
+        and source == "hub" and repo == SD15_BASE_REPO
+        and revision == require_catalog_revision(SD15_BASE_REPO, model_type="StableDiffusionPipeline")
+        and str(dtype) == "torch.float16"
+    )
+
+
 class LoadPipeline(NodeBase):
     """Load a generic Diffusers image pipeline."""
 
@@ -5008,6 +5027,18 @@ class LoadPipeline(NodeBase):
             if direct_device_map not in (None, "", "none")
             else recipe_device_map or direct_device_map or "none"
         )
+        provider = execution_recipe.get("attention_backend")
+        if provider in SCOPED_ATTENTION_BACKENDS and (
+            not _pinned_sd15(pipeline_class_name, requested_mode, model_source, model_id, revision, dtype)
+            or offload_mode != OFFLOAD_MODE_NONE or recipe_offload not in (None, OFFLOAD_MODE_NONE)
+            or (device_map != "none" and not (provider == "aiter_flash_hub" and device_map == "cuda"))
+            or quant_config is not None or prequantized_transformer is not None
+            or conditioning_selection is not None or kwargs.get("image_prompt_adapter") or kwargs.get("control_components")
+            or execution_recipe.get("attention_components") not in (None, "", [], ["unet"])
+            or any(execution_recipe.get(k) for k in ("layerwise_casting", "regional_compile", "channels_last"))
+            or execution_recipe.get("denoiser_cache", "none") != "none"
+        ):
+            raise _scoped_attention_error(provider)
         if device_map == "none" and offload_mode == "none" and str(device) in {"cuda", "cuda:0"}:
             # A no-offload complete pipeline is meant to be fully resident.
             # Stream its shards directly to the target accelerator instead of
@@ -5157,7 +5188,15 @@ class LoadPipeline(NodeBase):
             "vae_tiling": bool(execution_recipe.get("vae_tiling", kwargs.get("enable_vae_tiling", True))),
         }
         runtime_owner = pipeline.base if isinstance(pipeline, FluxReduxPipelineBundle) else pipeline
+        if provider in SCOPED_ATTENTION_BACKENDS:
+            # These are sampler-local processors, never Diffusers registry keys.
+            # Leave the cached UNet on the ordinary processors between forwards.
+            runtime_recipe["attention_backend"] = "auto"
         pipeline._modiff_runtime_config = apply_execution_recipe_to_pipeline(runtime_owner, runtime_recipe)
+        if provider in SCOPED_ATTENTION_BACKENDS:
+            pipeline._modiff_runtime_config["attention"].update(
+                requested=provider, default_selection=False, deferred=["unet"],
+            )
 
         self.progress(99, phase="component_placement", message=f"Applying {offload_mode} offload")
         offload_targets = (
@@ -5525,31 +5564,83 @@ class PredictMap(NodeBase):
 
 
 @contextmanager
+def _observe_sliced_attention(unet, layer):
+    """Require a real layer call inside the first completed UNet forward."""
+    from diffusers.models.attention_processor import SlicedAttnProcessor
+
+    started = completed = sliced = False
+
+    def start(module, args):
+        nonlocal started
+        started = True
+
+    def observe(module, args, output):
+        nonlocal sliced
+        if started and not completed and output is not None:
+            sliced = type(module.processor) is SlicedAttnProcessor and module.processor.slice_size == 4
+
+    def finish(module, args, output):
+        nonlocal completed
+        completed = True
+        hooks.close()
+
+    with ExitStack() as hooks:
+        hooks.callback(unet.register_forward_pre_hook(start).remove)
+        hooks.callback(layer.register_forward_hook(observe).remove)
+        hooks.callback(unet.register_forward_hook(finish).remove)
+        yield
+    if completed and sliced:
+        record_attention_processor(MPS_SLICE_4)
+
+
+@contextmanager
 def bounded_mps_unet_attention(pipeline, device, width, height):
-    """Bound full-resolution SD attention on Metal for a single ordinary sampling call."""
+    """Apply one explicit SD 1.5 processor or the automatic high-resolution MPS guard."""
     unet = getattr(pipeline, "unet", None)
     scale = getattr(pipeline, "vae_scale_factor", None)
     runtime = getattr(pipeline, "_modiff_runtime_config", None) or {}
-    attention = runtime.get("attention") or {}
+    requested = (runtime.get("attention") or {}).get("requested")
+    explicit = requested in SCOPED_ATTENTION_BACKENDS
+    blocks = getattr(getattr(unet, "config", None), "down_block_types", ())
+    standard_unet = bool(blocks) and blocks[0] == "CrossAttnDownBlock2D"
+    if explicit:
+        devices = ("cuda", "cuda:0") if requested == "aiter_flash_hub" else ("mps", "mps:0")
+        if (str(device) not in devices or str(getattr(unet, "device", None)) not in devices
+                or not standard_unet or scale != 8 or (width, height) != (512, 512)
+                or not _pinned_sd15(
+                    getattr(pipeline, "_modiff_image_pipeline_class", None), getattr(pipeline, "_modiff_image_mode", None),
+                    getattr(pipeline, "_modiff_image_source", None), getattr(pipeline, "_modiff_image_repo", None),
+                    getattr(pipeline, "_modiff_image_revision", None), getattr(unet, "dtype", None),
+                )
+                or getattr(pipeline, "_modiff_adapter_scales", None) or getattr(unet, "peft_config", None)):
+            raise _scoped_attention_error(requested)
     # SD 1.x attends over the full latent plane. At 128 x 128 tokens the
     # native MPS graph can abort the process trying to allocate a 16 GiB buffer.
-    if (str(device).split(":")[0] != "mps" or type(scale) is not int or scale <= 0
-            or width * height < (128 * scale) ** 2
-            or (getattr(getattr(unet, "config", None), "down_block_types", ()) or (None,))[0] != "CrossAttnDownBlock2D"
-            or attention.get("requested") != "auto"):
+    elif (str(device).split(":")[0] != "mps" or type(scale) is not int or scale <= 0
+          or width * height < (128 * scale) ** 2 or not standard_unet or requested != "auto"):
         yield
         return
 
     import torch
-    from diffusers.models.attention_processor import Attention, AttnProcessor, AttnProcessor2_0
+    from diffusers.models.attention_processor import Attention, AttnProcessor, AttnProcessor2_0, SlicedAttnProcessor
 
     processors = unet.attn_processors
     if not processors or any(type(proc) not in (AttnProcessor, AttnProcessor2_0) for proc in processors.values()):
+        if explicit:
+            raise _scoped_attention_error(requested)
         yield
+        return
+    if requested in HUB_PROCESSOR_BACKENDS:
+        from modiff.hub_attention import hub_attention
+
+        with hub_attention(unet, requested) as evidence:
+            yield
+        if evidence.get("firstForwardObserved") is True:
+            record_attention_processor(requested)
         return
     upcast_layers = []
     try:
-        unet.set_attention_slice(1)
+        unet.set_attention_slice(4 if explicit else 1)
         # The sliced processor computes scores explicitly. FP16 dot products
         # can overflow before softmax, even with finite queries and keys.
         # Diffusers casts the probabilities back to the original dtype.
@@ -5560,7 +5651,17 @@ def bounded_mps_unet_attention(pipeline, device, width, height):
                     layer.upcast_attention = True
         logger.info("Using sliced UNet attention for %sx%s sampling on MPS (upcast scores in %d layers)",
                     width, height, len(upcast_layers))
-        yield
+        if explicit:
+            layer = next((m for m in unet.modules() if isinstance(m, Attention)), None)
+            active = unet.attn_processors
+            if layer is None or active.keys() != processors.keys() or any(
+                type(proc) is not SlicedAttnProcessor or proc.slice_size != 4 for proc in active.values()
+            ):
+                raise _scoped_attention_error(requested)
+            with _observe_sliced_attention(unet, layer):
+                yield
+        else:
+            yield
     finally:
         for layer in upcast_layers:
             layer.upcast_attention = False

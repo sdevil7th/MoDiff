@@ -21,7 +21,39 @@ The attention setting belongs to the denoiser's model loader or its connected ex
 
 Native Flash and cuDNN are separate Torch providers. A required native provider constrains compatible Diffusers processors on every targeted denoiser, including the second expert when present. Explicit component lists in Expert recipes retain their scope. The loader rejects an incompatible device, build or known model. An input-specific restriction can surface at its first attention call. For example, the pinned Diffusers native Flash function rejects an explicit attention mask. Switching to Automatic allows the runtime to handle that input.
 
-External flash-attn, SageAttention, xFormers and other local Expert selections retain their individual package and processor requirements. Package detection alone does not establish successful execution. A Hub provider additionally needs a reviewed, immutable executable artifact for that runtime. MoDiff refuses the currently offered Hub provider IDs before Diffusers can fetch a floating kernel release. Installing the kernels client does not supply that artifact.
+External flash-attn, SageAttention, xFormers and other local Expert selections retain their individual package and processor requirements. A Hub provider additionally needs a reviewed, immutable executable artifact for that runtime. MoDiff refuses legacy IDs such as `flash_hub` before Diffusers can fetch a floating kernel release.
+
+## Manual SD 1.5 attention
+
+Use the direct Stable Diffusion 1.5 text-to-image workflow with the catalogued
+`stable-diffusion-v1-5/stable-diffusion-v1-5` revision, 512 × 512, FP16 and a
+fully resident, original UNet. Use **Expert** with no offload, compilation,
+adapters, quantization, denoiser caching, channels-last or casting. Leave the
+attention component field blank or select just `unet`.
+
+1. For either Hub choice, use **Setup → Extra feature packages → Optional runtimes → Show other runtimes**. Install and activate the matching profile and restart the worker. Metal slicing needs no install.
+2. Open **Attention → Choose exact provider** in the connected execution recipe. Select one of the providers below.
+3. Sample with a fresh seed and inspect **Run details**. A native device probe alone cannot verify a Hub kernel or slicing. Choose **Automatic** to restore the usual policy. A workflow stores the request and never installs an environment.
+
+| Exact provider | Runtime | What runs |
+| --- | --- | --- |
+| Metal · 4-head slicing | Apple MPS | Diffusers processes four heads per slice and upcasts attention scores. The automatic large-image memory guard still uses one head. |
+| Metal Flash (Hugging Face) | Apple Silicon, macOS 26+, CPython 3.12, PyTorch 2.11.0 | [Metal Flash SDPA](https://huggingface.co/kernels/kernels-community/metal-flash-sdpa/tree/9b8cb52eb64920769795a1e40618faa018840910) |
+| AMD AITER Flash (Hugging Face) | Linux x64, CPython 3.12, reviewed ROCm 7.2 PyTorch 2.9.1 and Triton 3.5.1 builds | [AMD AITER FlashAttention](https://huggingface.co/kernels/amd/aiter-flash-attn/tree/8a198c597373ea2beef2b17b283ba44568f0d456) |
+
+The [artifact inventory](../data/hub-kernel-artifacts.v1.json) pins the
+client wheels, build variants, revisions, sizes and digests. The installer
+checks the signed metadata and variant offline. Execution verifies the
+activated files and loads only that local variant. Discovery and Run cannot
+fetch kernel code. Switching away restores the original processors.
+
+For the Hub processors, MoDiff keeps Diffusers projections and normalization
+and replaces the fixed-length, unmasked SDPA operation in a scoped context.
+It pads unsupported head widths with zeros, retains the original scale and
+trims the result. Unsupported calls stop the explicit run. Neither Hub profile
+is eligible for automatic selection. On Windows, see
+[Triton setup](optional-runtime-optimizations.md#choosing-an-accelerator-in-studio)
+for compilation.
 
 ## Verified workflows
 

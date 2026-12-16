@@ -33,15 +33,31 @@ Expert execution recipe, **Regional Compile** requests compilation on the
 selected supported components. Workflows that require compiled FlexAttention
 check that operation separately before loading weights.
 
+On Windows x64 with CPython 3.12 and PyTorch 2.11.0+cu128, go to **Optional
+runtimes → Show other runtimes**. Install **Triton for Windows**, activate it
+and restart the worker before running **Probe**. The reviewed
+[3.6.0.post26 wheel](https://pypi.org/project/triton-windows/3.6.0.post26/)
+supplies the compiler and bundled tools. The worker preserves explicit
+operator toolchain settings. The isolated CUDA probe checks the activated
+wheel and generated Triton code. Switching an optional environment replaces
+the previous active environment on restart.
+
+In **Expert**, enable **Regional Compile**. Clear **Compile Components** for
+automatic discovery of supported repeated blocks. A saved `transformer` value
+still requests that exact component. Use `unet` for Stable Diffusion 1.5.
+Expect a cold compile cost and compare fresh seeds after warm-up. A cached
+image cannot measure compiler performance.
+
 Use **Attention Backend** in Model Setup or in the execution recipe where the
 selected route exposes it. **Use pipeline setting** inherits the existing
 choice. **PyTorch native** lets PyTorch select an eligible SDPA implementation.
 **PyTorch flash SDPA** requests the kernel in the installed PyTorch build.
-**FlashAttention 2** uses a separate package, and choices marked **(Hub)** use
-Hugging Face Hub kernels. The corresponding managed FlashAttention and Hub
-package installs are currently unavailable on the Windows CUDA and Linux ROCm
-profiles. Setup shows the reason. The ROCm SDK can supply Triton directly;
-ordinary eager workflows also run without a compiler.
+**FlashAttention 2** uses a separate package. The two
+[reviewed Hugging Face providers](attention-routes.md#manual-sd-15-attention)
+use optional profiles for Metal and Linux ROCm. Legacy Hub selectors remain
+unavailable. A successful Triton probe does not provide native FlashAttention.
+The ROCm SDK can supply Triton directly. Ordinary eager workflows also run
+without a compiler.
 
 For Auto, run the same workload with its baseline settings, opt in to the
 available optimization, run the optimized recipe, and review its output under
@@ -223,7 +239,8 @@ releases its completed mutation gate.
 
 | Capability | Reviewed version | Current package action | Auto eligibility |
 | --- | ---: | --- | --- |
-| Hugging Face Hub kernels | `kernels 0.16.0` | Unavailable pending artifact locks | Exact qualified workload only |
+| Triton for Windows | `triton-windows 3.6.0.post26` | Optional, CPython 3.12 x64 with PyTorch 2.11.0+cu128 | Regional compilation requires an executed probe |
+| Hugging Face Hub kernels | `kernels 0.16.0` | Pinned Metal Flash and AMD AITER profiles | Manual SD 1.5 recipes only |
 | FlashAttention 2 | `flash-attn 2.8.3.post1` | Unavailable pending artifact/build locks | Exact qualified workload only |
 | TorchAO | `torchao 0.17.0` | Unavailable pending artifact locks | Exact qualified workload only |
 | Optimum Quanto | `optimum-quanto 0.2.7` | Unavailable pending artifact locks | Exact qualified workload only |

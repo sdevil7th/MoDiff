@@ -36,9 +36,13 @@ from pathlib import Path
 from typing import Any
 
 from modiff.optional_runtimes import (
+    AITER_KERNELS_RUNTIME_PROFILE_ID,
     GALLERY_MEDIA_RUNTIME_PROFILE_ID,
+    HUB_KERNEL_PROFILES,
+    METAL_KERNELS_RUNTIME_PROFILE_ID,
     OPTIONAL_RUNTIME_PROFILES,
     TORCHAO_RUNTIME_PROFILE_ID,
+    WINDOWS_TRITON_RUNTIME_PROFILE_ID,
     TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID,
     TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
     optional_runtime_base_contracts,
@@ -97,6 +101,9 @@ _CATALOG_INACTIVE_DOCUMENT_LIMIT = 2 * 1024 * 1024
 _CATALOG_PRIORITY_DOCUMENT_LIMIT = 8 * 1024 * 1024
 
 _STATE_LOCK = threading.RLock()
+# Set only after the active overlay has passed sealed startup validation.
+_WINDOWS_TRITON_ENVIRONMENT: str | None = None
+_HUB_KERNEL_ENVIRONMENT: str | None = None
 
 
 class _ManagedJsonInvalid(RuntimeError):
@@ -858,6 +865,10 @@ def _environment_inspection(
         return {"status": "repair_required", "reason": "host_binding_drift"}
     if expected_trust_class == "artifact_locked_optional":
         try:
+            for record in manifest_specs:
+                if record["id"] in HUB_KERNEL_PROFILES:
+                    from modiff.hub_kernel_artifacts import verify_kernel_files
+                    verify_kernel_files(candidate, record["id"])
             artifact_anchor = verify_artifact_anchored_overlay(
                 site_packages,
                 expected_artifacts,
@@ -930,6 +941,7 @@ def _safe_environment_path(
 
 def activate_runtime_overlay() -> str | None:
     """Add the validated active overlay before importing heavyweight modules."""
+    global _WINDOWS_TRITON_ENVIRONMENT, _HUB_KERNEL_ENVIRONMENT
     deadline = time.monotonic() + 5.0
     while True:
         try:
@@ -1029,9 +1041,42 @@ def activate_runtime_overlay() -> str | None:
                 return None
         os.environ["MODIFF_OPTIMIZATION_ENVIRONMENT"] = str(environment_id)
         os.environ["MODIFF_RUNTIME_OVERLAY_STATUS"] = "active"
+        if any(record["id"] in HUB_KERNEL_PROFILES for record in manifest.get("specs", ())):
+            _HUB_KERNEL_ENVIRONMENT = str(environment_id)
+        if any(record["id"] == WINDOWS_TRITON_RUNTIME_PROFILE_ID for record in manifest.get("specs", ())):
+            _configure_windows_triton(site_packages)
+            _WINDOWS_TRITON_ENVIRONMENT = str(environment_id)
         return str(environment_id)
     finally:
         release_install(lease)
+
+
+def _configure_windows_triton(site_packages: Path) -> None:
+    # This wheel looks under sysconfig.platlib for its bundled TinyCC and
+    # CUDA toolkit, which misses a managed overlay. Use its documented
+    # overrides only in this activated worker. Preserve operator toolchains.
+    root = site_packages / "triton"
+    os.environ.setdefault("CC", str(root / "runtime" / "tcc" / "tcc.exe"))
+    if "CUDA_HOME" not in os.environ:
+        os.environ.setdefault("CUDA_PATH", str(root / "backends" / "nvidia"))
+
+
+def windows_triton_probe_site() -> tuple[str, str] | None:
+    """Pass only the activated, still-sealed Windows compiler to probe children."""
+    environment_id = _WINDOWS_TRITON_ENVIRONMENT
+    if environment_id is None:
+        return None
+    profile = OPTIONAL_RUNTIME_PROFILES[WINDOWS_TRITON_RUNTIME_PROFILE_ID]
+    inspection = _environment_inspection(environment_id)
+    manifest = inspection.get("manifest", {})
+    site = inspection.get("sitePackages")
+    if (inspection.get("status") != "ready" or str(site) not in sys.path
+            or manifest.get("trustClass") != "artifact_locked_optional"
+            or not any(record.get("id") == profile.id and record.get("specDigest") == profile.spec_digest
+                       for record in manifest.get("specs", ()))
+            or read_state().get("activeEnvironmentId") != environment_id):
+        raise RuntimeError("The Windows compiler environment changed. Repair the optional runtime and restart MoDiff.")
+    return str(site), profile.packages[0].version
 
 
 def _catalog() -> dict[str, dict[str, Any]]:
@@ -1044,14 +1089,13 @@ def _catalog() -> dict[str, dict[str, Any]]:
             "distribution": "kernels",
             "importName": "kernels",
             "packages": ["kernels==0.16.0"],
-            "installMode": "binary",
-            # The regular dependency set contains no Torch package. It is safe
-            # to resolve the signed-kernel metadata helpers into the overlay.
-            "includeDependencies": True,
-            "profiles": ["nvidia-cuda"],
-            "platforms": ["linux"],
-            "automaticEligible": True,
-            "summary": "Prebuilt attention kernels fetched through the Hugging Face kernels runtime.",
+            "profiles": ["apple-mps", "amd-rocm-linux"],
+            "platforms": ["macos", "linux"],
+            "automaticEligible": False,
+            "summary": (
+                "Choose Metal or AMD AITER attention manually for SD 1.5 text to image at 512 × 512 "
+                "with FP16 weights on the GPU and no adapters."
+            ),
             "documentation": "https://huggingface.co/docs/kernels/main/installation",
         },
         "flash_attention_2": {
@@ -1303,6 +1347,11 @@ def _public_sha256_digest(value: Any) -> str | None:
 def _verified_top_level_package_root(name: str, version: str | None) -> Path | None:
     """Observe package/metadata co-location without importing the distribution."""
     versions = {"bitsandbytes": "0.50.0", "torchao": "0.17.0"}
+    import_name = name
+    if name == "triton-windows" and WINDOWS_TRITON_RUNTIME_PROFILE_ID in OPTIONAL_RUNTIME_PROFILES:
+        triton = OPTIONAL_RUNTIME_PROFILES[WINDOWS_TRITON_RUNTIME_PROFILE_ID].packages[0]
+        versions[triton.distribution] = triton.version
+        import_name = triton.import_name
     if name not in versions or version != versions[name]:
         return None
     try:
@@ -1310,11 +1359,11 @@ def _verified_top_level_package_root(name: str, version: str | None) -> Path | N
         if distribution.version != version:
             return None
         metadata_path = Path(distribution._path).resolve(strict=True)
-        spec = importlib.util.find_spec(name)
+        spec = importlib.util.find_spec(import_name)
         if not metadata_path.is_dir() or spec is None or not isinstance(spec.origin, str):
             return None
         root = metadata_path.parent
-        package = (root / name).resolve(strict=True)
+        package = (root / import_name).resolve(strict=True)
         origin = Path(spec.origin).resolve(strict=True)
         locations = [Path(path).resolve(strict=True) for path in spec.submodule_search_locations or ()]
         if origin != package / "__init__.py" or locations != [package]:
@@ -1363,6 +1412,53 @@ def _verified_package_overlay_current(package_root, profile, catalog, state, pro
         )
     except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
         return False
+
+
+def _hub_attention_delivery(
+    os_name: str,
+    runtime: str,
+    profiles: dict[str, dict[str, Any]],
+    version: str | None,
+    torch_version: str,
+) -> tuple[str | None, str | None]:
+    """Return the matching optional profile and a next step until its local kernel is usable."""
+    profile_id = {
+        ("macos", "apple-mps"): METAL_KERNELS_RUNTIME_PROFILE_ID,
+        ("linux", "amd-rocm-linux"): AITER_KERNELS_RUNTIME_PROFILE_ID,
+    }.get((os_name, runtime))
+    declared = OPTIONAL_RUNTIME_PROFILES.get(profile_id)
+    profile = profiles.get(profile_id)
+    if not declared or not profile:
+        return None, "Choose Automatic. Reviewed Hub attention requires Apple Silicon on macOS 26+ or Linux ROCm."
+    target = declared.contract_for_target()
+    expected_torch = next(base.specifier[2:] for base in declared.base_packages if base.distribution == "torch")
+    # ROCm's installed lightweight wheel names the build ".lw.git…", but
+    # torch.__version__ omits ".lw". Match the same build and commit only.
+    # Overlay installation and activation still require exact wheel metadata.
+    torch_versions = {expected_torch}
+    if profile_id == AITER_KERNELS_RUNTIME_PROFILE_ID:
+        torch_versions.add(expected_torch.replace(".lw.git", ".git"))
+    if (not target.cutover_ready or profile.get("specDigest") != declared.spec_digest
+            or (profile.get("platform"), profile.get("machine")) != (target.platform, target.machine)
+            or profile.get("contractState") != "qualified"
+            or any(profile.get(k) is not True for k in ("cutoverReady", "installActionAvailable", "activationAvailable"))
+            or (torch_version and torch_version not in torch_versions)):
+        return None, (
+            f"Use the reviewed {declared.label} build with Python 3.12 and PyTorch {expected_torch}, "
+            "or choose Automatic."
+        )
+    status = profile.get("overlayStatus")
+    if status == "missing":
+        return profile_id, f"Install and activate {declared.label} under Optional runtimes, then restart MoDiff."
+    if status in {"staged", "staged_unchecked"}:
+        return profile_id, f"Activate {declared.label} under Optional runtimes, then restart MoDiff."
+    required = next(package.version for package in declared.packages if package.distribution == "kernels")
+    if status == "active" and profile.get("status") == "present_unqualified" and version == required:
+        from modiff.hub_kernel_artifacts import kernel_ready
+
+        if kernel_ready(HUB_KERNEL_PROFILES[profile_id]):
+            return profile_id, None
+    return profile_id, f"Repair {declared.label} under Optional runtimes and restart MoDiff, or choose Automatic."
 
 
 def public_catalog(
@@ -1463,6 +1559,12 @@ def public_catalog(
             optional_profile_delivered = _verified_package_overlay_current(
                 package_root, optional_profile, optional_runtime_catalog, state, optional_runtime_profile_id,
             )
+        if capability_id == "hub_attention_kernels":
+            optional_runtime_profile_id, reason = _hub_attention_delivery(
+                os_name, profile_id, optional_profiles, installed_version, torch_version,
+            )
+            compatible = optional_runtime_profile_id is not None
+            optional_profile_delivered = compatible and reason is None
         delivery_qualified = base_profile_delivered or optional_profile_delivered
         can_enable = compatible and (
             item.get("kind") == "runtime" or (item.get("kind") in {"package", "profile", "external"} and installed)
@@ -1490,7 +1592,12 @@ def public_catalog(
                 "requiresRestart": item.get("kind") == "package",
             }
         )
-        if item.get("kind") == "package":
+        if capability_id == "hub_attention_kernels":
+            # Installation belongs to the pinned optional profile. The workflow
+            # selector, never a global Auto toggle, requests a specific kernel.
+            item.update(canInstall=False, canEnable=False, enabled=False,
+                        requiresRestart=compatible and not delivery_qualified)
+        elif item.get("kind") == "package":
             item["canInstall"] = False
             item["canEnable"] = False
             item["disabledReason"] = (
@@ -1504,6 +1611,33 @@ def public_catalog(
             )
         if capability_id == "bitsandbytes" and delivery_qualified and not compatible:
             item["disabledReason"] = reason
+        if capability_id == "regional_compile" and profile_id == "nvidia-cuda" and os_name == "windows":
+            # The optional profile owns Install and Activate. Keep the
+            # compiler probe available even before the operator installs it.
+            triton_profile = optional_profiles.get(WINDOWS_TRITON_RUNTIME_PROFILE_ID)
+            declared = OPTIONAL_RUNTIME_PROFILES.get(WINDOWS_TRITON_RUNTIME_PROFILE_ID)
+            if (triton_profile and declared and triton_profile.get("specDigest") == declared.spec_digest
+                    and triton_profile.get("installActionAvailable") is True):
+                from modiff.runtime_compilation import cached_compilation_status
+
+                distribution = declared.packages[0].distribution
+                version = _package_version(distribution)
+                active = bool(
+                    _WINDOWS_TRITON_ENVIRONMENT and _WINDOWS_TRITON_ENVIRONMENT == state.get("activeEnvironmentId")
+                    and _verified_package_overlay_current(
+                        _verified_top_level_package_root(distribution, version),
+                        triton_profile, optional_runtime_catalog, state, declared.id,
+                    )
+                )
+                item.update(
+                    optionalRuntimeProfileId=declared.id,
+                    installed=bool(version),
+                    installedVersion=version,
+                    deliveryQualified=active,
+                    delivery="optional_overlay" if active else "unqualified",
+                    availableForExecution=active and cached_compilation_status(device="cuda:0")["available"],
+                    requiresRestart=not active,
+                )
         capabilities.append(item)
     environments = []
     environment_scan = {
@@ -1586,9 +1720,7 @@ def public_catalog(
         "previousEnvironmentId": (
             _public_environment_id(state.get("previousEnvironmentId"))
         ),
-        "enabledCapabilities": sorted(
-            item for item in enabled if item in _catalog()
-        ),
+        "enabledCapabilities": sorted(item["id"] for item in capabilities if item["enabled"]),
     }
     process_load_status = os.environ.get("MODIFF_RUNTIME_OVERLAY_STATUS")
     if state.get("_storageStatus") != "ok":
@@ -2083,6 +2215,10 @@ def _install_reviewed_overlay(
             )
             manifest["artifactAnchorDigest"] = artifact_anchor["digest"]
             _atomic_json(staged / "manifest.json", manifest, root=staged)
+            if spec["id"] in HUB_KERNEL_PROFILES:
+                from modiff.hub_kernel_artifacts import stage_kernel
+                report("installing", "Verifying the pinned Hub attention kernel.")
+                stage_kernel(staged, spec["id"], lease)
         report("validating", "Validating exact versions, origins, symbols, and host binding.")
         validation = run_fresh_validation(
             site_packages,
@@ -2637,6 +2773,7 @@ def optimization_selections_from_graph(graph: dict[str, Any] | None) -> list[dic
             if isinstance(attention, str) and attention not in {"", "auto", "native"}:
                 capability = {
                     "flash": "flash_attention_2",
+                    **{provider: "hub_attention_kernels" for provider in HUB_KERNEL_PROFILES.values()},
                     "flash_hub": "hub_attention_kernels",
                     "flash_varlen": "flash_attention_2",
                     "flash_varlen_hub": "hub_attention_kernels",
@@ -2784,12 +2921,12 @@ print(json.dumps({
 if not supported:
     raise SystemExit(2)
 """.replace("__CAPABILITY__", repr(capability_id))
-        if capability_id == "regional_compile":
-            from modiff.runtime_compilation import compilation_probe_script
-
-            script = compilation_probe_script()
         started = time.monotonic()
         try:
+            if capability_id == "regional_compile":
+                from modiff.runtime_compilation import compilation_probe_script
+
+                script = compilation_probe_script()
             result = subprocess.run(
                 # Probes must not add bytecode to an exact evaluated package.
                 [sys.executable, "-B", "-c", script],
@@ -2799,7 +2936,7 @@ if not supported:
                 check=False,
                 env=os.environ.copy(),
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             return record_probe_receipt(
                 capability_id=capability_id,
                 runtime_fingerprint=runtime_fingerprint,
@@ -2981,7 +3118,12 @@ def qualified_auto_overrides(
 ) -> dict[str, Any]:
     """Return only exact, enabled, workload-qualified optimization selections."""
     state = read_state()
-    enabled = {str(item) for item in state.get("enabledCapabilities") or []}
+    # A previously accepted receipt cannot opt a now manual-only provider into Auto.
+    catalog = _catalog()
+    enabled = {
+        str(item) for item in state.get("enabledCapabilities") or []
+        if catalog.get(str(item), {}).get("automaticEligible")
+    }
     fingerprint_hash = _stable_hash(runtime_fingerprint)
     combined: dict[str, Any] = {}
     for receipt in read_receipts().get("receipts", []):
