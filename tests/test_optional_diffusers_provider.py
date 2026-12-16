@@ -149,6 +149,7 @@ def test_provider_has_actual_source_locks_and_only_recorded_x86_64_package_targe
         optional_runtimes.DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID,
         optional_runtimes.DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID,
         optional_runtimes.DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID,
+        optional_runtimes.DIFFUSERS_COMFY_RUNTIME_PROFILE_ID,
     }
     assert {item.id for item in optional_runtimes.OPTIONAL_RUNTIME_PROFILES.values()
             if item.provides_diffusers} == provider_ids
