@@ -1037,6 +1037,10 @@ class WorkflowImageEncode(_OfficialWorkflowBlockMixin, NodeBase):
         image = kwargs.get("image")
         if not isinstance(image, PILImage.Image):
             raise ValueError("Anima image-to-image requires one exact PIL image.")
+        # The Anima VAE takes three pixel channels. Source edits can carry
+        # alpha for downstream compositing, so convert only this encoder input.
+        if image.mode != "RGB":
+            image = image.convert("RGB")
         width = kwargs.get("width", 1024)
         height = kwargs.get("height", 1024)
         _anima_image_dimensions(width, height)

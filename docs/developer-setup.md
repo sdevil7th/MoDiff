@@ -65,6 +65,12 @@ model-manager flow. Ctrl+C stops the supervised backend. On Windows and Linux, p
 once to let the worker finish cleanup. A second Ctrl+C forces the worker to
 exit if cleanup is stuck.
 
+On Linux the worker sets `IMAGEIO_FFMPEG_NO_PREVENT_SIGINT=1` unless the
+launcher already supplied a value. ImageIO then starts FFmpeg without a
+Python callback between fork and exec. That callback can hang a video load
+after the accelerator runtime has started threads. FFmpeg shares the
+worker's process group and can receive Ctrl+C during a decode or export.
+
 Keep the same accelerator extra on sync and run: running without it can reconcile
 away packages belonging to the selected extra. `uv sync` reconciles an existing
 `.venv`; test a different accelerator in a separate checkout rather than replacing

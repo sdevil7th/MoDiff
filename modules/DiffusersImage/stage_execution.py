@@ -657,7 +657,10 @@ class _FluxInputStrategy:
         if self.control:
             call["control_image"] = material["control_image"]
         else:
-            call.update(image=encoding.output_context["source"],
+            from modules.DiffusersImage.main import _vae_source_pixels
+
+            # Keep the sealed original for compositing and normalize only the VAE input.
+            call.update(image=_vae_source_pixels(owner, encoding.output_context["source"]),
                         mask_image=encoding.output_context["mask"], strength=values["strength"])
         return owner(**call).images
 

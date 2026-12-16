@@ -59,6 +59,40 @@ The saved v1 image recipe uses one `magic-v1` stroke per click. Its `layer` is a
 
 For video, open **Edit clip → Track a region → Mark an object to track**. Pause on a clear frame and choose **Correction shape → Magic Select** or **Smart Object**. Click, check the outline and accept it. Only the largest outer contour becomes an anchor. Check **Follow motion**, direction and **Preview edit**. Correct drifting edges or mark an absence at a cut. A typed name finds the subject on one frame. Tracking uses OpenCV and can lose a subject behind an obstruction. Connect the mask clip to a compatible video workflow.
 
+#### Checking a model edit
+
+For a still, check **Steps** and **Guidance** on the new workflow before
+running it. A new inpainting workflow starts with the selected checkpoint's
+recipe. Saved workflows keep their existing settings. If an older workflow
+opened with four steps and zero guidance for Qwen Image Edit, Qwen Image
+2512 or FLUX.1 Fill, reopen the source and create a fresh edit workflow.
+
+For a small selection, inspect the mask at full size, especially reflections
+and narrow gaps. A model can leave the original colour in place even when
+every pixel outside the mask is preserved. If the workflow offers **Padding
+Mask Crop**, try 64 pixels of context around the selection, then check the
+result at the original location. Zero uses the full frame. Increasing
+**Strength** can also make a more visible change at the cost of detail.
+
+For a clip, scrub through the beginning, middle and end of **Edit mask
+video**. Include frames where an object changes shape, breaks up or moves
+behind another object. A track can follow its main contour while missing
+pieces. Add separate regions for detached pieces. If the old colour still
+shows at the boundary, increase mask growth gradually and inspect nearby
+objects. A wider mask lets the model change more of the surroundings.
+
+- For video inpainting, connect the source clip and the tracked mask to
+  the matching video and mask inputs. White marks the area to change.
+  A generated video can also change pixels outside that area.
+- For edge guidance, connect **Edit mask video** to **Normalize Video**
+  and then **Video Edge / Sketch Preprocessor**. Choose Canny and connect
+  its output to the control or reference video input. Match the source
+  dimensions and frame count when the model also uses a source clip.
+  The model sees the outline. It can change the subject and background.
+- For character replacement, the mask is only one input. Use a matching
+  background with the original character removed, pose and face clips,
+  and a reference image. Check their timing before running.
+
 #### Selection contract
 
 GET `/media/source-selection` reports the two pinned model inventories and local file presence. POST accepts the same managed source and v1 recipe as the editor plus a `selection` object. Use `method` of `edge` for a video colour pick, `object` for points, or `name` with a `phrase`. Supply up to 16 marks as `{"point":[0.32,0.5],"include":true}`. Coordinates are normalized in the source before expansion or framing. Video `time` is in source seconds. Results are a proposed PNG, or a timestamp and normalized contour of up to 256 points. No proposal is automatically saved.

@@ -13,6 +13,28 @@ from modiff import runtime_environment
 from modiff.runtime_environment import configure_allocator, configure_model_loading
 
 
+@pytest.mark.parametrize("platform,previous,expected", [
+    ("linux", None, "1"), ("linux", "0", "0"), ("darwin", None, None), ("win32", None, None),
+])
+def test_worker_avoids_imageio_ffmpeg_preexec_in_threaded_linux_process(
+    monkeypatch, tmp_path, platform, previous, expected,
+):
+    key = "IMAGEIO_FFMPEG_NO_PREVENT_SIGINT"
+    monkeypatch.delenv(key, raising=False)
+    if previous is not None:
+        monkeypatch.setenv(key, previous)
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(runtime_environment, "configure_launch_profile", lambda *args, **kwargs: None)
+    runtime_environment.prepare_worker_environment(project=tmp_path)
+    assert os.environ.get(key) == expected
+    if platform == "linux" and previous is None:
+        from imageio_ffmpeg._utils import _popen_kwargs
+
+        if not hasattr(os, "setpgrp"):  # Simulate the POSIX branch on Windows.
+            monkeypatch.setattr(os, "setpgrp", lambda: None, raising=False)
+        assert _popen_kwargs(prevent_sigint=True)["preexec_fn"] is None
+
+
 def test_rocm_runtime_injects_only_the_selected_sdk(tmp_path):
     system_root = tmp_path / "rocm"
     (system_root / "lib").mkdir(parents=True)

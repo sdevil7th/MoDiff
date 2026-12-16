@@ -14,6 +14,89 @@ def contracts():
     return build_operation_catalog(MODULE_MAP, [], catalog_resolver=lambda: {})[0]
 
 
+@pytest.mark.parametrize("profile", [
+    "animatediff-sd15-v2:direct", "animatediff-sd15-v2-pag:direct",
+    "animatediff-sd15-v2-video-to-video:direct", "animatediff-sd15-v2-controlnet:direct",
+    "animatediff-sd15-v2-controlnet-video-to-video:direct", "animatelcm-sd15:direct",
+    "ltx2-in-context:direct", "ltx2-modular:equivalent-in-context",
+])
+def test_fresh_video_profile_includes_its_required_hidden_adapter(contracts, profile):
+    from modiff.diffusers_profiles import DIFFUSERS_EXECUTION_PROFILES
+    from modiff.model_artifact_catalog import require_catalog_revision
+    from modiff.studio_execution_specs import (
+        ANIMATEDIFF_MOTION_REPO, ANIMATELCM_MOTION_REPO,
+        LTX2_IC_LORA_CANNY_REPO, LTX2_IC_LORA_CANNY_WEIGHT_NAME,
+    )
+
+    spec = DIFFUSERS_EXECUTION_PROFILES[profile]
+    selection = {"pipelineClass": spec.pipeline_class, "task": spec.modes[0], "executionProfileId": profile}
+    draft = resolve_operation_starter(MODULE_MAP, contracts, selection)
+    loader = next(n for n in draft["nodes"] if n["action"] == "LoadPipeline")
+    if profile.startswith("ltx2"):
+        key, repo = "ic_lora", LTX2_IC_LORA_CANNY_REPO
+        assert loader["values"].get("ic_lora_weight_name") == LTX2_IC_LORA_CANNY_WEIGHT_NAME
+        assert not loader["values"].get("motion_adapter_id")
+    else:
+        key = "motion_adapter"
+        repo = ANIMATELCM_MOTION_REPO if "animatelcm" in profile else ANIMATEDIFF_MOTION_REPO
+        assert not loader["values"].get("ic_lora_id")
+    expected = {
+        key + "_id": {"source": "hub", "value": repo},
+        key + "_revision": require_catalog_revision(repo),
+    }
+    for name, value in expected.items():
+        assert loader["params"][name].get("value") == value
+        assert loader["values"][name] == value
+    assert loader["values"]["model_id"]["value"] == spec.default_repo
+    standalone = resolve_operation(MODULE_MAP, contracts, {
+        "pipelineClass": spec.pipeline_class, "task": spec.modes[0],
+        "operationId": loader["operation"]["operationId"],
+    })
+    for name, value in expected.items():
+        assert standalone["params"][name].get("value") == value
+        assert standalone["values"][name] == value
+
+
+@pytest.mark.parametrize("profile", [
+    "animatediff-sd15-v2-video-to-video:direct", "animatediff-sd15-v2-controlnet-video-to-video:direct",
+    "cogvideox-2b-video-to-video:direct",
+])
+def test_video_edit_starter_uses_reviewed_source_strength(contracts, profile):
+    from modiff.diffusers_profiles import DIFFUSERS_EXECUTION_PROFILES
+
+    spec = DIFFUSERS_EXECUTION_PROFILES[profile]
+    draft = resolve_operation_starter(MODULE_MAP, contracts, {
+        "pipelineClass": spec.pipeline_class, "task": spec.modes[0], "executionProfileId": profile,
+    })
+    sampler = next(node for node in draft["nodes"] if node["action"] == "Generate")
+    assert sampler["params"]["strength"].get("value") == 0.8
+    assert sampler["values"]["strength"] == 0.8
+
+
+@pytest.mark.parametrize("profile,pipeline,steps,guidance", [
+    ("qwen-image:inpaint-direct", "QwenImageInpaintPipeline", 50, 4.5),
+    ("qwen-edit:direct-inpaint", "QwenImageEditInpaintPipeline", 40, 4.0),
+    ("flux-fill:direct", "FluxFillPipeline", 50, 30.0),
+])
+def test_selection_inpainting_uses_the_selected_checkpoint_recipe(
+    contracts, profile, pipeline, steps, guidance,
+):
+    selection = {"pipelineClass": pipeline, "task": "inpaint", "executionProfileId": profile}
+    draft = resolve_operation_starter(MODULE_MAP, contracts, selection)
+    sampler = next(node for node in draft["nodes"] if node["action"] in ("Inpaint", "Denoise"))
+    for key, expected in (("num_inference_steps", steps), ("guidance_scale", guidance)):
+        field = sampler["params"][key]
+        assert field.get("value", field.get("default")) == expected
+        assert sampler["values"][key] == expected
+        assert field.get("min", expected) <= expected <= field.get("max", expected)
+
+    sampler["params"]["num_inference_steps"]["value"] = 13
+    sampler["values"]["num_inference_steps"] = 13
+    saved = deepcopy(draft)
+    resolve_operation_starter(MODULE_MAP, contracts, selection)
+    assert draft == saved
+
+
 @pytest.mark.parametrize("profile,pipeline,steps,guidance,size,dtype", [
     ("lcm-dreamshaper-v7:direct", "LatentConsistencyModelPipeline", 4, 8.5, 512, "float32"),
     ("flux-schnell:direct", "FluxPipeline", 4, 1.0, 1024, "bfloat16"),

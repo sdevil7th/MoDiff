@@ -1878,8 +1878,13 @@ class DiffusersVideoRegistryTests(unittest.TestCase):
             def load_lora_weights(self, *_args, **_kwargs):
                 raise AssertionError("the pipeline instance owns LoRA loading")
 
-        def resolve_snapshot(repo, revision):
-            return base_snapshot if repo == adapter.default_repo else lora_snapshot
+        def resolve_snapshot(repo, revision, marker_file="model_index.json"):
+            if repo == adapter.default_repo:
+                self.assertEqual(marker_file, "model_index.json")
+                return base_snapshot
+            # The adapter repository has weights and metadata but no pipeline index.
+            self.assertEqual(marker_file, weight_name)
+            return lora_snapshot
 
         node = LoadPipeline("ltx2-in-context-loader-test")
         with (
@@ -1905,7 +1910,10 @@ class DiffusersVideoRegistryTests(unittest.TestCase):
             )
 
         self.assertIs(loaded, pipeline)
-        self.assertEqual(snapshots.call_args_list, [call(adapter.default_repo, base_revision), call(lora_repo, lora_revision)])
+        self.assertEqual(snapshots.call_args_list, [
+            call(adapter.default_repo, base_revision),
+            call(lora_repo, lora_revision, marker_file=weight_name),
+        ])
         FakePipelineClass.from_pretrained.assert_called_once()
         self.assertEqual(FakePipelineClass.from_pretrained.call_args.args, (base_snapshot,))
         self.assertTrue(FakePipelineClass.from_pretrained.call_args.kwargs["local_files_only"])
@@ -1915,6 +1923,7 @@ class DiffusersVideoRegistryTests(unittest.TestCase):
             weight_name=weight_name,
             adapter_name="ic_lora",
             local_files_only=True,
+            use_safetensors=True,
         )
         pipeline.set_adapters.assert_called_once_with("ic_lora", 1.0)
         apply_recipe.assert_called_once()
@@ -1923,6 +1932,21 @@ class DiffusersVideoRegistryTests(unittest.TestCase):
         self.assertEqual(pipeline._modiff_video_ic_lora_repo, lora_repo)
         self.assertEqual(pipeline._modiff_video_ic_lora_revision, lora_revision)
         self.assertEqual(pipeline._modiff_video_ic_lora_weight_name, weight_name)
+
+    def test_ltx2_in_context_rejects_non_basename_weights_before_cache_lookup(self):
+        adapter = get_video_pipeline_adapter("LTX2InContextPipeline")
+        node = LoadPipeline("ltx2-in-context-invalid-name")
+        with patch("diffusers.LTX2InContextPipeline"), patch("modules.DiffusersVideo.main.exact_cached_snapshot_path") as lookup:
+            for name in ("../w.safetensors", r"..\w.safetensors", "C:w.safetensors", "w\x00.safetensors", "w.bin"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "IC-LoRA safetensors"):
+                    node._load_ltx2_in_context(adapter, {
+                        "model_id": {"source": "hub", "value": adapter.default_repo},
+                        "revision": "47da56e2ad66ce4125a9922b4a8826bf407f9d0a",
+                        "ic_lora_id": {"source": "hub", "value": "Lightricks/LTX-2-19b-IC-LoRA-Canny-Control"},
+                        "ic_lora_revision": "28be96236294914042a1605f37e3f7812b45f43f",
+                        "ic_lora_weight_name": name,
+                    })
+            lookup.assert_not_called()
 
     def test_ltx_long_adapter_uses_native_sliding_windows_instead_of_independent_clip_chaining(self):
         class Output:

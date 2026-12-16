@@ -2031,7 +2031,8 @@ class LoadPipeline(WanVACELoadPipeline):
         lora_id = repo_value(lora_selection)
         lora_revision = _resolve_loader_revision(lora_selection, lora_id, kwargs.get("ic_lora_revision"))
         weight_name = str(kwargs.get("ic_lora_weight_name") or "")
-        if not lora_id or not lora_revision or not weight_name.endswith(".safetensors") or "/" in weight_name:
+        if (not lora_id or not lora_revision or not weight_name.endswith(".safetensors")
+                or any(char in weight_name for char in ("/", "\\", ":", "\x00"))):
             raise ValueError("LTX-2 in-context execution requires one exact pinned IC-LoRA safetensors artifact.")
 
         dtype = str_to_dtype(kwargs.get("dtype", "bfloat16"))
@@ -2042,7 +2043,8 @@ class LoadPipeline(WanVACELoadPipeline):
             direct_device_load=True,
         )
         load_target = exact_cached_snapshot_path(model_id, revision)
-        lora_target = exact_cached_snapshot_path(lora_id, lora_revision)
+        # A standalone adapter has a weight file but no pipeline model_index.json.
+        lora_target = exact_cached_snapshot_path(lora_id, lora_revision, marker_file=weight_name)
         load_kwargs = {
             "torch_dtype": dtype,
             "low_cpu_mem_usage": bool(kwargs.get("low_cpu_mem_usage", True)),
@@ -2057,6 +2059,7 @@ class LoadPipeline(WanVACELoadPipeline):
             weight_name=weight_name,
             adapter_name="ic_lora",
             local_files_only=True,
+            use_safetensors=True,
         )
         pipeline.set_adapters("ic_lora", 1.0)
         apply_execution_recipe_to_pipeline(pipeline, recipe)
@@ -3137,6 +3140,32 @@ class Generate(WanVACEGenerate):
             inputs={'reference': references[0], 'pose_video': pose_video, 'face_video': face_video,
                     'background_video': background, 'mask': mask},
         )
+        segment_length = int(kwargs.get("segment_frame_length") or 77)
+        overlap = int(kwargs.get("previous_conditioning_frames") or 1)
+        pose_frames = len(pose_video)
+        segment = 0
+
+        def segment_callback(pipe, step_index, timestep, callback_kwargs):
+            nonlocal segment
+            # WanAnimatePipeline rounds each segment to k * temporal_scale + 1
+            # and pads the pose sequence to fill the final overlapping segment.
+            scale = pipe.vae_scale_factor_temporal
+            stride = segment_length // scale * scale + 1 - overlap
+            padding = (overlap - pose_frames) % stride
+            segments = (pose_frames + padding) // stride
+            if segments == 1:
+                return self.pipe_callback(pipe, step_index, timestep, callback_kwargs)
+            if step_index == 0:
+                segment += 1
+            steps = int(pipe._num_timesteps)
+            # CFG and cancellation use the local index. Only progress spans segments.
+            return self.pipe_callback(
+                pipe, step_index, timestep, callback_kwargs,
+                progress_step_offset=(segment - 1) * steps,
+                progress_total_steps=segments * steps,
+                progress_message=f"Segment {segment}/{segments}: denoising {step_index + 1}/{steps}",
+            )
+
         self._active_pipeline = pipeline
         try:
             result = pipeline(
@@ -3149,17 +3178,17 @@ class Generate(WanVACEGenerate):
                 negative_prompt=ensure_single_prompt(none_if_blank(kwargs.get("negative_prompt")), "negative prompt"),
                 height=height,
                 width=width,
-                segment_frame_length=int(kwargs.get("segment_frame_length") or 77),
+                segment_frame_length=segment_length,
                 num_inference_steps=int(kwargs.get("num_inference_steps") or 20),
                 mode=call_mode,
-                prev_segment_conditioning_frames=int(kwargs.get("previous_conditioning_frames") or 1),
+                prev_segment_conditioning_frames=overlap,
                 motion_encode_batch_size=int(kwargs.get("motion_encode_batch_size") or 1),
                 guidance_scale=float(_value_or_default(kwargs, "guidance_scale", 1)),
                 generator=generator,
                 output_type=kwargs.get("output_type") or "pil",
                 return_dict=True,
                 attention_kwargs=parse_json_object(kwargs.get("attention_kwargs_json"), "attention kwargs"),
-                callback_on_step_end=self.pipe_callback,
+                callback_on_step_end=segment_callback,
                 callback_on_step_end_tensor_inputs=callback_tensor_inputs(
                     kwargs.get("callback_on_step_end_tensor_inputs")
                 ),

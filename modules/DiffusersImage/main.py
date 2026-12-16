@@ -186,6 +186,7 @@ class ImagePipelineAdapter:
     resize_reference_to_output: bool = False
     preserve_explicit_outpaint_canvas: bool = False
     expand_feathered_outpaint_sampling_mask: bool = False
+    returns_inpaint_crop: bool = False
     max_sequence_length: int = 512
     max_sequence_length_parameter: str = "max_sequence_length"
     max_reference_images: int = 1
@@ -1225,6 +1226,7 @@ IMAGE_PIPELINE_ADAPTERS = {
         max_output_side=1024,
         max_sequence_length=512,
         expand_feathered_outpaint_sampling_mask=True,
+        returns_inpaint_crop=True,
         # The exact 90b4 source declares true_cfg_scale but never reads it.
         # Keep the generic, functioning guidance_scale contract and reject a
         # stale graph that tries to target the inert upstream parameter.
@@ -1669,6 +1671,7 @@ IMAGE_PIPELINE_ADAPTERS = {
         artifact_pipeline_classes=("FluxKontextPipeline", "FluxKontextInpaintPipeline"),
         safe_serialization_required=True,
         preserve_explicit_outpaint_canvas=True,
+        returns_inpaint_crop=True,
         guidance_parameter="true_cfg_scale",
         secondary_guidance_parameter="guidance_scale",
         secondary_guidance_default=2.5,
@@ -3979,7 +3982,9 @@ class OutpaintCanvas(NodeBase):
         }
 
 
-def composite_masked_pil_outputs(outputs: Any, source: Any, mask: Any) -> list[Image.Image]:
+def composite_masked_pil_outputs(
+    outputs: Any, source: Any, mask: Any, *, crop_padding: int = 0
+) -> list[Image.Image]:
     """Keep generic inpaint outputs byte-stable outside a white-generate mask."""
     source_image = source if isinstance(source, Image.Image) else None
     mask_image = mask if isinstance(mask, Image.Image) else None
@@ -4000,8 +4005,25 @@ def composite_masked_pil_outputs(outputs: Any, source: Any, mask: Any) -> list[I
             "Diffusers image inpaint requires PIL source, mask, and output images for mask-safe compositing."
         )
 
+    crop_processor = None
+    if crop_padding > 0:
+        from diffusers.image_processor import VaeImageProcessor
+
+        crop_processor = VaeImageProcessor()
     composited = []
     for image in generated:
+        if crop_processor is not None:
+            # These pipelines return only the scaled crop. Mirror Diffusers'
+            # overlay geometry using the actual render size (Kontext may resize),
+            # leaving the soft mask for the single composite below.
+            x, y, right, bottom = crop_processor.get_crop_region(
+                mask_image, *image.size, pad=crop_padding
+            )
+            patch = crop_processor.resize(
+                image, height=bottom - y, width=right - x, resize_mode="crop"
+            )
+            image = source_image.convert("RGB")
+            image.paste(patch, (x, y))
         target_size = image.size
         normalized_source = source_image.convert("RGB")
         if normalized_source.size != target_size:
@@ -5865,11 +5887,15 @@ def _check_packed_attention(pipeline, values, device, torch):
 
 
 def _vae_source_pixels(pipeline, image):
-    """Keep pixel sources distinct from four-channel latent inputs to an RGB VAE."""
+    """Match PIL sources to the encoder's pixel channels, independently of its latent width."""
     processor = getattr(getattr(pipeline, "image_processor", None), "config", None)
-    vae = getattr(getattr(pipeline, "vae", None), "config", None)
-    if (getattr(vae, "in_channels", None) == 3
-            and getattr(processor, "vae_latent_channels", None) == 4
+    encoder = getattr(pipeline, "vae", None)
+    if encoder is None:
+        encoder = getattr(pipeline, "movq", None)
+    config = getattr(encoder, "config", None)
+    # AutoencoderKLQwenImage calls the encoder's input channel count input_channels.
+    channels = getattr(config, "in_channels", getattr(config, "input_channels", None))
+    if (channels == 3
             and getattr(processor, "do_convert_rgb", None) is False
             and not getattr(processor, "do_convert_grayscale", False)):
         return _convert_pil_to_rgb(image)
@@ -6100,6 +6126,7 @@ class Inpaint(Edit):
             result.get("images"),
             values["image"],
             values["mask_image"],
+            crop_padding=values["padding_mask_crop"] if adapter.returns_inpaint_crop else 0,
         )
         return result
 

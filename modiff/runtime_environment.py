@@ -74,6 +74,9 @@ def prepare_worker_environment(*, project: Path) -> None:
     """Give a direct `main.py --worker` the supervisor's pre-import settings."""
     if not sys.platform.startswith("linux"):
         return
+    # ImageIO normally runs os.setpgrp in a forked FFmpeg child. Calling
+    # Python before exec can deadlock after Torch starts native threads.
+    os.environ.setdefault("IMAGEIO_FFMPEG_NO_PREVENT_SIGINT", "1")
     inherited = os.environ.get("LD_LIBRARY_PATH")
     configure_launch_profile(os.environ, venv=Path(sys.prefix), project=project)
     if os.environ.get("LD_LIBRARY_PATH") != inherited:

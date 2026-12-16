@@ -72,6 +72,26 @@ def test_anima_controls_and_validation_use_the_upstream_patch_grid():
             _anima_image_dimensions(512, value)
 
 
+def test_anima_image_stage_encodes_rgb_without_mutating_rgba_source(monkeypatch):
+    from PIL import Image
+    from modules.ModularDiffusers import workflow_blocks as blocks
+
+    source = Image.new("RGBA", (512, 512), (27, 91, 32, 120))
+    received = {}
+    stage = WorkflowImageEncode("edit-source")
+    monkeypatch.setattr(stage, "_prepare_pipeline", lambda **kw: ("token", lambda **args: received.update(args)))
+    monkeypatch.setattr(blocks, "_require_workflow_state", lambda *args, **kw: {})
+    monkeypatch.setattr(blocks, "_issue_workflow_state", lambda **kw: {})
+    monkeypatch.setattr(blocks, "modular_generator_from_seed", lambda *args: None)
+    stage.execute(
+        pipeline_class="AnimaModularPipeline", workflow_id="img2img", block_path="vae_encoder",
+        image=source, width=512, height=512,
+    )
+    assert received["image"].mode == "RGB"
+    assert received["image"].getpixel((0, 0)) == (27, 91, 32)
+    assert source.getpixel((0, 0)) == (27, 91, 32, 120)
+
+
 @requires_transformers
 def test_real_anima_latent_preparation_uses_bound_vae_geometry():
     from diffusers.modular_pipelines.anima.before_denoise import AnimaPrepareLatentsStep

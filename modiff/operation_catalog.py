@@ -15,6 +15,38 @@ _STANDARD_DEFAULT_MODULES = {
     "modules.DiffusersImage", "modules.DiffusersAudio", "modules.DiffusersVideo", "modules.DiffusersThreeD",
 }
 
+# Older inpainting profiles predate the capability records on execution specs.
+# Use the reviewed Qwen creator settings and the ordinary FLUX Fill recipe
+# (embedded guidance), never the generic four-step sampler's defaults.
+_INPAINT_RECIPE_DEFAULTS = {
+    "qwen-image:inpaint-direct": (50, 4.5),
+    "qwen-edit:direct-inpaint": (40, 4.0),
+    "flux-fill:direct": (50, 30.0),
+}
+
+
+def _video_adapter_defaults(pipeline, task):
+    """Bind the reviewed hidden dependency when creating a new video loader."""
+    from modiff.studio_execution_specs import (
+        LTX2_IC_LORA_CANNY_WEIGHT_NAME, studio_model_dependencies_for_pair,
+    )
+
+    # The direct and equivalent in-context profiles use the same reviewed
+    # Canny artifact, registered under the modular capability.
+    owner = "LTX2ModularPipeline" if pipeline == "LTX2InContextPipeline" else pipeline
+    values = {}
+    for item in studio_model_dependencies_for_pair(owner, task):
+        if item["id"] in {"animatediff-motion-adapter-v1-5-2", "animatelcm-motion-adapter-and-lora"}:
+            key = "motion_adapter"
+        elif item["id"] == "ltx2-ic-lora-canny-control":
+            key = "ic_lora"
+            values["ic_lora_weight_name"] = LTX2_IC_LORA_CANNY_WEIGHT_NAME
+        else:
+            continue
+        values[key + "_id"] = {"source": "hub", "value": item["repo"]}
+        values[key + "_revision"] = item["revision"]
+    return values
+
 
 def fresh_library_defaults(module, action, params):
     """Seed only newly inserted cards, before asynchronous field actions run."""
@@ -115,6 +147,7 @@ def seed_standard_operation_defaults(node, profile):
             defaults.update(
                 num_frames=capability.get("recommendedFrames"),
                 frame_rate=capability.get("recommendedFps"),
+                strength=capability.get("recommendedStrength"),
                 max_sequence_length=capability.get("recommendedMaxSequenceLength"),
             )
         elif node["module"] == "modules.DiffusersThreeD":
@@ -123,6 +156,9 @@ def seed_standard_operation_defaults(node, profile):
         from modules.DiffusersImage.main import IMAGE_PIPELINE_ADAPTERS
 
         adapter = IMAGE_PIPELINE_ADAPTERS[profile.pipeline_class]
+        if not capability and profile.id in _INPAINT_RECIPE_DEFAULTS:
+            steps, guidance = _INPAINT_RECIPE_DEFAULTS[profile.id]
+            defaults.update(num_inference_steps=steps, guidance_scale=guidance)
         if adapter.secondary_guidance_parameter == "guidance_scale":
             # Historical fields route primary guidance to true CFG. The
             # reviewed model recommendation is distilled guidance; opt new
@@ -210,7 +246,7 @@ def _standard_schema(contract, modules):
         adapter = VIDEO_PIPELINE_ADAPTERS[pipeline]
         signal = _adapter_signal(adapter)
         if action == "LoadPipeline":
-            values = {"pipeline_class": pipeline}
+            values = {"pipeline_class": pipeline, **_video_adapter_defaults(pipeline, task)}
         else:
             fields = video_operation_field_params(adapter, task, contract['operationId'])
             values = {"video_contract": _adapter_signal(adapter), "mode": task}
