@@ -60,6 +60,6 @@ jobs:
           ref: 7ecb1e1b4fe500be7fb7381a7bb79a24d7fa3941
           path: .reviewed-upstream/diffusers
           persist-credentials: false
-      - run: ${{ matrix.managed-python }} -m pytest -q
+      - run: ${{ matrix.managed-python }} -m pytest -q -p scripts.runtime_upgrade_review
         env:
           MODIFF_DIFFUSERS_CATALOG_SOURCE: ${{ github.workspace }}/.reviewed-upstream/diffusers/src/diffusers

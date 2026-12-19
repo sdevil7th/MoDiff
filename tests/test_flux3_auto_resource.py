@@ -270,6 +270,39 @@ def test_reference_witness_binds_actual_order_geometry_and_pixels():
         reference_image_resource_witness([Image.new('RGB', (1040, 512))])
 
 
+@pytest.mark.parametrize('stored,source_bytes,cast_bytes', [('F32', 24, 0), ('BF16', 12, 24)])
+def test_native_census_keeps_vae_fp32_and_only_casts_floating_weights(tmp_path, stored, source_bytes, cast_bytes):
+    import json
+    from test_artifact_weight_memory import write_weights
+    from modiff.artifact_weight_memory import native_parameter_conversion_reserve
+
+    revision = 'a' * 40
+    snapshot = tmp_path / 'hub' / 'models--test--model' / 'snapshots' / revision
+    for name in ('text_encoder', 'vae', 'transformer'):
+        (snapshot / name).mkdir(parents=True)
+    index = {'_class_name': 'Flux3DistilledModularPipeline',
+        'text_encoder': ['transformers', 'Qwen3VLForConditionalGeneration', {}],
+        'vae': ['diffusers', 'AutoencoderKLFlux2', {}],
+        'transformer': ['diffusers', 'Flux3Transformer2DModel', {}]}
+    (snapshot / 'modular_model_index.json').write_text(json.dumps(index))
+    write_weights(snapshot / 'text_encoder/model.safetensors', {'matrix': ('BF16', [3, 4], 24)})
+    write_weights(snapshot / 'transformer/model.safetensors', {'matrix': ('BF16', [2, 4], 16)})
+    write_weights(snapshot / 'vae/model.safetensors',
+                  {'matrix': (stored, [2, 3], source_bytes), 'counter': ('I64', [1], 8)})
+    status = {'complete': True, 'snapshots': [{'complete': True, 'path': str(snapshot)}]}
+    bound, reserve, dequant = flux3_auto_resource.parameter_census(status,
+        'Flux3DistilledModularPipeline', 'test/model', revision, 'bfloat16', weight_format='native')
+    assert dequant is None
+    assert bound['components'] == {'text_encoder': 24, 'vae': 32, 'transformer': 16}
+    assert bound['totalBytes'] == 72 and bound['largestComponentBytes'] == 32
+    vae = reserve['components']['vae']
+    assert vae['sourcePayloadBytes'] == source_bytes + 8
+    assert vae['requestedPayloadBytes'] == 32 and vae['convertedTargetBytes'] == cast_bytes
+    conversion = native_parameter_conversion_reserve(reserve, lower_bound=bound,
+        execution_path='modular-diffusers', offload_mode='model_cpu', device='cuda:0', dtype='bfloat16')
+    assert conversion == {'systemRamBytes': 72 + (source_bytes if cast_bytes else 0), 'vramBytes': 0}
+
+
 def test_packed_census_retains_scales_fp32_norms_and_cold_overlap(tmp_path, monkeypatch):
     import json
     from test_artifact_weight_memory import write_weights
@@ -298,13 +331,15 @@ def test_packed_census_retains_scales_fp32_norms_and_cold_overlap(tmp_path, monk
     status = {'complete': True, 'snapshots': [{'complete': True, 'path': str(snapshot)}]}
     bound, reserve, dequant = flux3_auto_resource.parameter_census(status,
         'Flux3DistilledModularPipeline', 'test/model', revision, 'bfloat16')
-    assert bound['components'] == {'text_encoder': 24, 'vae': 12, 'transformer': 40}
-    assert bound['totalBytes'] == 76 and bound['largestComponentBytes'] == 40
+    assert bound['components'] == {'text_encoder': 24, 'vae': 24, 'transformer': 40}
+    assert bound['totalBytes'] == 88 and bound['largestComponentBytes'] == 40
+    assert reserve['components']['vae']['requestedPayloadBytes'] == 24
+    assert reserve['components']['vae']['convertedTargetBytes'] == 0
     assert reserve['components']['transformer']['sourcePayloadBytes'] == 32
     assert reserve['components']['transformer']['requestedPayloadBytes'] == 40
     conversion = native_parameter_conversion_reserve(reserve, lower_bound=bound,
         execution_path='modular-diffusers', offload_mode='model_cpu', device='cuda:0', dtype='bfloat16')
-    assert conversion == {'systemRamBytes': 108, 'vramBytes': 0}
+    assert conversion == {'systemRamBytes': 120, 'vramBytes': 0}
     assert dequant['vramBytes'] == 64
     assert flux3_auto_resource.parameter_census(status, 'Flux3DistilledModularPipeline',
         'test/model', revision, 'float32') == (None, None, None)

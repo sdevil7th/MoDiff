@@ -18699,7 +18699,7 @@ for _old_id, _pipeline, _label, _repository, _revision, _steps, _cfg in _FLUX3_C
             defaultWeightFormat='fp8r',
             defaultSize={'width': 512, 'height': 512, 'aspectRatio': '1:1'},
             autoEligible=True,
-            notes=['Explicit Expert authoring requires the reviewed optional Diffusers provider.',
+            notes=['Uses the reviewed Diffusers 0.43.0 base installation or the verified original provider.',
                    'Runtime readiness, model fit, native output and Auto/template qualification are separate.',
                    'An explicit connected text-encoder NF4 configuration has a separate bounded NVFP4 Auto recipe; it is never a default.'],
         )
@@ -18709,7 +18709,8 @@ for _old_id, _pipeline, _label, _repository, _revision, _steps, _cfg in _FLUX3_C
             'executionPath': 'modular-diffusers', 'pipelineClass': _pipeline,
             'declaredExecutionProfileIds': [_public_id],
             'boundedWeightFormatRecipe': 'flux3-fp8r-windows-model-cpu:v1',
-            'additionalBoundedWeightFormatRecipes': ['flux3-fp8r-linux-gfx1151-shared:v1'],
+            'additionalBoundedWeightFormatRecipes': ['flux3-fp8r-linux-gfx1151-shared:v1'] + (
+                ['flux3-native-linux-gfx1151-shared:v1'] if _pipeline == 'Flux3DistilledModularPipeline' else []),
             'explicitComponentQuantizationRecipe': 'flux3-nvfp4-text-nf4-windows-model-cpu:v1',
             'qualityDefaults': {'width': 512, 'height': 512, 'steps': _steps,
                                 'guidanceScale': 3.5 if _cfg else 1.0, 'maxSequenceLength': 8192},

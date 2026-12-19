@@ -155,6 +155,9 @@ def test_normal_text_to_image_has_no_optional_install_or_activation_gate(monkeyp
 
 @pytest.mark.parametrize("profile_id,expected_status", [(TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID, "base"), (GALLERY_MEDIA_RUNTIME_PROFILE_ID, "repair_required")])
 def test_obsolete_core_overlays_never_shadow_native_libraries(monkeypatch, profile_id, expected_status):
+    # Simulate a clean worker and restore both values after activation.
+    monkeypatch.setenv("MODIFF_RUNTIME_OVERLAY_STATUS", "base")
+    monkeypatch.setenv("MODIFF_RUNTIME_OVERLAY_MESSAGE", "")
     state = {"activeEnvironmentId": "runtime-1-12345678", "activeTrustClass": "artifact_locked_optional", "_storageStatus": "ok"}
     saved = Mock()
     monkeypatch.setattr(base_runtime, "base_runtime_status", verified_base)
@@ -204,6 +207,10 @@ def test_native_optional_binding_detects_pypi_cuda_builds_without_a_version_suff
 
 
 def test_reset_to_base_clears_only_selection_pointers_under_the_install_lease(monkeypatch):
+    # Reset mutates the worker's restart flag and clears the startup message.
+    # The simulated restart must not block the next graph in this pytest process.
+    monkeypatch.setenv("MODIFF_RUNTIME_OVERLAY_STATUS", "active")
+    monkeypatch.setenv("MODIFF_RUNTIME_OVERLAY_MESSAGE", "test worker")
     state = {"activeEnvironmentId": "runtime-1-12345678", "previousEnvironmentId": "runtime-2-12345678",
         "activeTrustClass": "artifact_locked_optional", "previousTrustClass": "artifact_locked_optional",
         "enabledCapabilities": ["torchao"], "_storageStatus": "ok"}
@@ -222,6 +229,8 @@ def test_reset_to_base_clears_only_selection_pointers_under_the_install_lease(mo
     reserved.assert_not_called()
     result = optimization_packages.reset_optional_runtime_to_base(consent=True)
     assert result["restartRequired"] and result["target"] == "base"
+    assert os.environ["MODIFF_RUNTIME_OVERLAY_STATUS"] == "restart_required"
+    assert "MODIFF_RUNTIME_OVERLAY_MESSAGE" not in os.environ
     assert result["state"]["enabledCapabilities"] == ["torchao"]
     assert all(result["state"][key] is None for key in ("activeEnvironmentId", "previousEnvironmentId", "activeTrustClass", "previousTrustClass"))
     released.assert_called_once_with(reserved.return_value)

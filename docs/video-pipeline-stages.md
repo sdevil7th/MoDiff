@@ -138,8 +138,9 @@ New H3 and Pika graphs share Model Setup, prompt encoding, video/audio denoising
 decoding and export operations. Keyframe/reference workflows add the real media
 preparation and VAE encoding stages. They retain the selected model in their
 backend-owned state; they do not create model-named client nodes. H3's new
-`minimax-h3:official-provider:v1` profile requires the same exact reviewed video
-provider as Pika. It exposes Steps; Pika retains its fixed sampler. Old H3 nodes,
+`minimax-h3:official-provider:v1` profile and Pika share two reviewed routes,
+the locked Diffusers 0.43.0 base or the exact optional video provider.
+MiniMax exposes Steps. Pika retains its fixed sampler. Old H3 nodes,
 all three original specification hashes and the immutable library definitions
 are preserved. Retained source-era profile selections require an explicit rebind
 before execution under a different provider; saved values are not migrated.
@@ -250,7 +251,7 @@ their original contract. This hierarchy collection enables structural authoring;
 it does not grant edited-tree execution or runtime/publication qualification.
 
 Pika's explicit `pika-h3-flex:official-provider:v1` Expert profile binds all three
-tasks to the exact optional video provider and immutable model artifact. Its
+tasks to the reviewed base or optional video provider and the immutable model artifact. Its
 shared-stage specification omits sampler overrides. Group Disk is an explicit
 implemented strategy, including the resident audio VAE; it is not an Auto or
 hardware qualification. Automatic template acquisition remains closed until the

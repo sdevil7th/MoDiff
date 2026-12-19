@@ -30,8 +30,7 @@ def require_flux3_api():
     import diffusers
     names = ('Flux3Transformer2DModel', 'Flux3ModularPipeline', 'Flux3DistilledModularPipeline')
     missing = [name for name in names if getattr(diffusers, name, None) is None]
-    if missing:
-        pytest.skip('Official Flux3 API unavailable in this runtime: ' + ', '.join(missing))
+    assert not missing, f'Official Flux3 API unavailable in this runtime: {missing}'
 
 
 def tiny_transformer(model):
@@ -138,6 +137,8 @@ def runtime(tmp_path, monkeypatch):
     for field in ('work_dir', 'data', 'images', 'videos', 'audio', 'models', 'upscalers', 'temp'):
         monkeypatch.setitem(CONFIG.paths, field, str(tmp_path / field))
     monkeypatch.setitem(CONFIG.hf, 'cache_dir', str(tmp_path / 'hub'))
+    # Never scan a real secondary cache or use live weights in this fixture.
+    monkeypatch.setattr('utils.huggingface._hf_cache_locations', lambda: [('unit', str(tmp_path / 'hub'))])
     monkeypatch.setitem(CONFIG.hf, 'online_status', 'Offline')
     monkeypatch.delenv('MODIFF_SUPERVISOR_QUEUE_STATE', raising=False)
     manager, events, faults = ComponentsManager(), [], {}

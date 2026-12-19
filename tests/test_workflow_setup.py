@@ -16,6 +16,41 @@ class Request:
 
 
 class WorkflowSetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_setup_reports_same_graph_level_block_as_submission(self):
+        server = object.__new__(WebServer)
+        server.instance = "current-worker"
+        graph = {"nodes": {"load": {"module": "modules.Video", "action": "Load", "params": {}}},
+                 "paths": [["load"]]}
+        requirement = {"schemaVersion": 1, "delivery": "optional_overlay", "requiredNow": True,
+                       "profileIds": ["media"], "executionProfileIds": ["media:load"],
+                       "state": "wrong_version", "reason": "optional_runtime_wrong_version"}
+        from modiff.optional_runtime_execution import optional_runtime_blocker_payload
+        with mock.patch("modiff.server.graph_optional_runtime_requirement", return_value=requirement):
+            response = await server.runtime_workflow_setup(Request({"schemaVersion": 1, "graph": graph}))
+        self.assertEqual(json.loads(response.text)["executionBlocker"],
+                         optional_runtime_blocker_payload(requirement)["message"])
+
+    def test_runtime_blocker_identifies_reviewed_build_without_echoing_arbitrary_metadata(self):
+        from modiff.optional_runtimes import DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID
+        from modiff.optional_runtime_execution import optional_runtime_blocker_payload
+
+        requirement = {"profileIds": [DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID, "untrusted-file-path"],
+                       "state": "wrong_version", "requiredNow": True}
+        with mock.patch("importlib.metadata.version", return_value="0.43.0"):
+            message = optional_runtime_blocker_payload(requirement)["message"]
+        self.assertIn("MiniMax H3 Image", message)
+        self.assertIn("diffusers 0.42.0.dev0", message)
+        self.assertIn("875373a", message)
+        self.assertIn("0.43.0", message)
+        self.assertNotIn("untrusted-file-path", message)
+        self.assertNotIn("repair", message.lower())
+        for value in ("secret/path", "0.42.0.dev0", "0.43.0\nprivate"):
+            with mock.patch("importlib.metadata.version", return_value=value):
+                message = optional_runtime_blocker_payload(requirement)["message"]
+            self.assertNotIn("secret", message)
+            self.assertNotIn("private", message)
+            self.assertNotIn("This server has", message)
+
     async def test_inspection_reuses_runtime_guard_and_groups_exact_shared_requirements(self):
         server = object.__new__(WebServer)
         server.instance = "current-worker"

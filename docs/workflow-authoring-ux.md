@@ -53,7 +53,8 @@ When Run is blocked, open the status in Studio. Each required input appears once
 when both the file check and the graph check find it. Two inputs with the same name
 can still need two separate files. **Choose model** opens the model picker on a visible
 owner. **Choose source image** and **Choose mask** open the relevant backend file
-picker. Use the upload area on Media Input for a file on this computer. For a nested
+picker. The folder list shows the server workspace. Choose **Upload from this device**
+to copy a local file to the server, or drop it on the **Media Input** card. For a nested
 or ambiguous input, use **Inspect node** and expand its Block. Recheck after switching
 tabs or changing the graph. Auto checks memory separately before dispatch.
 
@@ -61,6 +62,24 @@ An unbound draft starts with an empty model, revision, execution profile and che
 variant. Choose an exact model for the task or connect a compatible supplier. An
 independent **Checkpoint variant** control, when present, refines the selected model.
 Opening the picker never downloads weights or approves terms.
+
+**Check the active task.** A tab keeps its workflow name. Connecting a source to
+**Encode Inputs** can change the active task from text generation to an image edit.
+**Generate Edited Image** sets sampling and decodes the result. Use **Encode Inputs**
+for the prompt and image, or **Edit image and guides** on the source to crop or draw.
+Removing a source leaves the edit task active so you can replace the image. If you
+want a text-only workflow, open the blocked Run status. When one compatible task
+can remove the missing input, preview the change and review the settings before
+applying it. Otherwise use **Model Setup → Change model / task**.
+The text task keeps the previous image encoder in its inactive draft. Connecting
+an image again restores compatible settings. If the saved runtime settings
+cannot be restored together, review the new defaults or cancel the connection.
+
+**Check the weight format.** One model revision can offer several formats.
+If another compatible format is installed, choose **Review installed weights**.
+For manual placement, use **Custom memory** and explicitly select the installed
+format. Changing the memory policy alone keeps the existing format. Check that
+the device has enough memory for your selection before starting a run.
 
 **Templates** keeps the search and filters while you inspect a recipe. In a comparison,
 focus the divider and press Left or Right to move it, or Home and End for a single

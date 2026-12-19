@@ -14,6 +14,54 @@ actual_plan = shared_actual_plan
 GIB = 1024**3
 
 
+@pytest.mark.parametrize('hardware,device,profile', [
+    ({'platform': 'darwin'}, 'mps:0', 'flux3-klein:official-provider:v1'),
+    (None, 'cuda:1', 'flux3-klein:official-provider:v1'),
+    (None, 'cuda:0', 'flux3-klein-base:official-provider:v1'),
+])
+def test_native_blocker_identifies_its_own_hardware_contract(hardware, device, profile):
+    reasons = resources.workload_missing({'weightFormat': 'native', 'device': device},
+                                        hardware or linux_hardware(), profile)
+    assert len(reasons) == 1 and 'Native Auto' in reasons[0] and 'gfx1151' in reasons[0]
+
+
+@pytest.mark.parametrize('field', ['unet', 'lora_list'])
+def test_native_override_blockers_do_not_identify_another_format(actual_plan, field):
+    plan, hardware, _ = actual_plan
+    hardware.clear()
+    hardware.update(linux_hardware())
+    graph = flux_graph(PROFILES[0], 'text_to_image')
+    params = graph['nodes']['models']['params']
+    params['weight_format'] = {'value': 'native'}
+    params[field] = {'value': ['unreviewed']}
+    refused = plan(graph)
+    assert not refused['canAutoRun']
+    assert any('FLUX.3 Auto' in issue and 'LoRA' in issue for issue in refused['issues'])
+    assert all('FP8r' not in issue for issue in refused['issues'])
+
+
+def test_linux_klein_native_auto_requires_complete_storage_and_checked_hardware(actual_plan, monkeypatch):
+    plan, hardware, _ = actual_plan
+    graph = flux_graph(PROFILES[0], 'text_to_image')
+    graph['nodes']['models']['params']['weight_format'] = {'value': 'native'}
+    assert not plan(graph)['canAutoRun']
+    hardware.clear()
+    hardware.update(linux_hardware())
+    original = resources.parameter_census
+    monkeypatch.setattr(resources, 'parameter_census',
+                        lambda *args, weight_format: (*original(*args)[:2], None) if weight_format == 'native' else None)
+    monkeypatch.setattr(resources, 'linux_working_reserve', lambda *args:
+                        {'systemRamBytes': GIB, 'vramBytes': 8*GIB,
+                         'proofScope': 'flux3_linux_source_working_reserve_v1'})
+    result = plan(graph)
+    assert result['canAutoRun'], result['issues']
+    assert result['loaders'][0]['settings']['weightFormat'] == 'native'
+    assert 'native' in result['loaders'][0]['candidateId']
+    assert result['sharedMemory']
+    hardware['systemMemory']['availableBytes'] = GIB
+    assert not plan(graph)['canAutoRun']
+
+
 def linux_hardware():
     device = {'type': 'cuda', 'device': 'cuda:0', 'index': 0, 'backend': 'rocm',
               'vendor': 'amd', 'architecture': 'gfx1151', 'memory_kind': 'shared',
@@ -121,6 +169,10 @@ def test_linux_reservations_cover_all_admitted_prompt_and_reference_geometry():
     assert edit['jointTokens'] == 14336
     assert plain['vramBytes'] >= 3*32*8192**2*4
     assert edit['vramBytes'] >= 3*24*14336**2*4
+    for side, reservation in ((512, plain), (1024, edit)):
+        # VAE feature maps and mid-block attention stay in FP32.
+        assert reservation['vaeBytes'] >= (32*side**2*128 + 3*(side//8)**4)*4
+        assert reservation['vramBytes'] >= reservation['vaeBytes']
     assert edit['systemRamBytes'] > plain['systemRamBytes'] > 0
     assert edit['vramBytes'] > plain['vramBytes']
     assert edit['inferencePeakMeasured'] is False

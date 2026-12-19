@@ -133,10 +133,8 @@ def test_pika_index_alias_does_not_admit_other_classes_or_sources(published_inde
 
 
 def test_actual_installed_pipeline_accepts_the_pinned_index_before_weight_loading(monkeypatch):
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        pytest.skip('Requires the installed exact reviewed video provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
     document = json.loads((Path(__file__).parent / 'fixtures/pika_h3_flex_modular_index.v1.json').read_bytes())
     monkeypatch.setattr(loaders, '_load_reviewed_pipeline_index', lambda *a: (loaders.ModularPipeline.config_name, deepcopy(document)))
     assert loaders._validate_reviewed_pipeline_index(PIKA_PIPELINE, PIKA_REPOSITORY, PIKA_REVISION)[1] == document
@@ -144,10 +142,8 @@ def test_actual_installed_pipeline_accepts_the_pinned_index_before_weight_loadin
 
 @pytest.mark.parametrize('workflow', ['t2va', 'fl2va', 'ref2va'])
 def test_actual_reviewed_factory_prunes_published_index_without_loading_weights(workflow):
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        pytest.skip('Requires the installed and validated exact newer video provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
     from diffusers import ComponentsManager, ModularPipeline
     from transformers import Qwen2TokenizerFast
     # Publisher metadata only, from the exact Pika revision above; no weights.

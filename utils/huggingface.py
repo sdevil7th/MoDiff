@@ -9,6 +9,7 @@ from modiff.config import CONFIG
 from modiff.model_artifact_catalog import resolve_model_revision
 from collections import Counter
 from contextlib import contextmanager
+from contextvars import ContextVar
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 import hashlib
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -87,6 +89,7 @@ def _common_appdata_hf_cache_candidates():
 
 HF_CACHE_REPO_PREFIXES = ('models--', 'datasets--', 'spaces--')
 HF_DOWNLOAD_PLAN_FILE_PREVIEW_LIMIT = 200
+_MAX_RECEIPT_BYTES = 2 * 1024 * 1024
 HF_DOWNLOAD_FREE_SPACE_RESERVE_BYTES = 64 * 1024**3
 
 
@@ -166,20 +169,6 @@ def app_hub_download_mode(*, repair: bool = False):
         yield
 
 
-def _path_looks_like_hf_cache_root(path_obj: Path):
-    if not path_obj.exists() or not path_obj.is_dir():
-        return False
-
-    try:
-        for child in path_obj.iterdir():
-            if child.is_dir() and child.name.startswith(HF_CACHE_REPO_PREFIXES) and (child / 'snapshots').exists():
-                return True
-    except OSError:
-        return False
-
-    return False
-
-
 def _discover_hf_cache_roots(root_path: Path, source_label: str, limit: int = 16, max_depth: int = 6):
     roots = []
     seen = set()
@@ -192,9 +181,6 @@ def _discover_hf_cache_roots(root_path: Path, source_label: str, limit: int = 16
             return
         seen.add(normalized)
         roots.append((f'{source_label} discovered Hugging Face cache', str(path_obj)))
-
-    if _path_looks_like_hf_cache_root(root_path):
-        add_root(root_path)
 
     try:
         for current_root, dirs, _ in os.walk(root_path):
@@ -211,9 +197,14 @@ def _discover_hf_cache_roots(root_path: Path, source_label: str, limit: int = 16
                 dirs[:] = []
                 continue
 
-            if _path_looks_like_hf_cache_root(current_path):
+            # os.walk already classified these entries. Avoid a second full
+            # directory scan and a stat per unrelated file on Windows.
+            if any(name.startswith(HF_CACHE_REPO_PREFIXES) and (current_path / name / 'snapshots').is_dir()
+                   for name in dirs):
                 add_root(current_path)
-                dirs[:] = [directory for directory in dirs if not directory.startswith(HF_CACHE_REPO_PREFIXES)]
+                dirs[:] = [name for name in dirs if not name.startswith(HF_CACHE_REPO_PREFIXES)]
+            if depth == max_depth:
+                dirs.clear()
     except OSError:
         pass
 
@@ -229,7 +220,27 @@ def _discovered_appdata_hf_cache_roots():
     return _dedupe_locations(candidates)
 
 
+_OBSERVATION_ROOTS = ContextVar('hf_observation_roots', default=None)
+
+
+@contextmanager
+def cache_observation_scope():
+    """Share directory discovery only during one synchronous, read-only inspection."""
+    roots = _OBSERVATION_ROOTS.get()
+    if roots is not None:
+        yield
+        return
+    token = _OBSERVATION_ROOTS.set(tuple(_hf_cache_locations()))
+    try:
+        yield
+    finally:
+        _OBSERVATION_ROOTS.reset(token)
+
+
 def _hf_cache_locations():
+    roots = _OBSERVATION_ROOTS.get()
+    if roots is not None:
+        return list(roots)
     candidates = []
     configured = _resolved_path(CONFIG.hf['cache_dir'])
     default = _resolved_path(str(HUGGINGFACE_HUB_CACHE))
@@ -1178,13 +1189,47 @@ def _stage_verified_cached_lfs_blobs(repo_id: str, cache_dir: str | None, plan: 
     return {'files': staged_files, 'bytes': staged_bytes}
 
 
+def read_repo_download_plan(repo_id: str, cache_dir: str | None):
+    """Read a bounded, regular receipt from this repository's own cache root."""
+    from modiff.hf_cache_layout import _require_unlinked_directory
+
+    try:
+        repo_path = _repo_cache_dir(repo_id, cache_dir)
+        _require_unlinked_directory(repo_path)
+        path = repo_path / '.modiff_download_plan.json'
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > _MAX_RECEIPT_BYTES:
+            return None
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+        with os.fdopen(os.open(path, flags), 'rb') as handle:
+            if not os.path.samestat(before, os.fstat(handle.fileno())):
+                return None
+            body = handle.read(_MAX_RECEIPT_BYTES + 1)
+        if len(body) > _MAX_RECEIPT_BYTES:
+            return None
+        receipt = json.loads(body.decode('utf-8'))
+        if (isinstance(receipt, dict) and receipt.get('repo_id', repo_id) == repo_id
+                and isinstance(receipt.get('files'), list) and len(receipt['files']) <= HF_DOWNLOAD_PLAN_FILE_PREVIEW_LIMIT):
+            return receipt
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
 def _write_repo_download_plan(repo_id: str, cache_dir: str | None, plan: dict):
+    from modiff.hf_cache_layout import _require_unlinked_directory
+
     try:
         repo_path = _repo_cache_dir(repo_id, cache_dir)
         repo_path.mkdir(parents=True, exist_ok=True)
+        _require_unlinked_directory(repo_path)
+        receipt = repo_path / '.modiff_download_plan.json'
+        if receipt.is_symlink() or getattr(receipt, 'is_junction', lambda: False)():
+            return
         payload = {
             'repo_id': repo_id,
             'written_at': time.time(),
+            'verified_complete': plan.get('verified_complete') is True,
             'total_bytes': plan.get('total_bytes'),
             'total_file_count': plan.get('total_file_count'),
             'files': plan.get('files') if isinstance(plan.get('files'), list) else [],
@@ -1195,22 +1240,49 @@ def _write_repo_download_plan(repo_id: str, cache_dir: str | None, plan: dict):
             'revision': plan.get('revision'),
             'snapshot_commit': plan.get('snapshot_commit'),
         }
-        with (repo_path / '.modiff_download_plan.json').open('w', encoding='utf-8') as handle:
-            json.dump(payload, handle, indent=2, sort_keys=True)
+        body = json.dumps(payload, indent=2, sort_keys=True).encode('utf-8')
+        if len(body) > _MAX_RECEIPT_BYTES:
+            return
+        # Never truncate a file in place or follow a pre-existing link. Keep
+        # the previous receipt readable until the replacement has closed.
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=repo_path, delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(body)
+            os.replace(temporary, receipt)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     except Exception as e:
         logger.debug(f"Could not write download plan for {repo_id}: {e}")
 
 
-def _selected_snapshot_file_issues(repo_id: str, cache_dir: str | None, plan: dict | None):
-    """Validate selected paths, immutable identity and known sizes without scans.
+def _valid_catalog_loader_json(resolved: Path) -> bool:
+    # Only open the already contained target. Bound the read even if a file
+    # changes between the size check and open. No tensor or tokenizer payloads.
+    limit = 1024 * 1024
+    with resolved.open('rb') as handle:
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('Selected metadata exceeds the inspection limit.')
+    try:
+        return isinstance(json.loads(raw.decode('utf-8')), dict)
+    except (ValueError, RecursionError):
+        return False
 
-    This does not parse configs, hash payloads, inspect unselected files, or
-    establish runtime/model-content qualification.
+
+def _selected_snapshot_file_issues(repo_id: str, cache_dir: str | None, plan: dict | None, *,
+                                   findings=None, validate_loader_json=False):
+    """Check named paths and sizes, optionally parsing bounded catalog metadata.
+
+    This does not hash payloads, inspect unselected files, or establish
+    runtime/model-content qualification.
     """
     file_issues = []
     expected_files = _plan_validation_files(plan)
     if expected_files:
-        from modiff.hf_cache_layout import resolve_snapshot_cache_file
+        from modiff.hf_cache_layout import MissingCacheDirectory, resolve_snapshot_cache_file
         repo_path = _repo_cache_dir(repo_id, cache_dir)
         selected_snapshot = _snapshot_dir_for_plan(repo_path, plan)
         identities = {value for key in ('snapshot_commit', 'revision')
@@ -1236,7 +1308,20 @@ def _selected_snapshot_file_issues(repo_id: str, cache_dir: str | None, plan: di
                     # Unknown sizes stay unknown; presence/containment still apply.
                     if type(expected_size) is int and expected_size >= 0 and resolved.stat().st_size != expected_size:
                         file_issues.append(f'{name} does not have its exact expected byte size.')
-                except (OSError, RuntimeError, ValueError):
+                        if findings is not None:
+                            findings[name] = 'damaged'
+                    elif (validate_loader_json
+                          and (relative.name in CONFIG_FILE_NAMES or relative.name == 'modular_model_index.json'
+                               or relative.name.endswith(('_config.json', '.index.json')))
+                          and not _valid_catalog_loader_json(resolved)):
+                        file_issues.append(f'{name} is not a valid loader JSON object.')
+                        if findings is not None:
+                            findings[name] = 'damaged'
+                except (OSError, RuntimeError, ValueError) as error:
+                    if findings is not None:
+                        # No untrusted filesystem paths or exception text cross the API.
+                        findings[name] = ('absent' if isinstance(error, (FileNotFoundError, MissingCacheDirectory))
+                                          else 'inaccessible')
                     file_issues.append(f'{name} is missing or outside its managed snapshot/blob cache.')
     return file_issues
 
@@ -1966,12 +2051,41 @@ def exact_cached_snapshot_path(repo_id: str, revision: str, marker_file: str = '
         raise ValueError('Installed Hugging Face snapshot resolves outside its managed repository cache.') from error
     return snapshot
 
-def observed_catalog_cache_selections(repo_id: str):
+def _partial_snapshot_for_revision(repository, revision):
+    """Diagnostic only. Missing markers cannot authorize loading a snapshot."""
+    from modiff.hf_cache_layout import MissingCacheDirectory, _require_unlinked_directory
+
+    for _, cache_dir in _hf_cache_locations():
+        repo = _repo_cache_dir(repository, cache_dir).absolute()
+        snapshot = repo / 'snapshots' / revision
+        try:
+            for directory in (repo, snapshot.parent, snapshot):
+                _require_unlinked_directory(directory)
+        except MissingCacheDirectory:
+            continue
+        return snapshot
+    raise FileNotFoundError('The exact revision is not cached.')
+
+
+def _missing_selection_state(repository, snapshot, files):
+    receipt = read_repo_download_plan(repository, snapshot.parents[2])
+    if (not receipt or receipt.get('revision') != snapshot.name or receipt.get('files_truncated')
+            or receipt.get('total_file_count') not in (None, len(files))
+            or receipt.get('snapshot_commit') not in (None, snapshot.name)
+            or len(receipt['files']) != len(files)
+            or any(not isinstance(row, dict) or not isinstance(row.get('name'), str) for row in receipt['files'])
+            or sorted(row['name'] for row in receipt['files']) != sorted(files)):
+        return 'absent'
+    return 'damaged' if receipt.get('verified_complete') is True else 'partial'
+
+
+@cache_observation_scope()
+def observed_catalog_cache_selections(repo_id: str, *, snapshots=None):
     """Observe reviewed pipeline selections without trusting a download receipt.
 
-    Resolve the same marker and cache precedence as pipeline loaders, then stat
-    only the catalog's finite file list in that one snapshot. This is not content
-    verification, runtime qualification, or permission to download/repair files.
+    Resolve the loader's marker and cache precedence. Check only catalogued
+    paths, sizes and bounded loader metadata in that snapshot. This grants no
+    runtime qualification or permission to download or repair files.
     Other artifact layouts retain the existing inventory compatibility contract.
     """
     from modiff.model_artifact_catalog import catalog_download_inventory, read_model_artifact_catalog
@@ -1992,17 +2106,38 @@ def observed_catalog_cache_selections(repo_id: str):
         if inventory is None:
             raise ValueError('The exact catalog cache selection is unavailable.')
         repository = inventory['repo']
-        complete = False
+        findings = {}
+        sizes = {row['path']: row['byteSize'] for row in inventory['files']}
         try:
-            snapshot = exact_cached_snapshot_path(repository, revision, marker)
+            marker_found = True
+            try:
+                snapshot = exact_cached_snapshot_path(repository, revision, marker)
+            except FileNotFoundError:
+                marker_found = False
+                snapshot = _partial_snapshot_for_revision(repository, revision)
+            if snapshots is not None:
+                # Internal only. The HTTP response must never need local paths.
+                snapshots[(revision, tuple(sorted(files)))] = snapshot
             plan = {'revision': revision, 'snapshot_commit': revision, 'snapshot_path': str(snapshot),
                     'files': [{'name': row['path'], 'size': row['byteSize']} for row in inventory['files']]}
-            complete = not _selected_snapshot_file_issues(repository, str(snapshot.parent.parent.parent), plan)
+            issues = _selected_snapshot_file_issues(
+                repository, str(snapshot.parent.parent.parent), plan, findings=findings, validate_loader_json=True)
+            if (len(issues) != len(findings) or 'inaccessible' in findings.values()
+                    or (not marker_found and findings.get(marker) != 'absent')):
+                state = 'inaccessible'
+            elif 'damaged' in findings.values():
+                state = 'damaged'
+            else:
+                state = _missing_selection_state(repository, snapshot, files) if issues else 'complete'
+        except FileNotFoundError:
+            state = 'revision_missing'
         except (OSError, RuntimeError, ValueError):
-            # Missing, inaccessible, or escaped snapshots are explicit negative
-            # observations; an old receipt must not override this result.
-            pass
-        observations.append({'revision': revision, 'files': sorted(files), 'complete': complete})
+            state = 'inaccessible'
+        missing = sorted(files if state == 'revision_missing' else findings)
+        observations.append({'revision': revision, 'files': sorted(files), 'complete': state == 'complete',
+                             'state': state, 'totalBytes': sum(sizes.values()),
+                             'downloadBytes': None if state == 'inaccessible' else sum(sizes[name] for name in missing),
+                             **({'missingFiles': missing} if state != 'complete' else {})})
     if len(observations) > 32:
         raise ValueError('Catalog cache selections exceed their bound.')
     return observations or None
@@ -2284,6 +2419,8 @@ def download_hub_model(
             monitor_thread.join(timeout=1.0)
         emit('verifying')
         validation = _repair_validation_summary(model_id, cache_dir, plan)
+        if validation.get('complete') is True and plan:
+            _write_repo_download_plan(model_id, cache_dir, {**plan, 'verified_complete': True})
         emit('complete' if validation.get('complete') else 'verifying', 1.0 if validation.get('complete') else None)
         if not validation.get('complete'):
             logger.warning(f"Model download validation found repair issues for {model_id}: {validation.get('reason')}")

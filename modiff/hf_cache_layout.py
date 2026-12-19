@@ -8,11 +8,19 @@ class HuggingFaceCacheLayoutError(ValueError):
     """An installed snapshot violates the finite, owned cache layout contract."""
 
 
+class MissingCacheDirectory(HuggingFaceCacheLayoutError):
+    """A required subdirectory has not been downloaded."""
+
+
 def _require_unlinked_directory(path):
     if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
         raise HuggingFaceCacheLayoutError("Installed Hugging Face cache directories must not be linked.")
+    try:
+        path.stat()
+    except FileNotFoundError as error:
+        raise MissingCacheDirectory("Installed Hugging Face cache directory is missing.") from error
     if not path.is_dir():
-        raise HuggingFaceCacheLayoutError("Installed Hugging Face cache directory is missing.")
+        raise HuggingFaceCacheLayoutError("Installed Hugging Face cache directory is invalid.")
 
 
 def _lexical_cache_path(path):

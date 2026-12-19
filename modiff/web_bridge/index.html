@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect MoDiff Web · MoDiff Desktop</title>
+  <link rel="stylesheet" href="/web-bridge.css">
+  <script defer src="/web-bridge.js"></script>
+</head>
+<body>
+  <main>
+    <header><strong>MoDiff</strong> Desktop</header>
+    <h1 id="title">Connect MoDiff Web</h1>
+    <p id="status" role="status">Waiting for a request from MoDiff Web…</p>
+    <div id="identity" hidden>
+      <div id="site-origin"></div>
+      <strong id="pair-code" aria-label="Connection code"></strong>
+    </div>
+    <section id="consent" hidden>
+      <p>Check that the site and code match your Web tab. Only allow a connection you started.</p>
+      <p>This shares the names of installed Hugging Face repositories, including private ones, with that tab.
+        You decide which drafts to open. Running a workflow is a separate action in Desktop.</p>
+      <div class="actions">
+        <button id="decline">Decline</button>
+        <button id="allow" class="primary">Allow connection</button>
+      </div>
+    </section>
+    <section id="review" hidden>
+      <h2>Review workflow</h2>
+      <p id="draft-summary"></p>
+      <details id="details">
+        <summary>Inspect workflow JSON</summary>
+        <textarea aria-label="Workflow JSON" id="json" rows="6" readonly spellcheck="false"></textarea>
+      </details>
+      <p>This opens a new editor tab. Check models, file paths and settings there before choosing Run.</p>
+      <div class="actions">
+        <button id="cancel">Cancel</button>
+        <button id="open" class="primary">Open in desktop</button>
+      </div>
+    </section>
+    <footer id="session" hidden>
+      <p id="inventory"></p>
+      <p>Keep this window open. The connection ends after 15 minutes or when you close either window.</p>
+      <button id="disconnect">Disconnect</button>
+    </footer>
+    <noscript>Enable JavaScript to connect, or use a workflow JSON file instead.</noscript>
+  </main>
+</body>
+</html>

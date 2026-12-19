@@ -542,21 +542,12 @@ def _snapshot_dirs_for_model(repo_id: str, record: dict[str, Any]) -> list[Path]
     return snapshot_dirs
 
 
-def _repo_plan_path(repo_id: str, cache_dir: str | os.PathLike[str]) -> Path:
-    return _hf_repo_cache_dir(repo_id, cache_dir) / ".modiff_download_plan.json"
-
-
 def _download_plan_for_repo(repo_id: str, cache_dirs: list[str]) -> dict[str, Any] | None:
+    from utils.huggingface import read_repo_download_plan
+
     for cache_dir in cache_dirs:
-        plan_path = _repo_plan_path(repo_id, cache_dir)
-        if not plan_path.exists():
-            continue
-        try:
-            with plan_path.open("r", encoding="utf-8") as handle:
-                plan = json.load(handle)
-        except (OSError, json.JSONDecodeError, TypeError):
-            continue
-        if isinstance(plan, dict):
+        plan = read_repo_download_plan(repo_id, cache_dir)
+        if plan is not None:
             return plan
     return None
 
@@ -910,6 +901,39 @@ def _artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | No
     }
 
 
+def _reviewed_revision_observations(repo_id, observations, snapshots):
+    """Check revision-only pipeline inputs in the loader's own snapshot.
+
+    A manual installation may omit Hub repository metadata. An explicit
+    catalog file selection always retains its stricter file list.
+    """
+    from utils.huggingface import read_repo_download_plan
+
+    order = ("revision_missing", "absent", "partial", "damaged", "inaccessible", "complete")
+    states = {}
+    for item in observations:
+        revision, state = item["revision"], item["state"]
+        missing = set(item.get("missingFiles", ()))
+        if item["complete"] or (state == "absent" and missing and missing <= {".gitattributes", "README.md"}):
+            snapshot = snapshots[(revision, tuple(item["files"]))]
+            receipt = read_repo_download_plan(repo_id, snapshot.parents[2])
+            # Never use an unrelated variant's receipt as a list of
+            # filesystem paths. Only the reviewed names are eligible.
+            expected = []
+            if receipt and receipt.get("revision") == revision:
+                expected = [row for row in receipt["files"]
+                            if isinstance(row, dict) and row.get("name") in item["files"]]
+            result = _validate_snapshot_shards(snapshot, expected)
+            state = (
+                "complete" if result["complete"] else
+                "damaged" if result["corruptFiles"] else
+                "inaccessible" if not result["missingFiles"] else "absent"
+            )
+        states[revision] = max(states.get(revision, "revision_missing"), state, key=order.index)
+    return [{"revision": revision, "complete": state == "complete", "state": state}
+            for revision, state in states.items()]
+
+
 def artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Return the runnable installation state for one cached Hub repository.
 
@@ -921,9 +945,11 @@ def artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | Non
     status = _artifact_cache_status(repo_id, local_models)
     if isinstance(_local_model_record(local_models, repo_id), dict):
         from utils.huggingface import observed_catalog_cache_selections
-        observations = observed_catalog_cache_selections(repo_id)
+        snapshots = {}
+        observations = observed_catalog_cache_selections(repo_id, snapshots=snapshots)
         if observations is not None:
             status["observedSelections"] = observations
+            status["observedRevisions"] = _reviewed_revision_observations(repo_id, observations, snapshots)
     return status
 
 
@@ -3022,8 +3048,12 @@ def _declared_profile_candidates(
 
 
 def _bounded_fp8r_candidates(form, hardware, requirements):
-    from modiff.flux3_auto_resource import LINUX_RECIPE_ID, NF4_RECIPE_ID, linux_shared_hardware, selected_artifacts, workload_missing
-    linux = (LINUX_RECIPE_ID in requirements.get('additionalBoundedWeightFormatRecipes', [])
+    from modiff.flux3_auto_resource import (
+        LINUX_RECIPE_ID, LINUX_NATIVE_RECIPE_ID, NF4_RECIPE_ID, linux_shared_hardware, selected_artifacts, workload_missing,
+    )
+    native = form.get('weightFormat') == 'native'
+    linux_recipe = LINUX_NATIVE_RECIPE_ID if native else LINUX_RECIPE_ID
+    linux = (linux_recipe in requirements.get('additionalBoundedWeightFormatRecipes', [])
              and linux_shared_hardware(hardware) and form.get('textEncoderQuantization') is None)
     model_type, mode = form['modelType'], form['mode']
     repository = requirements['defaultRepo']
@@ -3035,26 +3065,24 @@ def _bounded_fp8r_candidates(form, hardware, requirements):
             and requirements.get('explicitComponentQuantizationRecipe') != NF4_RECIPE_ID):
         missing.append('No exact component quantization recipe is declared.')
     if form.get('modelRepo', repository) != repository or form.get('revision', revision) != revision:
-        missing.append('The FP8r Auto recipe requires its exact declared model and immutable revision.')
+        missing.append('The FLUX.3 Auto recipe requires its exact declared model and immutable revision.')
     try:
-        status = (selected_artifacts(model_type, repository, revision, 'nvfp4')
-                  if form.get('textEncoderQuantization') is not None
-                  else selected_artifacts(model_type, repository, revision))
+        status = selected_artifacts(model_type, repository, revision, form.get('weightFormat') or 'fp8r')
     except (OSError, RuntimeError, ValueError, TypeError) as error:
         status = {'installed': False, 'complete': False, 'reason': str(error)}
     if not status.get('complete'):
         missing.append(status['reason'])
     generation = _generation_for_requirements(model_type, form, requirements['qualityDefaults'])
     generation.update(batchSize=1, referenceWorkload=deepcopy(form.get('referenceWorkload', [])))
+    storage = 'native' if native and linux else 'fp8r'
+    route = 'nvfp4-text-nf4' if form.get('textEncoderQuantization') is not None else storage
     candidate = _candidate(
-        candidate_id=f"{requirements['executionProfileId']}:{mode}:"
-                     + ('nvfp4-text-nf4-model-cpu-512' if form.get('textEncoderQuantization') is not None
-                        else 'fp8r-model-cpu-512'), rank=5,
+        candidate_id=f"{requirements['executionProfileId']}:{mode}:{route}-model-cpu-512", rank=5,
         model_type=model_type, mode=mode, loader_module=requirements['loaderModule'],
         loader_action=requirements['loaderAction'], execution_path=requirements['executionPath'],
         pipeline_class=requirements['pipelineClass'], artifact=repository,
         dtype=str(form.get('dtype') or ''), quantization_mode='none', quantized_components=[],
-        offload_mode='model_cpu', quality_tier='bounded-fp8r-512',
+        offload_mode='model_cpu', quality_tier=f'bounded-{storage}-512',
         reason='Exact FP8r parameter/loading declarations and ordinary headroom policy; native output qualification is separate.',
         generation=generation, installed=status.get('complete') is True,
         requirements_missing=missing, artifact_status=status, requirements=requirements,
@@ -3062,11 +3090,11 @@ def _bounded_fp8r_candidates(form, hardware, requirements):
     candidate.update(weightFormat=form.get('weightFormat'), boundedWeightFormatRecipe=requirements['boundedWeightFormatRecipe'])
     if linux:
         candidate['id'] += '-linux-gfx1151'
-        candidate['boundedWeightFormatRecipe'] = LINUX_RECIPE_ID
+        candidate['boundedWeightFormatRecipe'] = linux_recipe
         candidate['requirements'] = {**candidate['requirements'],
-            'boundedWeightFormatRecipe': LINUX_RECIPE_ID,
+            'boundedWeightFormatRecipe': linux_recipe,
             'supportedOffloadModes': ['model_cpu', 'none']}
-        candidate['reason'] = 'Separate gfx1151 shared-memory FP8r recipe with exact architecture, parameter/loading and working reservations; native qualification remains separate.'
+        candidate['reason'] = f"Separate gfx1151 shared-memory {form.get('weightFormat')} recipe with exact architecture, parameter/loading and working reservations; native qualification remains separate."
     if form.get('textEncoderQuantization') is not None:
         candidate.update(boundedWeightFormatRecipe=NF4_RECIPE_ID,
                          textEncoderQuantization=deepcopy(form['textEncoderQuantization']),
@@ -3678,15 +3706,15 @@ def build_auto_resource_plan(
             candidate["proof"] = {**(candidate.get("proof") or {}), "status": "skipped", "message": issue}
             continue
         if candidate.get('boundedWeightFormatRecipe') in BOUNDED_RECIPE_IDS:
-            from modiff.flux3_auto_resource import LINUX_RECIPE_ID, NF4_RECIPE_ID, linux_shared_hardware, linux_working_reserve, nf4_parameter_census, parameter_census as fp8r_census, workload_missing
-            linux = candidate.get('boundedWeightFormatRecipe') == LINUX_RECIPE_ID
+            from modiff.flux3_auto_resource import LINUX_NATIVE_RECIPE_ID, LINUX_RECIPE_IDS, NF4_RECIPE_ID, linux_shared_hardware, linux_working_reserve, nf4_parameter_census, parameter_census as flux3_census, workload_missing
+            linux = candidate.get('boundedWeightFormatRecipe') in LINUX_RECIPE_IDS
             missing = workload_missing(form, hardware, candidate.get('executionProfileId'))
             placement = candidate.get('offloadMode')
             if (placement not in ({'model_cpu', 'none'} if linux else {'model_cpu'})
                     or candidate.get('autoOffload') is not (placement != 'none')):
-                missing.append('The bounded FP8r Auto recipe requires its source-declared placement and matching Auto offload control.')
+                missing.append('The bounded FLUX.3 Auto recipe requires its source-declared placement and matching Auto offload control.')
             if optional_runtime_requirement.get('state') not in {'active', 'base_satisfied'}:
-                missing.append('Activate the exact reviewed optional Diffusers provider before FP8r Automatic execution.')
+                missing.append('Activate the exact reviewed optional Diffusers provider before FLUX.3 Automatic execution.')
             resolved = (candidate.get('artifactResolution') or {}).get('resolved') or {}
             try:
                 arguments = (candidate.get('artifactValidation') or {}, candidate['modelType'], candidate['modelRepo'],
@@ -3694,10 +3722,12 @@ def build_auto_resource_plan(
                 if candidate.get('boundedWeightFormatRecipe') == NF4_RECIPE_ID:
                     bound, conversion, dequantization, phases = nf4_parameter_census(*arguments)
                     candidate['parameterLoadingPhases'] = phases
+                elif candidate.get('boundedWeightFormatRecipe') == LINUX_NATIVE_RECIPE_ID:
+                    bound, conversion, dequantization = flux3_census(*arguments, weight_format='native')
                 else:
-                    bound, conversion, dequantization = fp8r_census(*arguments)
+                    bound, conversion, dequantization = flux3_census(*arguments)
                 if not bound or not conversion:
-                    missing.append('Complete exact FP8r parameter and cold-loading census is required before Auto admission.')
+                    missing.append('Complete exact FLUX.3 parameter and cold-loading census is required before Auto admission.')
                 else:
                     candidate.update(parameterStorageLowerBound=bound, parameterConversionReserve=conversion,
                                      parameterDequantizationRequirements=dequantization)

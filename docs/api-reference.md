@@ -42,6 +42,43 @@ the directory. Filesystem access failures still surface as errors.
 | Composite migration     | `GET/POST /studio/composite-migrations/preview`, `GET /studio/composite-migrations`, `/recovery-audit`, `/{migration_id}`; `POST /studio/composite-migrations/apply`, `/{migration_id}/rollback`                                                                                                                                                                                     | Inspect redacted partial recovery evidence or explicitly apply safe V1/exact compiler-supplemented Cluster conversions with exact local backups and fail-closed recovery.                                       |
 | Workflow shares         | `GET /workflow_shares`, `POST /workflows/share`, `GET /workflows/share/{share_id}`, `GET /workflows/share/{share_id}/media/{filename}`                                                                                                                                                                                                                                               | Create and render local workflow share packages and their copied preview media.                                                                                                                                 |
 
+### Desktop approval window
+
+`GET /web-bridge` serves a standalone approval window with fixed local
+`/web-bridge.js` and `/web-bridge.css` resources. All three routes retain the
+loopback checks above, disallow framing and caching, and stay outside optional
+development CORS. The page requires the exact top-level URL
+`http://127.0.0.1:8088/web-bridge` and an opener. It does not expose a remote
+HTTP API. The [security policy](../SECURITY.md#connecting-modiff-web) describes
+the disclosure and approval decisions.
+
+Protocol version 1 allows only the exact origins
+`https://modiff.sourav-das.in`, `https://sourav-das-modiff.static.hf.space`
+and `http://127.0.0.1` on ports 4962, 4963, 5173, 5174 or 4750. The opener
+sends `{type: "modiff:pair", version: 1, nonce}` to the exact desktop origin.
+The page responds once to the exact opener and origin with
+`{type: "modiff:challenge", version: 1, nonce}` and one transferred
+`MessagePort`. Nonces and draft IDs are 32 lowercase hexadecimal characters.
+Both windows show the first six characters of the nonce in uppercase.
+
+All subsequent messages use that port. After the local user allows the
+connection, Desktop sends `connected`, then an `inventory` message whose
+`available` array contains only distinct installed and complete repository IDs
+from `GET /hf_cache?compact=1`. A `refresh` requests a fresh inventory.
+Declining sends `denied`. Either side can send `disconnect`.
+
+A `draft` carries an `id` and a `json` string of at most 8 MiB in UTF-8.
+Desktop accepts one pending Web export at a time, using the version 1
+`modiff-workflow-share` package without outputs, restore snapshots or API
+graph. Desktop acknowledges a reviewable package with `review` and the ID.
+Cancel returns `cancelled`. **Open in desktop** opens a new local editor tab
+and passes the file to the native JSON importer. Desktop sends `opened` only
+after the editor confirms import into a new workflow tab. An `error` carries
+the code `inventory`, `draft` or `open` and a valid draft ID when applicable.
+If confirmation fails, check the editor before retrying via file export.
+The bridge never submits a graph. Reattach missing media in the editor and
+choose **Run** there when ready.
+
 ### Audio/video input previews
 
 `GET /media/preview` resolves the selected media identifier within the existing
@@ -163,7 +200,17 @@ keys, non-finite values, malformed dependency ordering and scopes exceeding
 workflow graph material also retains its own 8 MiB limit.
 
 The response contains `schemaVersion: 1`, the current `instance`, `graphHash`
-(the existing workflow hash), and `requirements: [{nodeIds, requirement}]`.
+(the existing workflow hash), `requirements: [{nodeIds, requirement}]` and
+`executionBlocker`. A null blocker means the combined optional-runtime check
+passed for this scope. Otherwise the string is the same explanation that
+submission returns. When a required runtime package has a different installed
+version, the message identifies the reviewed runtime, required version, source
+commit when applicable, and observed version. When the server cannot verify
+these details it keeps the generic blocker. The check applies in both
+Automatic and Custom memory.
+It does not approve missing model files or establish memory fit. The runtime
+advertises this field with `workflowSetupExecutionCheck: true` in
+`GET /runtime/status`. Submission independently checks the current graph.
 `requirement` is the existing seven-field optional runtime contract. Exact
 contracts are grouped; connected values are omitted from static inspection,
 not executed or replaced with authored defaults. Client runtime hints cannot
@@ -2709,12 +2756,42 @@ Uploads are written under configured data subdirectories and share the configure
   Hub downloads, cache deletions, and incomplete-download cleanup advance the
   same generation after their mutation completes.
   Full and compact `/hf_cache` records may additionally include
-  `observed_selections`: `{revision, files, complete}` entries for reviewed
+  `observed_selections` entries for reviewed
   catalog pipeline selections with a `modular_model_index.json` or
   `model_index.json` marker. Each entry checks exact file sizes and managed
   snapshot/blob containment in the one snapshot selected by normal loader
-  cache precedence. Separate roots are never combined. These bounded metadata
-  checks do not read/hash model payloads, install files, or qualify execution.
+  cache precedence. Separate roots are never combined. Selected loader configs
+  and shard indexes must parse as JSON objects within 1 MiB each. An oversized
+  metadata file with a matching catalog size is inaccessible. These checks
+  do not read or hash tensor payloads, install files, or qualify execution.
+  Each entry identifies `revision` and `files` and reports `complete`, `state`,
+  `totalBytes` and `downloadBytes`. An incomplete selection may list
+  `missingFiles` from the catalog. Download bytes are the sum of missing or
+  damaged files before transfer deduplication. An inaccessible selection
+  has a null estimate. The following states guide the user action.
+
+  | State | Meaning and action |
+  | --- | --- |
+  | `complete` | The required files are present at their expected sizes. Check runtime and memory separately. |
+  | `absent` | Download this variant if desired. A shared file alone does not indicate a previous installation. |
+  | `revision_missing` | Download the selected immutable revision. |
+  | `partial` | Resume the incomplete selection described by the matching local download plan. |
+  | `damaged` | Repair a size mismatch, malformed loader metadata, or a missing file from a previously verified installation. |
+  | `inaccessible` | Recheck the managed cache and permissions before attempting a download. |
+
+  For pipeline loaders that specify a revision alone, `observed_revisions`
+  contains `revision`, `complete` and `state` for each reviewed commit. A usable
+  snapshot passes the revision's shard and receipt checks and contains a
+  catalog file set. This check permits absent repository documentation
+  (`README.md` and `.gitattributes`) in existing snapshots without a download
+  receipt. Always use the stricter `observed_selections` for an explicit
+  file list. A missing receipt alone says nothing about the installed revision.
+
+  On a machine without a cached repository, `GET /model_capabilities` can supply
+  `weightFormatBytes`, mapping known formats to the byte totals of the exact
+  published repository, immutable revision and file selection. These totals
+  are storage sizes, independent of the memory planner.
+
   `planned_revision` and `planned_files` remain historical download-receipt
   fields. A current exact observation takes precedence over that receipt,
   including when an unrelated native selection is incomplete. Missing or

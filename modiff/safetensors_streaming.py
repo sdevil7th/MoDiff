@@ -14,6 +14,13 @@ SSD_STREAM = "ssd_stream"
 GIB = 1024**3
 _MIB = 1024**2
 _CACHE_PLAN = ContextVar("streaming_ram_cache_bytes", default=None)
+# Capture once when the backend imports its static placement policy. A graph
+# field or later change to the environment cannot enable qualification.
+METAL_QUALIFICATION = (os.environ.get("MODIFF_FLUX3_METAL_QUALIFICATION") == "1"
+                       and os.environ.get("HF_HUB_OFFLINE") == "1"
+                       and os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK", "0") == "0")
+WINDOWS_QUALIFICATION = (os.environ.get("MODIFF_FLUX3_WINDOWS_QUALIFICATION") == "1"
+                         and os.environ.get("HF_HUB_OFFLINE") == "1")
 
 # Each class has a forward entry point that can use Accelerate's layer hooks.
 # Other architectures need an explicit review before joining this path.
@@ -238,19 +245,35 @@ def _cache_transformer_weights(index, params, limit):
     return cached
 
 
-def load_streamed_component(snapshot, subfolder, cls, library, dtype, device, *, cpu_cache_bytes=0):
+def load_streamed_component(snapshot, subfolder, cls, library, dtype, device, *, cpu_cache_bytes=0,
+                            metal_qualification=False, windows_qualification=False):
     """Create a single hook-owned component without materializing all its weights."""
     import torch
     from accelerate import dispatch_model, init_empty_weights
     from safetensors import safe_open
 
-    if (library, cls.__name__) not in STREAMABLE_CLASSES or dtype is not torch.bfloat16:
+    if windows_qualification:
+        from transformers import Qwen3VLForConditionalGeneration
+        if (not WINDOWS_QUALIFICATION or metal_qualification or str(device) != 'cuda:0' or cpu_cache_bytes != 0
+                or dtype is not torch.bfloat16 or subfolder != 'text_encoder' or library != 'transformers'
+                or cls is not Qwen3VLForConditionalGeneration):
+            raise ValueError('Unsupported Windows qualification component.')
+    elif metal_qualification:
+        from modiff.flux3_metal_qualification import attach_mapped_weights
+        if (not METAL_QUALIFICATION or str(device) != "mps:0" or cpu_cache_bytes != 0
+                or dtype is not torch.bfloat16 or (subfolder, library, cls.__name__) not in {
+                    ("transformer", "diffusers", "Flux3Transformer2DModel"),
+                    ("text_encoder", "transformers", "Qwen3VLForConditionalGeneration"),
+                }):
+            raise ValueError("Unsupported Metal qualification component.")
+    elif (library, cls.__name__) not in STREAMABLE_CLASSES or dtype is not torch.bfloat16:
         raise ValueError("This class or precision has no reviewed SSD-streaming loader.")
     if type(cpu_cache_bytes) is not int or cpu_cache_bytes < 0 or (
         cpu_cache_bytes and (library != "diffusers" or subfolder != "transformer")
     ):
         raise ValueError("RAM caching is restricted to a reviewed streamed denoiser.")
-    if (getattr(cls, "_keep_in_fp32_modules", None) or getattr(cls, "_keep_in_fp32_modules_strict", None)
+    if ((getattr(cls, "_keep_in_fp32_modules", None) and not metal_qualification)
+            or getattr(cls, "_keep_in_fp32_modules_strict", None)
             or getattr(cls, "_dtype_plan", None)):
         raise ValueError("SSD streaming requires components without per-layer precision overrides.")
     snapshot = Path(snapshot).absolute()
@@ -274,6 +297,11 @@ def load_streamed_component(snapshot, subfolder, cls, library, dtype, device, *,
             model.generation_config = GenerationConfig.from_dict(_loading_json_file(
                 snapshot_component_file(snapshot, subfolder, generation_config.name),
             ))
+        if windows_qualification:
+            from modiff.flux3_windows_qualification import attach
+            return attach(model, weights, paths, device)
+        if metal_qualification:
+            return attach_mapped_weights(model, subfolder, weights, paths, device)
         mapping = get_model_conversion_mapping(model, None, None)
         if any(not isinstance(item, WeightRenaming) for item in mapping or ()):
             raise ValueError("SSD streaming cannot apply checkpoint tensor conversions.")
@@ -293,6 +321,8 @@ def load_streamed_component(snapshot, subfolder, cls, library, dtype, device, *,
                 model = cls.from_config(config)
         finally:
             torch.set_default_dtype(original_dtype)
+        if metal_qualification:
+            return attach_mapped_weights(model, subfolder, weights, paths, device)
         index = {name: {"safetensors_file": str(folder / filename), "weight_name": name}
                  for name, filename in weights.items()}
     params = dict(model.named_parameters(remove_duplicate=False))
@@ -370,6 +400,8 @@ def dispose_streamed_component(model):
     """Dispose a final owner without the manager converting meta weights to CPU."""
     from accelerate.hooks import remove_hook_from_module
 
+    for handle in getattr(model, "_modiff_leaf_handles", ()):
+        handle.remove()
     remove_hook_from_module(model, recurse=True)
     for module in model.modules():
         module._parameters.clear()

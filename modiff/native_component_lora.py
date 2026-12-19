@@ -297,6 +297,14 @@ def current_component_lora_context(owner_id):
                               and param.get('sourceKey') is None for param in placement)
                       and placement[0].get('value', placement[0].get('default')) in {'group_cpu', 'model_cpu', 'group_disk'}
                       and placement[1].get('value', placement[1].get('default')) is True)
+    # A mapped, unadapted denoiser has a different placement owner from a
+    # resident LoRA target. Keep all adapter requests on the normal checked
+    # path. ModelsLoader validates the SSD contract on load and cache reuse.
+    if eligible_none and not requested and model_type == 'Flux3DistilledModularPipeline':
+        from modiff.safetensors_streaming import METAL_QUALIFICATION, SSD_STREAM
+        if (METAL_QUALIFICATION and _literal(params, 'weight_loading_mode', 'cpu') == SSD_STREAM
+                and _literal(params, 'device') == 'mps:0' and _literal(params, 'lora_list') in (None, [])):
+            return None
     if not eligible_none and not eligible_group and not requested:
         return None  # Other vanilla placements keep their existing ordinary path.
     model_type = _literal(params, 'model_type')

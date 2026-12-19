@@ -37,7 +37,12 @@ def stage_runtime(tmp_path, monkeypatch):
         monkeypatch.setitem(CONFIG.paths, field, str(tmp_path / field))
     hub = tmp_path / 'hub'
     monkeypatch.setitem(CONFIG.hf, 'cache_dir', str(hub))
+    monkeypatch.setattr('utils.huggingface._hf_cache_locations', lambda: [('unit', str(hub))])
     monkeypatch.setitem(CONFIG.hf, 'online_status', 'Offline')
+    # The native image encoder emits through the real server singleton. Its
+    # global catalog must initialize before installing the test-only inventory.
+    from modiff.server import server
+    assert server is not None
     manager = ComponentsManager()
     for module in (modular, loaders, denoise, embeddings, latents):
         monkeypatch.setattr(module, 'components', manager)
@@ -45,7 +50,7 @@ def stage_runtime(tmp_path, monkeypatch):
     torch.set_num_threads(1)
     nodes = []
 
-    def install(pair, scheme, count):
+    def install(pair, scheme, count, *, device='cpu', sharded_native=False):
         model_type, repo, revision = pair
         snapshot = hub / ('models--' + repo.replace('/', '--')) / 'snapshots' / revision
         snapshot.mkdir(parents=True)
@@ -63,15 +68,24 @@ def stage_runtime(tmp_path, monkeypatch):
         key = 'content_mode_blocks.image.0.q_proj.weight'
         if scheme == 'fp8r':
             state[key], state[key[:-len('.weight')] + '.weight_scale'] = quantize_fp8r(state[key])
-        else:
+        elif scheme == 'nvfp4':
             packed, scale, global_scale = quantize_nvfp4(state[key])
             prefix = key[:-len('.weight')]
             state.update({key: packed, prefix + '.weight_scale': scale,
                           prefix + '.weight_scale_2': global_scale,
                           prefix + '.input_scale': torch.tensor(1.0 / (FP8_MAX * E2M1_MAX))})
-        weight = snapshot / 'variants' / scheme / 'model.safetensors'
-        weight.parent.mkdir(parents=True)
-        save_file(state, weight)
+        if scheme == 'native':
+            if sharded_native:
+                transformer.to(dtype=torch.bfloat16)
+            transformer.save_pretrained(snapshot / 'transformer', safe_serialization=True,
+                                        **({'max_shard_size': '32KB'} if sharded_native else {}))
+            weight = snapshot / 'transformer/diffusion_pytorch_model.safetensors'
+            if sharded_native:
+                weight = weight.with_suffix('.safetensors.index.json')
+        else:
+            weight = snapshot / 'variants' / scheme / 'model.safetensors'
+            weight.parent.mkdir(parents=True)
+            save_file(state, weight)
         del transformer, state
         vae = AutoencoderKLFlux2(
             block_out_channels=(4, 4, 4, 4), down_block_types=('DownEncoderBlock2D',) * 4,
@@ -90,6 +104,7 @@ def stage_runtime(tmp_path, monkeypatch):
                            'out_hidden_size': 8, 'patch_size': 2, 'spatial_merge_size': 1,
                            'temporal_patch_size': 1},
             image_token_id=12, video_token_id=13, vision_start_token_id=14, vision_end_token_id=15,
+            tie_word_embeddings=sharded_native,
         )).to(dtype=torch.bfloat16).eval()
         encoder.save_pretrained(snapshot / 'text_encoder', safe_serialization=True)
         # Ordinary text tokens cannot collide with the configured vision IDs.
@@ -115,7 +130,8 @@ def stage_runtime(tmp_path, monkeypatch):
                                        for path in snapshot.rglob('*') if path.is_file())}
         recipes = tmp_path / 'joined-synthetic-unit-recipes.json'
         recipes.write_text(json.dumps({'schemaVersion': 1, 'recipes': [row]}), encoding='utf-8')
-        monkeypatch.setattr(formats, 'RECIPES_PATH', recipes)
+        if scheme != 'native':
+            monkeypatch.setattr(formats, 'RECIPES_PATH', recipes)
         del vae, encoder, processor
         acquired = []
         actual_load = ComponentSpec.load
@@ -129,7 +145,7 @@ def stage_runtime(tmp_path, monkeypatch):
         node = loaders.ModelsLoader('joined-models')
         nodes.append(node)
         values = dict(model_type=model_type, repo_id={'source': 'hub', 'value': repo}, revision=revision,
-                      workflow_id='image_conditioned' if count else 'text2image', dtype='bfloat16', device='cpu',
+                      workflow_id='image_conditioned' if count else 'text2image', dtype='bfloat16', device=device,
                       weight_format=scheme, offload_mode='none', auto_offload=False, weight_loading_mode='cpu',
                       trust_remote_code=False, quant_config=None, lora_list=None, unet=None, vae=None, controlnet=None)
         node(**values)
@@ -172,9 +188,15 @@ def test_actual_loader_publishes_owned_default_created_scheduler(stage_runtime, 
 
 
 @pytest.mark.parametrize('pair', PAIRS, ids=lambda row: row[0])
-@pytest.mark.parametrize('scheme', ['fp8r', 'nvfp4'])
-@pytest.mark.parametrize('reference_count', [0, 2])
-def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, reference_count):
+@pytest.mark.parametrize('scheme,reference_count', [
+    ('native', 0), ('native', 1), ('native', 2),
+    ('fp8r', 0), ('fp8r', 2), ('nvfp4', 0), ('nvfp4', 2),
+])
+def test_real_weight_owner_runs_joined_stages(stage_runtime, pair, scheme, reference_count):
+    assert_joined_stages(stage_runtime, pair, scheme, reference_count, device='cpu')
+
+
+def assert_joined_stages(stage_runtime, pair, scheme, reference_count, *, device):
     import diffusers
     from diffusers import FlowMatchEulerDiscreteScheduler
     from diffusers.quantizers.bfl.utils import BFLFP8RLinear, BFLNVFP4Linear
@@ -183,16 +205,24 @@ def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, 
     from modules.ModularDiffusers.denoise import Denoise
     from modules.ModularDiffusers.latents import DecodeLatents, ImageEncode
 
-    loaded = stage_runtime(pair, scheme, reference_count)
+    loaded = stage_runtime(pair, scheme, reference_count, device=device)
     owner, payload = loaded.owner, loaded.payload
     model = owner.transformer
+    for component in (owner.text_encoder, owner.vae, model):
+        assert {parameter.device for parameter in component.parameters()} == {torch.device(device)}
     layer = model.get_submodule(TARGET)
-    assert isinstance(layer, BFLFP8RLinear if scheme == 'fp8r' else BFLNVFP4Linear)
-    assert layer.compute_dtype == torch.bfloat16 and owner.text_encoder.dtype == torch.bfloat16
+    assert not {'prompt_upsampler', 'prompt_upsampler_processor'}.intersection(owner.pretrained_component_names)
+    assert owner.text_encoder.dtype == torch.bfloat16
     assert owner.vae.dtype == torch.float32
-    assert not (loaded.snapshot / 'transformer/diffusion_pytorch_model.safetensors').exists()
     selected = loaded.node._weight_format_binding
-    assert selected is owner._modiff_weight_format_binding
+    if scheme == 'native':
+        assert type(layer) is torch.nn.Linear and layer.weight.dtype == torch.bfloat16
+        assert selected is None and not (loaded.snapshot / 'variants').exists()
+    else:
+        assert isinstance(layer, BFLFP8RLinear if scheme == 'fp8r' else BFLNVFP4Linear)
+        assert layer.compute_dtype == torch.bfloat16
+        assert not (loaded.snapshot / 'transformer/diffusion_pytorch_model.safetensors').exists()
+        assert selected is owner._modiff_weight_format_binding
     before_state = {name: tensor.detach().clone() for name, tensor in layer.state_dict().items()}
     before_bn = (owner.vae.bn.running_mean.clone(), owner.vae.bn.running_var.clone())
     encode, image_encode = EncodePrompt('joined-prompt'), ImageEncode('joined-reference')
@@ -208,13 +238,18 @@ def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, 
     if pair[0] == 'Flux3ModularPipeline':
         encode_values['negative_prompt'] = 'def'
     if image_values:
-        assert len(image_values['image_cond_latents']) == 2
-        assert [tuple(tensor.shape[-2:]) for tensor in image_values['image_cond_latents']] == [(3, 4), (2, 2)]
+        assert len(image_values['image_cond_latents']) == len(refs)
+        expected_sizes = [(3, 4), (2, 2)][:reference_count]
+        if reference_count == 1 and diffusers.__version__ == '0.43.0':
+            expected_sizes = [(4, 4)]
+        assert [tuple(tensor.shape[-2:]) for tensor in image_values['image_cond_latents']] == expected_sizes
         assert all(tensor.dtype == torch.float32 for tensor in image_values['image_cond_latents'])
+        assert all(tensor.device == torch.device(device) for tensor in image_values['image_cond_latents'])
         encode_values['reference_binding'] = image_values['reference_binding']
     encoded = encode(**encode_values)
     assert encoded['embeddings']['prompt_embeds'].shape == (1, 8, 64)
     assert encoded['embeddings']['prompt_embeds'].dtype == torch.bfloat16
+    assert encoded['embeddings']['prompt_embeds'].device == torch.device(device)
     if pair[0] == 'Flux3ModularPipeline':
         assert encoded['embeddings']['negative_prompt_embeds'] is not None
     else:
@@ -228,6 +263,7 @@ def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, 
     denoised = sampler(**sampler_values)
     expected_latents = denoised['latents'].clone()
     assert expected_latents.shape == (1, 8, 4, 4)
+    assert expected_latents.device == torch.device(device)
     assert expected_latents.dtype == torch.bfloat16 and torch.isfinite(expected_latents).all()
     assert [fields['current_step'] for _percentage, fields in progress
             if fields.get('phase') == 'denoising'] == [0, 1, 2]
@@ -251,13 +287,17 @@ def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, 
     # Compare identical local components to the official selected whole tree;
     # this is API/stage parity, not trained-media quality or dense-model parity.
     workflow = 'image_conditioned' if refs else 'text2image'
-    whole = getattr(diffusers, pair[0])(workflow=workflow)
+    pipeline_type = getattr(diffusers, pair[0])
+    blocks = pipeline_type().blocks
+    if diffusers.__version__ == "0.43.0":
+        blocks.sub_blocks.pop("prompt_upsampler")
+    whole = pipeline_type(blocks=blocks, workflow=workflow)
     whole.update_components(text_encoder=owner.text_encoder, tokenizer=owner.tokenizer,
                             transformer=model, vae=owner.vae,
                             scheduler=FlowMatchEulerDiscreteScheduler(shift=6.93))
     values = dict(prompt='abc', max_sequence_length=8, text_encoder_out_layers=(4, 8, 12, 16, 20, 24, 28, 32),
                   width=64, height=64, num_inference_steps=2, num_images_per_prompt=1,
-                  generator=torch.Generator(device='cpu').manual_seed(91))
+                  generator=torch.Generator(device=device).manual_seed(91))
     if pair[0] == 'Flux3ModularPipeline':
         values['negative_prompt'] = 'def'
     if refs:
@@ -274,7 +314,8 @@ def test_real_single_file_owner_runs_joined_stages(stage_runtime, pair, scheme, 
     assert sampler._has_changed
     changed_seed = sampler(**{**sampler_values, 'seed': 92})
     assert sampler._has_changed and not torch.equal(changed_seed['latents'], expected_latents)
-    selected.assert_current()
+    if scheme != 'native':
+        selected.assert_current()
     assert torch.equal(owner.vae.bn.running_mean, before_bn[0])
     assert torch.equal(owner.vae.bn.running_var, before_bn[1])
     for name, tensor in layer.state_dict().items():

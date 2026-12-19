@@ -30,8 +30,7 @@ def require_flux3_api():
     names = ('Flux3ModularPipeline', 'Flux3DistilledModularPipeline',
              'Flux3Transformer2DModel', 'BFLQuantizationConfig')
     missing = [name for name in names if getattr(diffusers, name, None) is None]
-    if missing:
-        pytest.skip('Official Flux3 API unavailable in this runtime: ' + ', '.join(missing))
+    assert not missing, f'Official Flux3 API unavailable in this runtime: {missing}'
 
 
 def artifact(path, relative):
@@ -94,6 +93,7 @@ def runtime(tmp_path, monkeypatch):
         monkeypatch.setitem(CONFIG.paths, key, str(tmp_path / key))
     hub = tmp_path / 'hub'
     monkeypatch.setitem(CONFIG.hf, 'cache_dir', str(hub))
+    monkeypatch.setattr('utils.huggingface._hf_cache_locations', lambda: [('unit', str(hub))])
     monkeypatch.setitem(CONFIG.hf, 'online_status', 'Offline')
     manager = ComponentsManager()
     monkeypatch.setattr(modular, 'components', manager)

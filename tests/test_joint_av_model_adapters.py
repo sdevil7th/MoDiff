@@ -291,50 +291,97 @@ def test_stage_refuses_missing_adapter_before_creating_an_official_block(monkeyp
     create.assert_not_called()
 
 
-@pytest.mark.parametrize('workflow', ['t2va', 'ref2va'])
-def test_installed_reviewed_pipeline_loads_real_tiny_peft_file_with_normal_boundaries(tmp_path, monkeypatch, workflow):
-    """A generated tiny fixture tests the actual API; it is not the published adapter."""
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        pytest.skip('Requires the installed and validated reviewed video provider')
-    import hashlib
-    from diffusers import MiniMaxH3Transformer3DModel, MiniMaxH3Scheduler, PikaH3FlexBlocks
-    from peft import get_peft_model_state_dict
-    from safetensors.torch import save_file
+def test_pika_runtime_refuses_foreign_overlay_unreviewed_base_and_wrong_pipeline(monkeypatch):
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
+    from diffusers import PikaH3FlexBlocks
+
+    from modiff import diffusers_base_routes as routes
+    from modiff import diffusers_profiles as profiles
+    from modiff import runtime_overlays
+    from modiff.joint_av_studio_specs import H3_EXECUTION_PROFILE, PIKA_EXECUTION_PROFILE, PIKA_RUNTIME_PROFILE
+
+    pipeline = PikaH3FlexBlocks().get_workflow('t2va').init_pipeline()
+    monkeypatch.setattr(runtime_overlays, 'active_diffusers_provider', lambda: {'profileId': 'unrelated'})
+    with mock.patch.object(routes, 'reviewed_base_diffusers_available', return_value=True) as check_base:
+        with pytest.raises(ValueError, match='reviewed video provider'):
+            adapters._require_runtime(pipeline)
+        check_base.assert_not_called()
+    monkeypatch.setattr(runtime_overlays, 'active_diffusers_provider', lambda: {'profileId': PIKA_RUNTIME_PROFILE})
+    adapters._require_runtime(pipeline)
+    with pytest.raises(ValueError, match='actual reviewed pipeline class'):
+        adapters._require_runtime(object())
+    monkeypatch.setattr(runtime_overlays, 'active_diffusers_provider', lambda: None)
+    monkeypatch.setattr(routes, 'reviewed_base_diffusers_available', lambda: False)
+    with pytest.raises(ValueError, match='reviewed video provider'):
+        adapters._require_runtime(pipeline)
+    monkeypatch.setattr(routes, 'reviewed_base_diffusers_available', lambda: True)
+    registry = profiles.DIFFUSERS_EXECUTION_PROFILES
+    # MiniMax has a reviewed base route and shares the overlay but cannot authorize Pika.
+    monkeypatch.setattr(profiles, 'DIFFUSERS_EXECUTION_PROFILES',
+                        {**registry, PIKA_EXECUTION_PROFILE: registry[H3_EXECUTION_PROFILE]})
+    with pytest.raises(ValueError, match='reviewed video provider'):
+        adapters._require_runtime(pipeline)
+    monkeypatch.setattr(profiles, 'DIFFUSERS_EXECUTION_PROFILES', registry)
+    monkeypatch.delitem(routes.BASE_DIFFUSERS_ROUTES, PIKA_EXECUTION_PROFILE)
+    with pytest.raises(ValueError, match='reviewed video provider'):
+        adapters._require_runtime(pipeline)
+
+
+def _tiny_pika_adapter(tmp_path, monkeypatch, workflow):
+    from joint_av_tiny import install_tiny_pika_adapter
+
     from utils import huggingface
-    config = dict(num_attention_heads=2, attention_head_dim=16, hidden_size=24,
-        num_layers=2, num_refiner_layers=2, ffn_dim=32, in_channels=4, audio_in_channels=6,
-        patch_size=(1, 2, 2), text_dim=8, freq_dim=8, time_embed_hidden_dim=24,
-        time_embed_dim=16, rope_freq_dim=2)
-    trained = MiniMaxH3Transformer3DModel(**config)
-    trained.add_adapter(LoraConfig(r=128, lora_alpha=128, target_modules=['to_q']),
-                        adapter_name=adapters.ADAPTER_NAME)
-    contract = selection(workflow)
+
     cache = tmp_path / 'hub'
-    snapshot = cache / ('models--' + adapters.PIKA_REPOSITORY.replace('/', '--')) / 'snapshots' / adapters.PIKA_REVISION
-    artifact = snapshot / contract.weight_name
-    artifact.parent.mkdir(parents=True)
-    # The pinned Pika header uses PEFT's .default. infix without a component
-    # prefix. The official H3 loader recognizes this exact published layout.
-    state = get_peft_model_state_dict(trained, adapter_name=adapters.ADAPTER_NAME)
-    state = {name.replace('.lora_A.weight', '.lora_A.default.weight')
-                 .replace('.lora_B.weight', '.lora_B.default.weight'): value for name, value in state.items()}
-    save_file(state, str(artifact))
-    fixture = replace(contract, sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
-                      byte_size=artifact.stat().st_size)
-    monkeypatch.setattr(adapters, '_REFERENCE_ADAPTER' if workflow == 'ref2va' else '_FRAME_ADAPTER', fixture)
-    monkeypatch.setattr(huggingface, 'cached_file_path', lambda *args, **kwargs: str(artifact))
     monkeypatch.setattr(huggingface, '_hf_cache_locations', lambda: [('fixture', str(cache))])
-    prepared = adapters.prepare_required_model_adapter(fixture)
-    from diffusers import ComponentsManager
-    pipeline = PikaH3FlexBlocks().get_workflow(workflow).init_pipeline(
-        components_manager=ComponentsManager(), collection='fixture-owner')
-    pipeline.update_components(**{fixture.component: MiniMaxH3Transformer3DModel(**config),
-        'scheduler': MiniMaxH3Scheduler(shift=12.0, stochastic_sampling=True, shift_provided_sigmas=True),
-        'audio_scheduler': MiniMaxH3Scheduler(shift=3.0, stochastic_sampling=True, shift_provided_sigmas=True)})
-    adapters.apply_required_model_adapter(pipeline, fixture, prepared)
-    component = getattr(pipeline, fixture.component)
-    adapters.require_applied_model_adapter(component, fixture)
-    assert pipeline.get_list_adapters()[fixture.component] == [adapters.ADAPTER_NAME]
-    adapters.apply_required_model_adapter(pipeline, fixture, prepared)
+    fixture = install_tiny_pika_adapter(cache, workflow, monkeypatch)
+    return fixture, adapters.prepare_required_model_adapter(fixture)
+
+
+@pytest.mark.parametrize('workflow', ['t2va', 'fl2va', 'ref2va'])
+@pytest.mark.parametrize('pika', [False, True], ids=['minimax', 'pika'])
+def test_tiny_joint_workflow_decodes_both_modalities_with_required_adapter(tmp_path, monkeypatch, workflow, pika):
+    """SDK and MoDiff adapter behavior with generated CPU weights, independent of trained-model acceptance."""
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
+    from joint_av_tiny import generate, tiny_pipeline
+
+    previous_threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            torch.random.default_generator.manual_seed(41)
+            pipeline = tiny_pipeline(pika, workflow)
+            baseline = generate(pipeline, pika, workflow)
+            if pika:
+                fixture, prepared = _tiny_pika_adapter(tmp_path, monkeypatch, workflow)
+                adapters.apply_required_model_adapter(pipeline, fixture, prepared)
+                component = getattr(pipeline, fixture.component)
+                adapters.require_applied_model_adapter(component, fixture)
+                assert pipeline.get_list_adapters()[fixture.component] == [adapters.ADAPTER_NAME]
+                adapters.apply_required_model_adapter(pipeline, fixture, prepared)
+                state = generate(pipeline, pika, workflow)
+                for field in ('videos', 'audio'):
+                    assert not torch.equal(state.get(field), baseline.get(field))
+                component.disable_adapters()
+                with pytest.raises(ValueError, match='active|scale one'):
+                    adapters.require_applied_model_adapter(component, fixture)
+                restored = generate(pipeline, pika, workflow)
+                for field in ('videos', 'audio'):
+                    torch.testing.assert_close(restored.get(field), baseline.get(field))
+            else:
+                state = baseline
+            for field in ('timesteps', 'audio_timesteps'):
+                assert state.get(field).shape == (6 if pika else 2,)
+            video, audio = state.get('videos'), state.get('audio')
+            assert video.shape == (1, 124, 3, 32, 32)
+            assert audio.shape == (1, 2, 414) and state.get('sampling_rate') == 32000
+            for output in (video, audio):
+                assert torch.isfinite(output).all() and output.std() > 0
+            assert not torch.equal(video[:, 0], video[:, -1])
+            assert not torch.equal(audio[:, 0], audio[:, 1])
+            if workflow != 't2va':
+                assert state.get('num_condition_video_rows') > 0
+    finally:
+        torch.set_num_threads(previous_threads)

@@ -38,6 +38,26 @@ checkpoint was exercised separately on Linux ROCm. Package availability does
 not establish that the full model fits on a particular GPU. Do not combine
 this provider with the separate developer evaluation variables below.
 
+### MiniMax H3 and Pika on the stable installation
+
+The exact public MiniMax H3, MiniMax H3 Image and Pika H3 Flex profiles
+can use the locked Diffusers 0.43.0 base installation. Open **Setup** to
+check the active worker. A different active provider must still be changed
+explicitly. Saved profile IDs, reviewed model revisions, license checks,
+Custom placement, and the required Pika adapter remain in force. The base
+runtime supplies Python code. Each task still needs its own weights and
+enough memory and storage for loading and offload.
+
+[The compatibility suite](../tests/test_h3_stable_compatibility.py) compares
+the actual workflow, block and conditional definitions for MiniMax H3 Image
+and Pika H3 Flex. MiniMax H3 video in 0.43.0 makes the sampler step count
+optional and omits historical state keys from discovery. MoDiff preserves
+the existing explicit step count. The CPU tests exercise all three H3 Image
+paths, both video models with text, keyframes and references, stereo audio
+and the effect of Pika's required adapter. They use miniature generated
+weights. Trained output, resource use and hardware support require independent
+runs. See the [dependency review process](../CONTRIBUTING.md#review-affected-workflows-before-promoting-a-library-upgrade).
+
 ### Explicit Diffusers source evaluation
 
 The `huggingface-diffusers-h3-image-875373a` provider binds
@@ -49,7 +69,7 @@ on clean source `84514dfe52ebe91f0be6ce5a709ff0ff5a83a855`. Those systems offer
 explicit installation and activation. H3 Image uses the shared image workflow
 nodes for text, single-reference and ordered-reference generation. Its fixed
 six-head sampler exposes dimensions, seed and minimum generation area. Expert
-execution requires the activated provider, exact model files and resource checks.
+execution requires a reviewed runtime, exact model files and resource checks.
 Full-weight hardware and output qualification are recorded separately. The full checkpoint has separate
 [MiniMax model terms](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE).
 
@@ -273,6 +293,64 @@ Integrated AMD and Intel devices use shared system memory. Hardware discovery re
 Missing `video`/`render` membership, `/dev/kfd`, DRM render nodes, a successful `rocminfo` GPU agent, or the minimum kernel is blocking. Allowlisted administrator actions show their exact effect and require immediate confirmation. The installer saves state before offering a reboot and always prints the resume command.
 
 The installer never changes firmware/BIOS or memory settings. It never executes commands received from the browser or backend API. Declined or unqualified GPU preparation offers the supported CPU command without deleting the GPU setup journal.
+
+## FLUX.3 Klein Windows qualification
+
+This offline experiment targets a GeForce RTX 4080 on `cuda:0` with the
+[reviewed Klein revision](https://huggingface.co/black-forest-labs/flux-3-image-klein/tree/8454017f9ebaada30c998fccd9f67a80c7580f68).
+First install the complete **FP8r** selection in the cache configured for
+this backend. Check the model terms and access in Hugging Face. The selection
+uses 20 files totaling 15,494,480,749 bytes. Keep ordinary Auto placement
+enabled for everyday use.
+
+For a dedicated qualification process, launch from the checkout in a new
+PowerShell session with the locked Windows CUDA environment and paired UI.
+
+```powershell
+$env:HF_HUB_OFFLINE = '1'
+$env:MODIFF_FLUX3_WINDOWS_QUALIFICATION = '1'
+.\.venv\Scripts\python.exe main.py
+```
+
+Open the [FP8r 512×512 example](../data/graphs/experimental/flux3-distilled-modular-pipeline/text-to-image--flux3-klein-fp8r512-text-to-image.json).
+Select **Custom** (Expert), keep CPU weight loading and BF16 computation,
+enable **Auto Offload** and select **RAM/CPU group offload**. Keep the
+five connected stages, one 512×512 image, 16 steps and the 8192 sequence
+field. Use a single prompt of up to 704 UTF-8 bytes and a seed from 0 to
+4294967295. Additional adapters and component overrides are unsupported.
+
+The worker verifies the complete pinned file set and checks available
+system RAM, Windows commit headroom and GPU memory. Accelerate reads only
+the current text-encoder layer from the original Safetensors shards through
+`pread`. The packed denoiser and VAE keep their ordinary Group CPU policy.
+Stop the process and close that PowerShell session to return to normal
+startup. These settings do not enable an Auto recipe.
+
+To test with tiny local weights only, run
+`python -m pytest -q tests/test_flux3_windows_qualification.py` in an
+ordinary development shell. The CPU fixture checks the loader, tied
+embeddings and repeated prompt encoding. A trained-model qualification also
+requires a complete local run and an exported workflow replay.
+
+## FLUX.3 Klein Metal qualification
+
+On Apple Silicon, run the offline checks from the locked development environment.
+They compare small synthetic models with resident and file-backed weights.
+
+```sh
+HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=0 MODIFF_RUN_FLUX3_TINY_MPS=1 \
+  python -m pytest -q tests/test_flux3_metal_dispatch.py tests/test_flux3_mmap_dispatch.py
+```
+
+The separate qualification path requires `MODIFF_FLUX3_METAL_QUALIFICATION=1`,
+`HF_HUB_OFFLINE=1` and disabled MPS fallback at backend startup. It accepts
+only the reviewed Expert text-to-image graph on `mps:0` with the complete
+[Native snapshot](https://huggingface.co/black-forest-labs/flux-3-image-klein/tree/8454017f9ebaada30c998fccd9f67a80c7580f68),
+one 256×256 image, 16 steps and a 128-token limit. Accelerate stages BF16
+weights from the original files and keeps the VAE and query/key norms in FP32.
+Both unified RAM and Metal working-set headroom are checked. Auto and ordinary
+Studio placement remain unchanged. The synthetic tests cannot establish
+pretrained model fit or qualify a Mac for release.
 
 ## Instinct MI300X cloud preview
 

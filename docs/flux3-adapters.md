@@ -14,9 +14,10 @@ not change runtime readiness, hardware fit, Auto admission or support for other
 tasks, prompts, precisions and placements. A source declaration or graph export
 alone does not create an execution or quality record.
 
-Normal workflow authoring exposes Klein and Klein Base through the explicitly
-verified evaluation runtime and **Custom** memory. Each exact text-to-image or
-image-edit profile declares its existing append-v3 prompt-enhancement parent and
+Klein and Klein Base can use the [ordinary Diffusers installation](#flux3-with-the-ordinary-diffusers-installation).
+**Auto** requires a reviewed plan for the selected weights and device.
+**Custom** keeps the workflow's explicit memory settings. Each text-to-image
+or image-edit profile declares its existing append-v3 prompt-enhancement parent and
 an exact `rawAuthoringRecipeId` alternative. The ordinary starter request selects
 the append declaration; **Enable enhancement** remains a separate user action.
 That action selects plain wording for a null layout and append wording for an
@@ -412,23 +413,47 @@ authored pair and reference source. This removal grants no retired execution.
 The operator must then select the current public model through the ordinary model
 change review before choosing and enabling a current enhancement mode.
 
-### Discoverable Expert authoring and an optional official provider
+### FLUX.3 with the ordinary Diffusers installation
 
-The ordinary model chooser declares FLUX 3 Klein and Base for text-to-image and
-reference-image editing before the optional Diffusers provider is installed.
-The graph can be authored and saved while Setup reports that the runtime is
-required. Selection, template browsing and node refresh do not install or
-activate packages. Run remains blocked until the exact sealed provider and its
-source-qualified platform target are active. A passing runtime check does not
-prove model fit, Auto eligibility or every precision/storage combination.
+FLUX.3 Klein and Klein Base can use the reviewed **Diffusers 0.43.0** release
+included with MoDiff for text-to-image and reference-image editing. No separate
+development build is needed for those routes. Model weights, optional features
+and memory fit have their own checks. Selecting a model, browsing a template or
+refreshing a node never installs or activates packages.
 
 The public source profiles use `flux3-klein:official-provider:v1` and
 `flux3-klein-base:official-provider:v1`. Their full split-node schemas reuse the
 reviewed PipelineConfig. A schema identity is a string, never a fabricated
 Diffusers class; execution still resolves the real official class and blocks.
-The profile's `required_diffusers_provider` and the hash-covered specification
-field `requiredDiffusersProvider` bind the same exact optional runtime. Static
-inventories do not change with installed packages or environment selectors.
+The profile's `required_diffusers_provider` and hash-covered specification
+field `requiredDiffusersProvider` retain the same original provider ID. Existing
+workflow hashes and static source inventories stay unchanged. In a running
+backend, `modiff/diffusers_base_routes.py` binds these exact public profiles to
+the reviewed base release. Setup and execution check the installed distribution,
+its import location and the active worker. The observed requirement reports
+`delivery=base`, `requiredNow=false`, `state=base_satisfied` and
+`reason=reviewed_base_diffusers`. The paired client verifies the execution
+profile and original provider IDs before accepting this result. Upgrade both
+the desktop client and backend together.
+
+The original provider remains available for its qualified targets. If an
+optional Diffusers provider is active, only its verified runtime identity and
+declared capabilities apply. The underlying base installation cannot authorize
+that worker. A separate NF4 requirement still needs its own approved runtime.
+Each additional loader in a mixed graph retains its own requirements.
+
+The 0.43.0 default pipeline includes an optional prompt upsampler. MoDiff uses
+the upstream raw-prompt sequence for these checkpoints. A connected prompt
+enhancement stage remains an explicit choice. For a single reference the stable
+processor pads to a 16-pixel grid with a minimum of 64 pixels per side. Multiple
+references follow the crop route. Auto checks the actual prepared dimensions
+within its existing bounds. The requested generation size remains explicit.
+
+For offline verification run
+`python -m pytest -q tests/test_flux3_stable_delivery.py tests/test_flux3_tiny_stage_dispatch.py tests/test_flux3_bfl_stage_dispatch.py tests/test_flux3_native_lora.py tests/test_modular_weight_formats.py`
+in the ordinary installation. These tests use synthetic local components and
+compare the joined native, FP8r and NVFP4 stages against the official pipeline.
+Pretrained-model output and device fit require separate tests.
 
 The old private profiles, parent receipts and hashes are retained. A declared
 public replacement retires the corresponding private ID from new authoring,
@@ -466,12 +491,33 @@ unqualified. That result covers exact combined installation, ten API classes,
 finite BF16/NF4 Linear4bit output with independent oracles, base preservation and
 rollback. It supplies no FLUX 3 pretrained/image, model-fit or Auto evidence.
 
+### Installed weights and Linux Auto memory
+
+A new selection can prefer already installed weights when the current graph
+passes the backend planner. Opening a saved workflow preserves its weight
+format. In Model Setup, open **Choose model** to compare the installed files.
+For a saved FP8r workflow with Native installed, choose **Use installed Native**
+after reviewing disk space and the shared memory estimate. The action checks
+the proposed graph again and leaves unrelated settings intact. Undo restores
+the previous selection. Without complete headers a memory estimate can be
+unavailable even when the download size is known.
+
+The separate `flux3-native-linux-gfx1151-shared:v1` plan is limited to the
+reviewed Klein distilled profile, a single primary gfx1151 ROCm device and
+the bounded workload below. It uses all three sets of Native component
+headers and the ordinary sharded loading overlap. The planner counts the
+VAE at its actual FP32 precision for both storage and conversion, including
+when the other components use BF16. Packed dequantization storage does not
+apply to Native. It checks the shared pool, device aperture,
+working buffers and actual reference geometry again before execution. It
+does not cover Klein Base Native, NVIDIA, other AMD architectures or Metal.
+
 ### Separate bounded Linux shared-memory Auto recipe
 
 `flux3-fp8r-linux-gfx1151-shared:v1` is a separate source declaration for Linux
 x86_64, one primary ROCm `cuda:0` device with observed `gfx1151` architecture and
 shared memory. It requires consistent finite Torch/shared-pool observations and
-the ordinary verified optional-provider/runtime boundary. It does not change the
+the verified active Diffusers runtime. It does not change the
 Windows/NVIDIA recipe, reinterpret dedicated VRAM as shared RAM, or qualify other
 AMD families or operating systems.
 
@@ -479,7 +525,7 @@ The initial workload preserves the public Distilled/Base parent revisions,
 explicit FP8r storage, BF16 compute, CPU loading, 512×512 output, batch one and
 the existing 16/50-step policy. Base retains CFG 3.5/rescale zero. Text is capped
 at the authored maximum of 8192 tokens. Reference editing admits one or two
-actual prepared references within the existing 16-pixel crop and combined
+actual prepared references on the reviewed 16-pixel grid and combined
 512-square plus 1024-square pixel bound. No value is silently reduced. Native
 ControlNet/Fill and NVFP4/text-encoder NF4 are outside this Linux recipe.
 

@@ -62,7 +62,8 @@ def _weight_bytes(path: Path, dtype_bytes: int, tensor_names: set[str] | None):
 
 
 def artifact_parameter_lower_bound(status: dict, revision: str | None, dtype: str, *,
-                                   _index_file='model_index.json', _components=None) -> dict | None:
+                                   _index_file='model_index.json', _components=None,
+                                   _component_dtypes: dict[str, str] | None = None) -> dict | None:
     """Inspect only an already validated, exact local Diffusers snapshot.
 
     Indexed tensors are counted once. Unknown/unsupported layouts yield no
@@ -120,10 +121,11 @@ def artifact_parameter_lower_bound(status: dict, revision: str | None, dtype: st
                     files = {file.name: None for file in unsharded}
                 if len(files) > 1024:
                     return None
+                component_dtype = (_component_dtypes or {}).get(component, dtype)
                 amount = 0
                 for filename, tensors in files.items():
                     file = _snapshot_file(folder / filename, path)
-                    amount += _weight_bytes(file, _DTYPE_BYTES[dtype], tensors)
+                    amount += _weight_bytes(file, _DTYPE_BYTES[component_dtype], tensors)
                 if amount:
                     components[component] = amount
             if components:
@@ -275,7 +277,8 @@ def _loading_shard(path: Path, dtype: str, selected: set[str] | None) -> dict:
 
 
 def artifact_parameter_conversion_reserve(status: dict, revision: str | None, dtype: str, *,
-                                         _index_file='model_index.json', _components=None) -> dict | None:
+                                         _index_file='model_index.json', _components=None,
+                                         _component_dtypes: dict[str, str] | None = None) -> dict | None:
     """Companion cold-loading evidence; addressable overlap is not resident RAM.
 
     The parameter lower-bound record remains unchanged. Official Diffusers sorts
@@ -346,10 +349,11 @@ def artifact_parameter_conversion_reserve(status: dict, revision: str | None, dt
                     files = {file.name: None for file in unsharded}
                 if len(files) > 1024:
                     return None
+                component_dtype = (_component_dtypes or {}).get(component, dtype)
                 source = requested = converted = serial_cpu = serial_cuda = largest_source = largest_cast = 0
                 layout = []
                 for filename in sorted(files):
-                    shard = _loading_shard(_snapshot_file(folder / filename, path), dtype, files[filename])
+                    shard = _loading_shard(_snapshot_file(folder / filename, path), component_dtype, files[filename])
                     overlap = shard["source"] + shard["converted"]
                     serial_cpu = max(serial_cpu, requested + overlap)
                     serial_cuda = max(serial_cuda, overlap)

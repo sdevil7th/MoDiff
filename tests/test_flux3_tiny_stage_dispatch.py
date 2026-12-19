@@ -7,7 +7,6 @@ a fixed fixture. Every model, scheduler, guider and executable block is official
 """
 
 from types import SimpleNamespace
-from importlib.util import find_spec
 
 import numpy as np
 from PIL import Image
@@ -31,8 +30,6 @@ class FixedTextProcessor:
 
 @pytest.fixture
 def tiny_stage_owner(monkeypatch, tmp_path):
-    if find_spec("diffusers.modular_pipelines.flux3") is None:
-        pytest.skip("Flux3 tiny stages require the separately reviewed pinned Diffusers source.", allow_module_level=True)
     from optional_provider_fixtures import require_diffusers_provider_version
     require_diffusers_provider_version('huggingface-diffusers-flux3-7ecb1e1')
     from diffusers import AutoencoderKLFlux2, ComponentsManager, Flux3Transformer2DModel
@@ -188,7 +185,11 @@ def test_real_reference_count_and_non_square_geometry_are_preserved(tiny_stage_o
     images = [Image.new("RGB", (48, 32), (index, 10, 20)) for index in range(count)]
     node = ImageEncode(f"reference-count-{count}")
     output = node(vae=owner.vae_input, image=images)
-    assert [tuple(value.shape[-2:]) for value in output["image_cond_latents"]] == [(2, 3)] * count
+    # Stable Diffusers keeps a single image intact, with a 64px minimum
+    # canvas on both sides. Multiple references still use the crop path.
+    from diffusers import __version__
+    expected = (4, 4) if count == 1 and __version__ == "0.43.0" else (2, 3)
+    assert [tuple(value.shape[-2:]) for value in output["image_cond_latents"]] == [expected] * count
     ids = require_reference_binding(output["reference_binding"], component=owner.text,
                                     role="text_encoders", manager=owner.manager)
     assert len(ids) == count
@@ -416,7 +417,12 @@ def test_actual_native_stages_match_official_sequence_and_recompute_rng(
         assert sampler._has_changed and not torch.equal(changed_seed["latents"], staged_latents)
 
         workflow = "image_conditioned" if image_inputs else "text2image"
-        whole = getattr(diffusers, pipeline_name)(workflow=workflow)
+        pipeline_type = getattr(diffusers, pipeline_name)
+        blocks = pipeline_type().blocks
+        # Upstream's documented raw-prompt route, independent of MoDiff.
+        if diffusers.__version__ == "0.43.0":
+            blocks.sub_blocks.pop("prompt_upsampler")
+        whole = pipeline_type(blocks=blocks, workflow=workflow)
         whole.update_components(text_encoder=owner.encoder, tokenizer=owner.processor,
                                 transformer=owner.transformer, vae=owner.vae,
                                 scheduler=FlowMatchEulerDiscreteScheduler(shift=6.93))

@@ -653,6 +653,10 @@ class DiffusersExecutionProfile:
                 (self,), platform_name=platform_name, machine=machine,
             )
         public["optionalRuntimeRequirement"] = requirement
+        if requirement["reason"] == "reviewed_base_diffusers":
+            # The source identity covered by saved workflow hashes stays
+            # unchanged. Delivery reflects the reviewed running distribution.
+            public["optional_runtime_delivery"] = requirement["delivery"]
         return public
 
 

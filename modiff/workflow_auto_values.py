@@ -25,8 +25,19 @@ DATA_ACTIONS = {
 }
 
 
+def prepared_flux3_reference_size(source, count):
+    """Match the declared processor within the bounded 16–1024px Auto domain."""
+    if count == 1:
+        from modiff.diffusers_base_routes import reviewed_base_diffusers_available
+        if reviewed_base_diffusers_available():
+            # The stable single-reference fill route preserves the full image
+            # on a padded grid. The bound excludes any upstream downscaling.
+            return [max(64, (side + 15) // 16 * 16) for side in source]
+    return [side // 16 * 16 for side in source]
+
+
 def reference_image_resource_witness(value):
-    """Read the actual prepared PIL sources for the pinned FLUX 3 crop route.
+    """Read the actual prepared PIL sources for the reviewed FLUX 3 route.
 
     Data suppliers execute only through ordinary Run preparation. This bounded
     witness contains no pixels and grants no native model/output qualification.
@@ -43,7 +54,8 @@ def reference_image_resource_witness(value):
         digest = hashlib.sha256()
         for top in range(0, image.height, 64):
             digest.update(image.crop((0, top, image.width, min(top + 64, image.height))).convert('RGB').tobytes())
-        references.append({'sourceSize': list(image.size), 'processedSize': [side // 16 * 16 for side in image.size],
+        references.append({'sourceSize': list(image.size),
+                           'processedSize': prepared_flux3_reference_size(image.size, len(images)),
                            'sourceRgbSha256': digest.hexdigest()})
     if sum(math.prod(row['processedSize']) for row in references) > 512**2 + 1024**2:
         raise ValueError('FLUX 3 edit Auto references exceed the reviewed combined processed pixel boundary.')

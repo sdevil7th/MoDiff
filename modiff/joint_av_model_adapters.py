@@ -69,10 +69,22 @@ def prepare_required_model_adapter(selection):
 
 
 def _require_runtime(pipeline):
+    from modiff.joint_av_studio_specs import PIKA_EXECUTION_PROFILE, PIKA_RUNTIME_PROFILE
     from modiff.runtime_overlays import active_diffusers_provider
+
     provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        raise ValueError('Pika requires the exact installed reviewed video provider.')
+    if provider is None:
+        from modiff.diffusers_base_routes import has_reviewed_base_route, reviewed_base_diffusers_available
+        from modiff.diffusers_profiles import DIFFUSERS_EXECUTION_PROFILES
+
+        profile = DIFFUSERS_EXECUTION_PROFILES.get(PIKA_EXECUTION_PROFILE)
+        allowed = (profile is not None and profile.id == PIKA_EXECUTION_PROFILE
+                   and has_reviewed_base_route(profile) and reviewed_base_diffusers_available())
+    else:
+        # A different active overlay must never fall back to the base installation.
+        allowed = provider.get('profileId') == PIKA_RUNTIME_PROFILE
+    if not allowed:
+        raise ValueError('Pika requires the reviewed base Diffusers release or the exact reviewed video provider.')
     from diffusers import PikaH3FlexModularPipeline
     if type(pipeline) is not PikaH3FlexModularPipeline:
         raise ValueError('The required Pika adapter needs the actual reviewed pipeline class.')

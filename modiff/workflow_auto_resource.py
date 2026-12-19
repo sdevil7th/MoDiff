@@ -965,10 +965,10 @@ def _build_workflow_auto_plan(
 
     owned = set(loaders)
     text_encoder_quantization = {}
-    from modiff.flux3_auto_resource import PUBLIC_PROFILES, NF4_RECIPE_ID, LINUX_RECIPE_ID, nf4_loading_requirements, linux_parameter_residency, linux_shared_hardware, linux_lora_controls
+    from modiff.flux3_auto_resource import PUBLIC_PROFILES, NF4_RECIPE_ID, LINUX_RECIPE_IDS, nf4_loading_requirements, linux_parameter_residency, linux_shared_hardware, linux_lora_controls
     linux_flux3 = linux_shared_hardware(hardware)
     if linux_flux3 and any(getattr(profile, 'id', None) in PUBLIC_PROFILES for profile in loaders.values()) and len(loaders) != 1:
-        issues.append('Linux FP8r Auto covers one primary model owner; additional model owners need a separate reviewed recipe.')
+        issues.append('FLUX.3 Auto on Linux supports a single primary model. Additional models require a separate reviewed recipe.')
     for loader_id, profile in loaders.items():
         if getattr(profile, 'id', None) not in PUBLIC_PROFILES:
             continue
@@ -1006,13 +1006,13 @@ def _build_workflow_auto_plan(
                     if field == 'quant_config' and loader_id in text_encoder_quantization:
                         continue
                     if param.get('sourceId') or param.get('value') not in (None, []):
-                        raise ValueError('The bounded FP8r Auto recipe does not admit additional quantization, component overrides or LoRAs.')
+                        raise ValueError('This FLUX.3 Auto recipe does not support the selected extra quantization, component override or LoRA.')
                 for field in ('weight_format', 'weight_loading_mode'):
                     if field in nodes[loader_id]['params']:
                         try:
                             _literal(nodes, loader_id, field)
                         except DeferredResourceValue as error:
-                            raise ValueError('The FP8r weight format and loading mode must be inspectable before submission.') from error
+                            raise ValueError('Auto must be able to check the FLUX.3 weight format and loading mode before submission.') from error
             for field in ("repo_id", "model_id", "model_type", "pipeline_class", "execution_profile_id", "revision", *_SETTINGS):
                 if field in nodes[loader_id]["params"]:
                     values[field] = _literal(nodes, loader_id, field)
@@ -1263,7 +1263,7 @@ def _build_workflow_auto_plan(
                     offload_mode=candidate.get('offloadMode', 'none'), device=form['device'],
                     dtype=form['dtype'], hardware=hardware,
                 )}
-                if candidate.get('boundedWeightFormatRecipe') == LINUX_RECIPE_ID:
+                if candidate.get('boundedWeightFormatRecipe') in LINUX_RECIPE_IDS:
                     parameter_residency.update(linux_parameter_residency(
                         candidate.get('parameterStorageLowerBound'), execution_path=profile.execution_path,
                         offload_mode=candidate.get('offloadMode'), device=form['device'],
@@ -1366,13 +1366,13 @@ def _build_workflow_auto_plan(
             if gpu_loading:
                 requirements = {**requirements, 'vramBytes': max(requirements['vramBytes'], gpu_loading['vramBytes'])}
             working_additional = {}
-            if candidate.get('boundedWeightFormatRecipe') == LINUX_RECIPE_ID:
+            if candidate.get('boundedWeightFormatRecipe') in LINUX_RECIPE_IDS:
                 working_additional = candidate.get('workingMemoryAdditionalRequirements')
                 if (type(working_additional) is not dict
                         or working_additional.get('proofScope') != 'flux3_linux_source_working_reserve_v1'
                         or any(type(working_additional.get(key)) is not int or not 0 < working_additional[key] <= 2**63
                                for key in ('systemRamBytes', 'vramBytes'))):
-                    raise ValueError('Linux FP8r requires its exact source-derived working reservations.')
+                    raise ValueError('Linux FLUX.3 requires its exact source-derived working reservations.')
                 requirements = {**requirements, **{key: int(requirements[key]) + working_additional[key]
                     for key in ('systemRamBytes', 'vramBytes')}}
             parameter_disk = {}

@@ -33,6 +33,7 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from utils.paths import list_files
+from modiff.web_bridge import register_web_bridge
 from pathlib import Path
 import sys
 import traceback
@@ -1713,6 +1714,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             )
             for route in list(self.app.router.routes()):
                 cors.add(route)
+
+        # The local approval document never participates in development CORS.
+        register_web_bridge(self.app)
 
     async def run(self):
         try:
@@ -12508,6 +12512,11 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
 
     def _build_hf_cache_inventory(self):
         """Validate the complete indexed Hub inventory outside the aiohttp loop."""
+        from utils.huggingface import cache_observation_scope
+        with cache_observation_scope():
+            return self._annotate_hf_cache_inventory()
+
+    def _annotate_hf_cache_inventory(self):
         models = deepcopy(modelstore.get_hf_models(return_type="full"))
         annotated = []
         for model in models:
@@ -12527,6 +12536,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                     "planned_revision": status.get("plannedRevision"),
                     "planned_files": status.get("plannedFiles") or [],
                     **({"observed_selections": status["observedSelections"]} if "observedSelections" in status else {}),
+                    **({"observed_revisions": status["observedRevisions"]} if "observedRevisions" in status else {}),
                 }
             )
             annotated.append(entry)
@@ -12603,6 +12613,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
                         "planned_revision",
                         "planned_files",
                         "observed_selections",
+                        "observed_revisions",
                     )
                     if key in entry
                 }
@@ -12740,6 +12751,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             "error": False,
             "ready": ready,
             "workerControl": self._worker_control_status(),
+            "workflowSetupExecutionCheck": True,
             "runtime_fingerprint": (
                 runtime_fingerprint.get("resourceFingerprint") or runtime_fingerprint.get("fingerprint")
             ),
@@ -13450,7 +13462,11 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
             identity = json.dumps(requirement, sort_keys=True, separators=(",", ":"))
             row = requirements.setdefault(identity, {"nodeIds": [], "requirement": requirement})
             row["nodeIds"].append(node_id)
+        aggregate = graph_optional_runtime_requirement(graph, catalog_resolver=catalog_resolver)
+        blocker = (optional_runtime_blocker_payload(aggregate)["message"]
+                   if optional_runtime_requirement_blocks_execution(aggregate) else None)
         return web.json_response({"schemaVersion": 1, "instance": self.instance,
+                                  "executionBlocker": blocker,
                                   "graphHash": workflow_graph_hash(graph),
                                   "requirements": list(requirements.values())})
 
@@ -15292,7 +15308,7 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         from modiff.operation_contracts import OPERATION_CONTRACT_SCHEMA_VERSION
         from modiff.operation_catalog import build_evaluation_authoring_catalog, build_operation_catalog
         from modiff.optional_runtime_execution import optional_runtime_requirement_for_profiles
-        from modiff.model_artifact_catalog import catalog_profile_repository_revisions
+        from modiff.model_artifact_catalog import catalog_profile_repository_revisions, catalog_weight_format_bytes
         from modiff.studio_execution_specs import evaluation_image_capabilities
 
         optional_runtime_catalog_snapshot = None
@@ -15355,6 +15371,9 @@ class WebServer(CustomExtensionAPI, ServiceAPI):
         capabilities = []
         for raw_capability in (*STUDIO_MODEL_CAPABILITIES.values(), *evaluated):
             capability = deepcopy(raw_capability)
+            totals = catalog_weight_format_bytes(capability)
+            if totals and len(totals) == len(capability["weightFormatSelections"]) + 1:
+                capability["weightFormatBytes"] = totals
             for mode in capability.get("modes") or []:
                 requirements = studio_model_requirements_for_pair(capability.get("modelType"), mode)
                 if requirements:

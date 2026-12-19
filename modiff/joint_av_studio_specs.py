@@ -84,7 +84,7 @@ def _joint_av_studio_specifications(pipeline, repository, revision, identity, *,
         'executionStatus': 'expert_only', 'revisionCandidates': [revision],
         'autoEligible': False, 'templateEligible': False, 'galleryEligible': False, 'liveProof': False,
         'notes': [
-            'Explicitly install and verify the exact reviewed official video provider before execution.',
+            'Uses the reviewed Diffusers 0.43.0 base installation or the verified original provider.',
             ('The selected task requires its immutable model adapter at scale one; optional style adapters are not admitted.'
              if fixed_sampler else 'Use one immutable task-selected transformer partition; optional style adapters are not admitted.'),
             ('Six-step schedules belong to the official sampler. Steps, guidance and negative-prompt overrides are rejected.'

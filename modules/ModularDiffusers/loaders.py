@@ -1157,7 +1157,7 @@ def _component_runtime_policy(name, policy):
 
     if policy.get('weight_loading_mode') == 'cuda' and name in CUDA_WEIGHT_LOADING_COMPONENTS:
         result['weight_loading_mode'] = 'cuda'
-    if policy.get('weight_loading_mode') == 'ssd_stream':
+    if policy.get('weight_loading_mode') == 'ssd_stream' or name in policy.get('streamed_components', ()):
         result['weight_loading_mode'] = 'ssd_stream'
     if name == 'transformer' and 'weight_format_identity' in policy:
         result['weight_format_identity'] = policy['weight_format_identity']
@@ -1549,12 +1549,15 @@ def _cuda_weight_loading_census(snapshot, repository, revision):
 
 def _prepare_ssd_weight_loading(model_type, repository, revision, index_filename, workflow_id, controls):
     from modiff.safetensors_streaming import (
-        STREAMABLE_CLASSES, require_streaming_capacity, streaming_cache_limit, streaming_weight_budget,
+        METAL_QUALIFICATION, STREAMABLE_CLASSES, require_streaming_capacity, streaming_cache_limit, streaming_weight_budget,
         supports_streaming_profile,
     )
 
     device = controls.get('device')
     dtype = str(controls.get('dtype')).removeprefix('torch.')
+    if METAL_QUALIFICATION and str(device) == 'mps:0':
+        from modiff.flux3_metal_qualification import prepare
+        return prepare(model_type, repository, revision, index_filename, workflow_id, controls)
     if (not supports_streaming_profile(model_type, repository, workflow_id, dtype)
             or controls.get('offload_mode') != OFFLOAD_MODE_GROUP_DISK
             or controls.get('auto_offload', True) is not True
@@ -1582,6 +1585,12 @@ def _validate_ssd_weight_loading_specs(pipeline, context):
         raise ValueError('Release the active global CPU offload owner before loading streamed components.')
     actual = {name for name, spec in pipeline._component_specs.items()
               if isinstance(getattr(spec, 'type_hint', None), type) and issubclass(spec.type_hint, torch.nn.Module)}
+    if context.get('windows_qualification'):
+        if actual != {'text_encoder', 'transformer', 'vae'} or context['streamed'] != {'text_encoder'}:
+            raise ValueError('Windows qualification requires the three original Klein neural components.')
+        # The existing packed-weight owner validates the denoiser. The VAE
+        # retains its normal Group CPU hooks. Only the encoder is streamed.
+        actual = {'text_encoder'}
     if actual != set(context['weighted']):
         raise ValueError('SSD-streaming component inventory differs from the installed checkpoint.')
     for name, item in context['weighted'].items():
@@ -1923,6 +1932,8 @@ def load_components_strict(
                             ssd_weight_loading['snapshot'], name, spec.type_hint, item['loaderLibrary'],
                             load_kwargs['torch_dtype'], ssd_weight_loading['device'],
                             cpu_cache_bytes=ssd_weight_loading['cache_bytes'] if name == 'transformer' else 0,
+                            **({'metal_qualification': True} if ssd_weight_loading.get('metal_qualification') else {}),
+                            **({'windows_qualification': True} if ssd_weight_loading.get('windows_qualification') else {}),
                         )
                         component._diffusers_load_id = spec.load_id
                     else:
@@ -3195,6 +3206,11 @@ class ModelsLoader(NodeBase):
             component_lora_context=getattr(self, '_selected_component_lora_context', None),
             execution_device=kwargs.get('device'),
             _verification_callback=verification)
+        from modiff.safetensors_streaming import WINDOWS_QUALIFICATION
+        if WINDOWS_QUALIFICATION and model_type == 'Flux3DistilledModularPipeline':
+            from modiff.flux3_windows_qualification import prepare
+            prepare(model_type, source, repository, reviewed_revision, kwargs['workflow_id'], weight_binding,
+                    kwargs, loading=False)
         if weight_binding is not None:
             kwargs['_reviewed_weight_format_identity'] = weight_binding.signature
             descriptor = weight_binding.text_encoder_quantization
@@ -3981,7 +3997,19 @@ class ModelsLoader(NodeBase):
             model_type=model_type, repository=real_repo_id, revision=revision, index_filename=reviewed_index_filename,
         ) if weight_loading_mode == 'cuda' else None
         ssd_weight_loading = None
-        if weight_loading_mode == 'ssd_stream':
+        from modiff.safetensors_streaming import WINDOWS_QUALIFICATION
+        if WINDOWS_QUALIFICATION and model_type == 'Flux3DistilledModularPipeline':
+            from modiff.flux3_windows_qualification import prepare
+            ssd_weight_loading = prepare(
+                model_type, _source, real_repo_id, revision, reviewed_workflow_id, weight_binding,
+                {**generation_inputs, 'lora_list': lora_list, 'unet': unet, 'vae': vae, 'controlnet': controlnet,
+                 'vae_slicing': vae_slicing, 'vae_tiling': vae_tiling}, loading=True,
+            )
+            runtime_policy['streamed_components'] = ('text_encoder',)
+            self._loader_diagnostics['weight_loading'] = {
+                'mode': 'mixed', 'budget': ssd_weight_loading['budget'], 'streamed_components': ['text_encoder'],
+            }
+        elif weight_loading_mode == 'ssd_stream':
             if _source != 'hub' or weight_variant is not None or component_context is not None or required_adapter is not None:
                 raise ValueError('SSD streaming cannot remap mutable components or alternate weight files.')
             ssd_weight_loading = _prepare_ssd_weight_loading(
@@ -4121,7 +4149,7 @@ class ModelsLoader(NodeBase):
                     node_id=self.node_id,
                     runtime_policy=runtime_policy,
                 )
-                if ssd_weight_loading and comp_name == 'transformer':
+                if ssd_weight_loading and comp_name == 'transformer' and comp_name in ssd_weight_loading['streamed']:
                     # The operator can lower the ceiling or request pure SSD.
                     # Retained memory is already reflected in the live free
                     # counters, so a warm owner need not pay its cold cost twice.
@@ -4215,7 +4243,8 @@ class ModelsLoader(NodeBase):
         self.loader.update_components(**components_to_update)
 
         if ssd_weight_loading:
-            self._loader_diagnostics['weight_loading']['placement'] = dict(self.loader.transformer._modiff_stream_placement)
+            streamed = self.loader.text_encoder if ssd_weight_loading.get('windows_qualification') else self.loader.transformer
+            self._loader_diagnostics['weight_loading']['placement'] = dict(streamed._modiff_stream_placement)
         self._loader_diagnostics['runtime_policy'] = apply_modular_runtime_policy(
             self.loader, runtime_policy,
             owned_component_names=self._loader_diagnostics.get('components_loaded', ()),
@@ -4267,6 +4296,13 @@ class ModelsLoader(NodeBase):
             except RuntimeError as exc:
                 self.notify(str(exc), variant="error", persist=False, autoHideDuration=MESSAGE_DURATION)
                 raise
+        elif ssd_weight_loading and ssd_weight_loading.get('metal_qualification'):
+            # Never call .to() on a meta skeleton. The VAE alone is resident.
+            self.loader.vae.to(device)
+            self._loader_diagnostics['offload'].update({
+                'mode': offload_mode, 'method': 'mps_mapped_qualification',
+                'components': sorted(ssd_weight_loading['streamed']),
+            })
         elif offload_mode == "none":
             resident_modules = place_pipeline_components(
                 self.loader,

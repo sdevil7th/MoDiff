@@ -558,6 +558,16 @@ def prepare_native_pipeline_blocks(pipeline_class, blocks):
     branches must retain their exact denoiser contracts before any change.
     """
 
+    if pipeline_class.__name__ in {"Flux3ModularPipeline", "Flux3DistilledModularPipeline"}:
+        # Diffusers 0.43 adds a default prompt upsampler with its own weights.
+        # Both reviewed Klein checkpoints encode the authored prompt directly.
+        # An explicitly connected enhancement stage remains its sole owner.
+        if "prompt_upsampler" in blocks.sub_blocks:
+            from diffusers.modular_pipelines.flux3.prompt_upsampler import Flux3AutoPromptUpsampleStep
+            if type(blocks.sub_blocks["prompt_upsampler"]) is not Flux3AutoPromptUpsampleStep:
+                raise ValueError("Unexpected FLUX.3 prompt upsampler contract.")
+            blocks.sub_blocks.pop("prompt_upsampler")
+        return blocks
     if pipeline_class is FluxModularPipeline:
         return _prepare_flux_blocks(blocks)
     if pipeline_class is FluxKontextModularPipeline:

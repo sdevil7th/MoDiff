@@ -5,6 +5,27 @@ and resource management as image workflows. Choose a task, select its exact mode
 and edit the controls declared by the backend. A model change must refresh the
 task contract as well as the repository and revision.
 
+## Can I use ACE Music V1 Flash?
+
+MoDiff cannot generate music with **ACE Music V1 Flash** yet. The ACE-Step
+1.5 models in **Model Setup** use a different architecture. Pasting the
+Flash repository into an ACE-Step workflow or downloading its weights won't
+make that workflow compatible.
+
+If you already have a song from Flash, search for **Load Audio** and open
+the exported WAV. Choose **Edit audio**, make your changes and click
+**Apply to source**. Connect the **Audio** output to **Export Audio**.
+This edits the recording. A WAV alone cannot restore the plan, score or
+generation state for a retake.
+
+The [Flash checkpoint](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/24af681c6be59f85cca8213a898de2e0b854ea04/config.json)
+requires the publisher's own implementation. The community
+[Modular Diffusers conversion](https://huggingface.co/OzzyGT/ace_music_v1_flash_diffusers/blob/3c9c688fd32f405fa4934c1211ecbe7d48adf018/modular_model_index.json)
+also needs [repository code](https://huggingface.co/OzzyGT/ace_music_v1_flash_custom_blocks/blob/8e753ca12d4e8aae6160dbe12f789f8776e4331d/modular_config.json)
+for the language model, diffusion transformer, audio decoder and scheduler.
+These components need a [reviewed Hugging Face implementation](hugging-face-standards.md)
+before MoDiff can offer a runnable Flash workflow.
+
 ## Keep the stages meaningful
 
 | Route                                     | Real computation                                                        | Presentation                                                                                                                                                                                   |

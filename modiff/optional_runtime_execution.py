@@ -254,6 +254,20 @@ def optional_runtime_requirement_for_profiles(
             reason=f"optional_runtime_{process_hint}",
         )
 
+    # Resolve only exact, migrated profiles. A genuine source overlay still
+    # has to prove its full active identity below. Never relax NF4, other
+    # providers or a second loader's requirements in a mixed graph.
+    from modiff.diffusers_base_routes import has_reviewed_base_route, reviewed_base_diffusers_available
+    if (process_hint in {"base", "active"} and any(map(has_reviewed_base_route, selected))
+            and reviewed_base_diffusers_available()):
+        remaining = tuple(profile for profile in selected if not has_reviewed_base_route(profile))
+        unresolved = declarative_requirement_for_profiles(remaining)
+        if not unresolved["requiredNow"]:
+            return {**requirement, "delivery": "base", "requiredNow": False,
+                    "state": "base_satisfied", "reason": "reviewed_base_diffusers"}
+        selected = remaining
+        requirement = {**unresolved, "executionProfileIds": requirement["executionProfileIds"]}
+
     try:
         catalog = (catalog_resolver or public_optional_runtime_catalog)()
     except (OSError, RuntimeError, TypeError, ValueError):
@@ -345,6 +359,11 @@ def loader_optional_runtime_requirement(
         action,
         values,
     )
+    return _loader_profiles_requirement(profiles, resolution_reason, catalog_resolver)
+
+
+def _loader_profiles_requirement(profiles, resolution_reason, catalog_resolver):
+    """Use the same saved profile identity check in Setup, Run and the loader."""
     # A retained private graph is not silently rebound to a newly selected
     # public provider. This is an execution observation, not discovery filtering.
     from modiff.studio_execution_specs import studio_public_authoring_replacements
@@ -549,11 +568,7 @@ def graph_optional_runtime_requirement(
         ):
             blocking_resolution_reason = resolution_reason
 
-    return optional_runtime_requirement_for_profiles(
-        selected,
-        resolution_reason=blocking_resolution_reason,
-        catalog_resolver=catalog_resolver,
-    )
+    return _loader_profiles_requirement(selected, blocking_resolution_reason, catalog_resolver)
 
 
 def optional_runtime_requirement_blocks_execution(requirement: dict[str, Any]) -> bool:
@@ -576,7 +591,7 @@ _BLOCK_MESSAGES = {
 }
 _RECOVERY_HINTS = {
     "missing": "Review this runtime in Setup. Unavailable package actions remain disabled.",
-    "wrong_version": "Review or repair the exact runtime in Setup; do not reuse an unverified host package.",
+    "wrong_version": "Open Setup to review the separate runtime. Keep the base packages installed.",
     "present_unqualified": "Use only a validated app-owned runtime. Exact host package presence is not qualification.",
     "staged": "Activate the validated staged runtime explicitly, then restart the worker when requested.",
     "busy_recovery_only": "Wait for runtime recovery to finish, then refresh runtime status.",
@@ -586,14 +601,42 @@ _RECOVERY_HINTS = {
 }
 
 
+def _runtime_version_detail(requirement: dict[str, Any]) -> str | None:
+    """Explain a known root mismatch without trusting client labels or importing the package."""
+    from importlib import metadata
+
+    for profile_id in requirement.get("profileIds", [])[:32]:
+        profile = OPTIONAL_RUNTIME_PROFILES.get(profile_id) if isinstance(profile_id, str) else None
+        if profile is None:
+            continue
+        for package in profile.packages:
+            if package.role != "runtime_root":
+                continue
+            try:
+                observed = metadata.version(package.distribution)
+            except (metadata.PackageNotFoundError, OSError, TypeError, ValueError):
+                continue
+            if (not isinstance(observed, str) or observed == package.version
+                    or not re.fullmatch(r"[0-9][0-9a-zA-Z._+-]{0,63}", observed)):
+                continue
+            source = next((build["sourceArtifact"]["commit"] for build in profile.source_builds
+                           if build.get("distribution") == package.distribution
+                           and re.fullmatch(r"[a-f0-9]{40}", build.get("sourceArtifact", {}).get("commit", ""))), None)
+            build = f" from commit {source[:7]}" if source else ""
+            return (f"{profile.label} requires {package.distribution} {package.version}{build}. "
+                    f"This server has {package.distribution} {observed}.")
+    return None
+
+
 def optional_runtime_blocker_payload(requirement: dict[str, Any]) -> dict[str, Any]:
     state = requirement.get("state") if requirement.get("state") in _BLOCK_MESSAGES else "unavailable"
     recovery_hint = _RECOVERY_HINTS[state]
+    detail = _runtime_version_detail(requirement) if state == "wrong_version" else None
     return {
         "error": True,
         "category": "optional_runtime",
         "error_code": f"optional_runtime_{state}",
-        "message": f"{_BLOCK_MESSAGES[state]} {recovery_hint}",
+        "message": f"{detail or _BLOCK_MESSAGES[state]} {recovery_hint}",
         "recovery_hint": recovery_hint,
         "optionalRuntimeRequirement": _copy_requirement(
             requirement,

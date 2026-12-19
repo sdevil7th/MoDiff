@@ -54,11 +54,78 @@ def test_observed_selection_ignores_old_native_receipt(selected_cache, native_co
         "revision": REVISION,
         "files": ["modular_model_index.json", "variants/fp8r/model.safetensors"],
         "complete": True,
+        "state": "complete", "totalBytes": 9, "downloadBytes": 0,
     }]
     assert status["complete"] is native_complete
     assert status["plannedFiles"] == ["modular_model_index.json", "native.safetensors"]
     assert receipt.read_bytes() == before
     assert list(primary.iterdir()) == []
+
+
+@pytest.mark.parametrize("removed,complete", [
+    (None, True), ("variants/fp8r/model.safetensors", False), ("modular_model_index.json", False)
+])
+def test_revision_only_loader_without_receipt_uses_runtime_files(selected_cache, removed, complete):
+    from modiff.auto_resource import artifact_cache_status
+    _, snapshot, receipt, record, inventories = selected_cache
+    receipt.unlink()
+    inventories[0]["files"].extend([
+        {"path": "README.md", "byteSize": 50}, {"path": ".gitattributes", "byteSize": 10}])
+    if removed:
+        (snapshot / removed).unlink()
+    status = artifact_cache_status(record["id"], [record])
+    assert status["observedRevisions"] == [
+        {"revision": REVISION, "complete": complete, "state": "complete" if complete else "absent"}]
+    # A declared file selection still requires every named file, including docs.
+    assert not status["observedSelections"][0]["complete"]
+    assert not status["plannedRevision"]
+
+
+def test_revision_checks_do_not_borrow_health_from_a_second_root(selected_cache):
+    import shutil
+    from modiff.auto_resource import artifact_cache_status
+    primary, snapshot, receipt, record, inventories = selected_cache
+    receipt.unlink()
+    (snapshot / "config.json").write_bytes(b"{}")
+    inventories[0]["files"].append({"path": "config.json", "byteSize": 2})
+    first = primary / snapshot.relative_to(snapshot.parents[2])
+    shutil.copytree(snapshot, first)
+    (first / "config.json").write_bytes(b"!!")
+    status = artifact_cache_status(record["id"], [record])
+    assert status["complete"]  # a usable secondary copy exists
+    assert status["observedRevisions"] == [{"revision": REVISION, "complete": False, "state": "damaged"}]
+    exact, = status["observedSelections"]
+    assert not exact["complete"] and exact["state"] == "damaged"
+    assert exact["missingFiles"] == ["config.json"] and exact["downloadBytes"] == 2
+
+
+@pytest.mark.parametrize("name,body", [
+    ("variants/fp8r/config.json", b"[]"),
+    ("variants/fp8r/model.safetensors.index.json", b"!!"),
+    ("variants/fp8r/scheduler_config.json", b"\xff\xff"),
+])
+def test_damaged_selected_json_only_blocks_the_variant_using_it(selected_cache, name, body):
+    _, snapshot, _, record, inventories = selected_cache
+    (snapshot / name).write_bytes(body)
+    inventories[0]["files"].append({"path": name, "byteSize": len(body)})
+    inventories.append({"repo": record["id"], "revision": REVISION, "files": [
+        {"path": "modular_model_index.json", "byteSize": 2},
+        {"path": "native.safetensors", "byteSize": 6},
+    ]})
+    broken, usable = hf.observed_catalog_cache_selections(record["id"])
+    assert broken["state"] == "damaged" and broken["missingFiles"] == [name]
+    assert broken["downloadBytes"] == len(body) and not broken["complete"]
+    assert usable["complete"] and usable["downloadBytes"] == 0
+
+
+def test_metadata_above_the_inspection_limit_cannot_authorize_a_variant(selected_cache):
+    _, snapshot, _, record, inventories = selected_cache
+    payload = b"{}" + b" " * 1024**2
+    (snapshot / "modular_model_index.json").write_bytes(payload)
+    inventories[0]["files"][0]["byteSize"] = len(payload)
+    observation, = hf.observed_catalog_cache_selections(record["id"])
+    assert observation["state"] == "inaccessible"
+    assert not observation["complete"] and observation["downloadBytes"] is None
 
 
 def test_observed_variants_remain_separate_without_a_receipt_or_weight_reads(selected_cache, monkeypatch):
@@ -78,6 +145,10 @@ def test_observed_variants_remain_separate_without_a_receipt_or_weight_reads(sel
     monkeypatch.setattr(hf.Path, "open", open_metadata_only)
     status = artifact_cache_status(record["id"], [record])
     assert [item["complete"] for item in status["observedSelections"]] == [True, False]
+    missing = status["observedSelections"][1]
+    assert missing["state"] == "absent"
+    assert missing["downloadBytes"] == 4
+    assert missing["missingFiles"] == ["variants/nvfp4/model.safetensors"]
     assert not receipt.exists()
     assert (snapshot / "variants/fp8r/model.safetensors").stat().st_size == 7
 
@@ -110,6 +181,137 @@ def test_observed_selection_rejects_incomplete_or_different_loader_snapshot(sele
     status = artifact_cache_status(record["id"], [record])
     observations = status.get("observedSelections")
     assert observations and observations[0]["complete"] is False
+    if problem in {"size", "revision", "escape", "invalid_path"}:
+        assert status["observedRevisions"][0]["state"] == observations[0]["state"]
+        assert observations[0]["state"] == {"size": "damaged", "revision": "revision_missing"}.get(problem, "inaccessible")
+
+
+def test_shared_files_do_not_imply_prior_variant_install(selected_cache):
+    from modiff.auto_resource import artifact_cache_status
+    _, snapshot, receipt, record, inventories = selected_cache
+    inventories.append({"repo": record["id"], "revision": REVISION, "files": [
+        {"path": "modular_model_index.json", "byteSize": 2},
+        {"path": "native.safetensors", "byteSize": 6},
+    ]})
+    (snapshot / "variants/fp8r/model.safetensors").unlink()
+    first, second = artifact_cache_status(record["id"], [record])["observedSelections"]
+    assert first["state"] == "absent" and first["downloadBytes"] == 7
+    assert second["state"] == "complete" and second["downloadBytes"] == 0
+    receipt.write_text(json.dumps({"revision": REVISION, "files": [
+        {"name": f["path"], "size": f["byteSize"]} for f in inventories[0]["files"]]}))
+    assert artifact_cache_status(record["id"], [record])["observedSelections"][0]["state"] == "partial"
+    receipt.write_text(json.dumps({**json.loads(receipt.read_text()), "verified_complete": True}))
+    assert artifact_cache_status(record["id"], [record])["observedSelections"][0]["state"] == "damaged"
+
+
+def _variant_plan(inventories):
+    return {"revision": REVISION, "snapshot_commit": REVISION, "files": [
+        {"name": f["path"], "size": f["byteSize"]} for f in inventories[0]["files"]]}
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_missing_index_counts_only_missing_bytes_but_never_allows_loading(selected_cache, verified):
+    from modiff.auto_resource import artifact_cache_status
+    _, snapshot, receipt, record, inventories = selected_cache
+    receipt.write_text(json.dumps({**_variant_plan(inventories), "verified_complete": verified}))
+    (snapshot / "modular_model_index.json").unlink()
+    item, = artifact_cache_status(record["id"], [record])["observedSelections"]
+    assert item["state"] == ("damaged" if verified else "partial")
+    assert item["missingFiles"] == ["modular_model_index.json"]
+    assert item["downloadBytes"] == 2 and not item["complete"]
+    with pytest.raises(FileNotFoundError):
+        hf.exact_cached_snapshot_path(record["id"], REVISION, "modular_model_index.json")
+
+
+def test_never_borrow_download_history_from_a_different_root(selected_cache):
+    from modiff.auto_resource import artifact_cache_status
+    primary, snapshot, receipt, record, inventories = selected_cache
+    first = primary / snapshot.relative_to(snapshot.parents[2])
+    first.mkdir(parents=True)
+    (first / "modular_model_index.json").write_bytes(b"{}")
+    receipt.write_text(json.dumps({**_variant_plan(inventories), "verified_complete": True}))
+    item, = artifact_cache_status(record["id"], [record])["observedSelections"]
+    assert item["state"] == "absent" and item["downloadBytes"] == 7
+    # The second root becomes authoritative once it owns the only marker.
+    (first / "modular_model_index.json").unlink()
+    assert artifact_cache_status(record["id"], [record])["observedSelections"][0]["complete"]
+
+
+def test_linked_receipt_cannot_classify_or_overwrite_another_file(selected_cache, tmp_path):
+    from modiff.auto_resource import artifact_cache_status
+    _, snapshot, receipt, record, inventories = selected_cache
+    (snapshot / "variants/fp8r/model.safetensors").unlink()
+    external = tmp_path / "external.json"
+    original = json.dumps({**_variant_plan(inventories), "verified_complete": True})
+    external.write_text(original)
+    receipt.unlink()
+    receipt.symlink_to(external)
+    item, = artifact_cache_status(record["id"], [record])["observedSelections"]
+    assert item["state"] == "absent"
+    hf._write_repo_download_plan(record["id"], str(snapshot.parents[2]), _variant_plan(inventories))
+    assert external.read_text() == original
+
+
+def test_failed_receipt_replacement_preserves_previous_plan(selected_cache, monkeypatch):
+    _, snapshot, receipt, record, inventories = selected_cache
+    previous = receipt.read_bytes()
+    before = set(receipt.parent.iterdir())
+    attempts = []
+
+    def interrupt(source, destination):
+        assert destination == receipt and source.parent == receipt.parent
+        assert receipt.read_bytes() == previous
+        attempts.append(json.loads(source.read_bytes())["verified_complete"])
+        raise OSError("simulated interrupted replacement")
+
+    monkeypatch.setattr(hf.os, "replace", interrupt)
+    hf._write_repo_download_plan(record["id"], str(snapshot.parents[2]),
+                                 {**_variant_plan(inventories), "verified_complete": True})
+    assert attempts == [True] and receipt.read_bytes() == previous
+    assert set(receipt.parent.iterdir()) == before
+
+
+def test_oversized_or_foreign_receipts_are_ignored(selected_cache):
+    _, snapshot, receipt, record, inventories = selected_cache
+    valid = _variant_plan(inventories)
+    receipt.write_bytes(json.dumps(valid).encode() + b" " * hf._MAX_RECEIPT_BYTES)
+    assert hf.read_repo_download_plan(record["id"], snapshot.parents[2]) is None
+    receipt.write_text(json.dumps({**valid, "repo_id": "other/model"}))
+    assert hf.read_repo_download_plan(record["id"], snapshot.parents[2]) is None
+
+
+def test_partial_snapshot_does_not_authorize_loading_if_hub_cannot_find_marker(selected_cache, monkeypatch):
+    _, _, _, record, _ = selected_cache
+    monkeypatch.setattr(hf, "cached_file_path", lambda *args, **kwargs: False)
+    item, = hf.observed_catalog_cache_selections(record["id"])
+    assert item["state"] == "inaccessible"
+    assert not item["complete"] and item["downloadBytes"] is None
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_only_successful_final_validation_marks_a_download_complete(selected_cache, monkeypatch, complete):
+    _, snapshot, receipt, record, inventories = selected_cache
+    plan = _variant_plan(inventories)
+    monkeypatch.setitem(hf.CONFIG.hf, "cache_dir", str(snapshot.parents[2]))
+    monkeypatch.setattr(hf, "_repo_download_plan", lambda *args: plan)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda **kwargs: str(snapshot))
+    monkeypatch.setattr(hf, "_repair_validation_summary",
+                        lambda *args: {"complete": complete, "reason": "fixture"})
+    result = hf.download_hub_model(record["id"], revision=REVISION)
+    assert result["complete"] is complete
+    assert json.loads(receipt.read_bytes())["verified_complete"] is complete
+
+
+def test_cache_locations_share_one_read_only_inspection_but_refresh_across_requests(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hf, "_discovered_appdata_hf_cache_roots", lambda: calls.append(True) or [])
+    with hf.cache_observation_scope():
+        hf._hf_cache_locations()
+        with hf.cache_observation_scope():
+            hf._hf_cache_locations()
+    assert len(calls) == 1
+    hf._hf_cache_locations()
+    assert len(calls) == 2
 
 
 def test_startup_cache_override_keeps_the_user_default_discoverable(tmp_path, monkeypatch):

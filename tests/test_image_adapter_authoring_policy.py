@@ -239,7 +239,14 @@ class ImageAdapterAuthoringPublicationTests(unittest.TestCase):
             self.assertNotIn("executionMode", owner["binding"])
 
     def test_public_flux3_offers_preserve_exact_private_controls_and_closed_qualification(self):
-        payload = WebServer(module_registry.MODULE_MAP)._build_model_capabilities_payload()
+        for available in (False, True):
+            with self.subTest(reviewed_base=available), patch.dict(
+                'os.environ', MODIFF_RUNTIME_OVERLAY_STATUS='base',
+            ), patch('modiff.diffusers_base_routes.reviewed_base_diffusers_available', return_value=available):
+                payload = WebServer(module_registry.MODULE_MAP)._build_model_capabilities_payload()
+                self._check_public_flux3_offers(payload, available)
+
+    def _check_public_flux3_offers(self, payload, available):
         for identity, expected in FLUX3_PUBLIC_POLICIES.items():
             with self.subTest(profile=identity):
                 selected = DIFFUSERS_EXECUTION_PROFILES[identity]
@@ -259,8 +266,14 @@ class ImageAdapterAuthoringPublicationTests(unittest.TestCase):
                 for row in copies:
                     self.assertEqual(row['adapterAuthoring'], expected)
                     self.assertEqual(row['repository_revisions'], expected['repositoryRevisions'])
-                    self.assertTrue(row['optionalRuntimeRequirement']['requiredNow'])
-                    self.assertNotEqual(row['optionalRuntimeRequirement']['state'], 'active')
+                    requirement = row['optionalRuntimeRequirement']
+                    self.assertIs(requirement['requiredNow'], not available)
+                    self.assertEqual(requirement['profileIds'], [selected.required_diffusers_provider])
+                    if available:
+                        self.assertEqual(requirement['state'], 'base_satisfied')
+                        self.assertEqual(requirement['reason'], 'reviewed_base_diffusers')
+                    else:
+                        self.assertNotIn(requirement['state'], ('active', 'base_satisfied'))
                 for capability in payload['capabilities']:
                     if any(row['id'] == identity for row in capability['executionProfiles']):
                         self.assertTrue(capability['supportsLora'])  # Authoring offer only.

@@ -79,10 +79,8 @@ def test_offload_preflight_uses_the_actual_load_spec_map_without_an_extra_access
 
 
 def test_actual_reviewed_audio_vae_preserves_direct_decode_without_group_hooks(tmp_path, monkeypatch):
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        pytest.skip('Requires the exact installed reviewed video provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
     from diffusers import AutoencoderKLMiniMaxH3Audio
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(offload, 'supports_accelerator_cpu_offload', lambda device: True)

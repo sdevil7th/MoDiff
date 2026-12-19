@@ -49,6 +49,28 @@ Depending on the workflow, MoDiff can connect to Hugging Face, Git hosts, model-
 
 The main HTTP server defaults to a 1 GiB request cap, workflow-share preview copies are capped at 256 MiB, and every HTTP request requires a loopback request Host (`localhost` or a literal loopback address) and loopback peer. Browser requests that supply an Origin must use a loopback HTTP(S) Origin; originless native clients and ordinary browser navigations are accepted only from loopback. The supervisor control plane is loopback-only. WebSocket upgrades also require a loopback destination and peer. Browser WebSockets must provide a loopback `http` or `https` Origin; native clients without an `Origin` header are accepted only over a loopback connection. Initial WebSocket history contains compact task receipts, while completed workflow snapshots remain available lazily through `/runs/{task_id}`. These controls resist ordinary cross-site requests, read-side data exposure, and DNS-rebinding hostnames, but they do not add authentication or make a non-loopback deployment supported.
 
+### Connecting MoDiff Web
+
+The optional approval window at `http://127.0.0.1:8088/web-bridge` is a
+loopback page. Start a connection yourself and verify both the exact site
+origin and the six-character code in both windows before allowing it. The
+code helps you match tabs. It is neither a password nor proof of the
+operator's identity. Only approve a site you trust, including the process
+serving a [local development origin](docs/api-reference.md#desktop-approval-window).
+
+Approval shares up to 4,096 installed Hugging Face repository names with that
+Web tab, including names of private or gated repositories. Do not approve if
+these names are sensitive. The Web tab can refresh this list and offer draft
+JSON for review. It receives no cache paths, tokens, revisions or execution
+results through the connection. Decline unfamiliar requests. Inspect the
+JSON before opening a draft and check the imported graph, local paths and
+model choices before running it. Opening does not grant custom code approval.
+
+Disconnect in either window or close it to end the session. It expires after
+15 minutes. No pairing permission is saved. Disconnecting does not retract
+information already shared, undo an accepted import or stop work started
+separately in the local editor.
+
 ## Reporting a vulnerability
 
 Use the repository's private **Report a vulnerability** or security-advisory flow when it is available. If no private reporting channel is configured, open a minimal public issue asking the maintainers to establish private contact. Do not include the vulnerability, exploit details, credentials, private media, tokens, local paths, or host information in that issue.

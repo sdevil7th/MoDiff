@@ -194,6 +194,26 @@ def catalog_download_inventory(repo: str, revision: str | None, files: list[str]
     return {**inventory, "exactBytes": sum(entry["byteSize"] for entry in inventory['files'])}
 
 
+def catalog_weight_format_bytes(capability: dict[str, Any]) -> dict[str, int]:
+    """Exact on-disk totals. Partial cache deltas require a separate observation."""
+    repo = capability.get("defaultRepo")
+    revisions = capability.get("revisionCandidates") or []
+    variants = capability.get("weightFormatSelections")
+    if not repo or not variants or len(revisions) != 1:
+        return {}
+    revision = revisions[0]
+    selections = [{"repo": repo, "revision": revision, "weightFormat": "native",
+                   "downloadFiles": capability.get("downloadFiles")}, *variants]
+    totals = {}
+    for selection in selections:
+        if selection.get("repo") != repo or selection.get("revision") != revision:
+            continue
+        inventory = catalog_download_inventory(repo, revision, selection.get("downloadFiles") or [])
+        if inventory:
+            totals[selection["weightFormat"]] = inventory["exactBytes"]
+    return totals
+
+
 def catalog_revision(repo: str, *, model_type: str | None = None) -> str | None:
     """Return and validate the immutable revision recorded for ``repo``."""
 

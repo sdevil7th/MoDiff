@@ -18,12 +18,15 @@ from modiff.artifact_weight_memory import (
 )
 from modiff.modular_weight_formats import _header, _selected_recipe
 from modiff.runtime_profile import normalized_arch
+from modiff.workflow_auto_values import prepared_flux3_reference_size
 
 
 RECIPE_ID = 'flux3-fp8r-windows-model-cpu:v1'
 NF4_RECIPE_ID = 'flux3-nvfp4-text-nf4-windows-model-cpu:v1'
 LINUX_RECIPE_ID = 'flux3-fp8r-linux-gfx1151-shared:v1'
-BOUNDED_RECIPE_IDS = frozenset({RECIPE_ID, NF4_RECIPE_ID, LINUX_RECIPE_ID})
+LINUX_NATIVE_RECIPE_ID = 'flux3-native-linux-gfx1151-shared:v1'
+LINUX_RECIPE_IDS = frozenset({LINUX_RECIPE_ID, LINUX_NATIVE_RECIPE_ID})
+BOUNDED_RECIPE_IDS = LINUX_RECIPE_IDS | {RECIPE_ID, NF4_RECIPE_ID}
 PUBLIC_PROFILES = frozenset({'flux3-klein:official-provider:v1', 'flux3-klein-base:official-provider:v1'})
 
 
@@ -103,20 +106,20 @@ def linux_working_reserve(status, revision, form):
 
     if (type(status) is not dict or status.get('complete') is not True
             or revision not in _LINUX_CONFIG_SHA256):
-        raise ValueError('Linux FP8r working memory needs its complete immutable parent selection.')
+        raise ValueError('Linux FLUX.3 working memory needs its complete immutable parent selection.')
     snapshots = status.get('snapshots')
     if (type(snapshots) is not list or len(snapshots) != 1 or type(snapshots[0]) is not dict
             or snapshots[0].get('complete') is not True or type(snapshots[0].get('path')) is not str):
-        raise ValueError('Linux FP8r working memory needs one exact complete snapshot.')
+        raise ValueError('Linux FLUX.3 working memory needs one exact complete snapshot.')
     snapshot = Path(snapshots[0]['path'])
     if snapshot.name != revision:
-        raise ValueError('Linux FP8r working memory snapshot differs from the immutable parent.')
+        raise ValueError('Linux FLUX.3 working memory snapshot differs from the immutable parent.')
     for relative, expected in _LINUX_CONFIG_SHA256[revision].items():
         path = _snapshot_file(snapshot/relative, snapshot)
         with path.open('rb') as stream:
             body = stream.read(64*1024+1)
         if len(body) > 64*1024 or hashlib.sha256(body).hexdigest() != expected:
-            raise ValueError('Linux FP8r architecture configuration differs from its reviewed bytes.')
+            raise ValueError('Linux FLUX.3 architecture configuration differs from its reviewed bytes.')
     return linux_activation_reserve(form)
 
 
@@ -127,17 +130,17 @@ def linux_activation_reserve(form):
     if (sequence not in range(1, 8193) or type(references) is not list
             or len(references) > 2 or _number(form.get('width', 512)) != 512
             or _number(form.get('height', 512)) != 512 or _number(form.get('batchSize', 1)) != 1):
-        raise ValueError('Linux FP8r working memory requires the bounded 512-square batch-one workload.')
+        raise ValueError('Linux FLUX.3 working memory requires the bounded 512-square batch-one workload.')
     reference_pixels = 0
     for row in references:
         if (type(row) is not dict or set(row) != {'sourceSize', 'processedSize'}
                 or type(row['sourceSize']) is not list or len(row['sourceSize']) != 2
                 or any(type(v) is not int or not 16 <= v <= 1024 for v in row['sourceSize'])
-                or row['processedSize'] != [v//16*16 for v in row['sourceSize']]):
-            raise ValueError('Linux FP8r working memory requires actual bounded reference geometry.')
+                or row['processedSize'] != prepared_flux3_reference_size(row['sourceSize'], len(references))):
+            raise ValueError('Linux FLUX.3 working memory requires actual bounded reference geometry.')
         reference_pixels += math.prod(row['processedSize'])
     if reference_pixels > 512**2 + 1024**2:
-        raise ValueError('Linux FP8r reference pixels exceed the bounded recipe.')
+        raise ValueError('Linux FLUX.3 reference pixels exceed the bounded recipe.')
     sequence = int(sequence)
     # Spatial VAE reduction 8 followed by 2x2 packing gives 16x16 pixels/token.
     spatial = 512**2//256 + reference_pixels//256
@@ -194,7 +197,7 @@ def linux_lora_controls(nodes, loader_id, profile_id, literal):
     parameter = nodes[loader_id]['params'].get('lora_list') or {}
     if not parameter.get('sourceId'):
         if parameter.get('value') not in (None, []):
-            raise ValueError('Linux FP8r Auto requires a connected reviewed builtin LoRA descriptor.')
+            raise ValueError('FLUX.3 Auto on Linux requires a connected reviewed builtin LoRA descriptor.')
         return None
     identity = parameter['sourceId']
     node = nodes.get(identity) or {}
@@ -202,7 +205,7 @@ def linux_lora_controls(nodes, loader_id, profile_id, literal):
             or (node.get('module'), node.get('action')) != ('modules.ModularDiffusers', 'Lora')
             or profile_id not in _LINUX_LORA_PINS
             or any(not isinstance(p, dict) or p.get('sourceId') or p.get('sourceKey') for p in node.get('params', {}).values())):
-        raise ValueError('Linux FP8r Auto admits one literal pinned builtin LoRA, without a chain or custom supplier.')
+        raise ValueError('FLUX.3 Auto on Linux admits one literal pinned builtin LoRA, without a chain or custom supplier.')
     values = {key: literal(nodes, identity, key) for key in
               ('model', 'revision', 'weight_name', 'expected_sha256', 'scale', 'scheduler_class', 'scheduler_config', 'previous_loras')}
     selection = values['model']
@@ -214,7 +217,7 @@ def linux_lora_controls(nodes, loader_id, profile_id, literal):
             or values['scheduler_config'] not in (None, '', '{}')
             or type(values['scale']) not in (int, float) or not math.isfinite(values['scale'])
             or not 0 <= values['scale'] <= 1):
-        raise ValueError('Linux FP8r Auto requires its exact family-specific immutable adapter, scale 0–1 and unchanged scheduler.')
+        raise ValueError('FLUX.3 Auto on Linux requires its exact family-specific immutable adapter, scale 0–1 and unchanged scheduler.')
     return identity
 
 
@@ -222,20 +225,28 @@ def selected_artifacts(model_type, repository, revision, weight_format='fp8r'):
     """Observe the complete exact selected manifest using execution precedence."""
     from utils.huggingface import exact_cached_snapshot_path, observed_catalog_cache_selections
 
-    recipe = _selected_recipe(model_type, repository, revision, weight_format)
-    files = sorted(recipe['downloadFiles'])
+    if weight_format == 'native':
+        from modiff.model_artifact_catalog import require_catalog_revision
+        from modiff.studio_execution_specs import _FLUX3_DIFFUSERS_FILES
+        if (model_type != 'Flux3DistilledModularPipeline'
+                or require_catalog_revision(repository, model_type=model_type) != revision):
+            raise ValueError('Native Auto requires the reviewed FLUX.3 Klein repository and revision.')
+        files = sorted(_FLUX3_DIFFUSERS_FILES)
+    else:
+        files = sorted(_selected_recipe(model_type, repository, revision, weight_format)['downloadFiles'])
     observations = observed_catalog_cache_selections(repository) or []
-    complete = any(row == {'revision': revision, 'files': files, 'complete': True} for row in observations)
+    complete = any(row.get('revision') == revision and row.get('files') == files
+                   and row.get('complete') is True for row in observations)
     if not complete:
         return {'installed': False, 'complete': False,
-                'reason': f'Install or repair the complete exact {weight_format} model selection, including its variant file.'}
+                'reason': f'Missing or invalid {weight_format} files for the selected revision. Check the installed weight formats in Model Setup.'}
     snapshot = exact_cached_snapshot_path(repository, revision, 'modular_model_index.json')
     return {'installed': True, 'complete': True, 'snapshots': [{'path': str(snapshot), 'complete': True}],
             'plannedRevision': revision, 'plannedFiles': files}
 
 
 def parameter_census(status, model_type, repository, revision, dtype, *, weight_format='fp8r'):
-    """Count pinned packed storage and a conservative whole-file loading overlap.
+    """Count exact Native shards or pinned packed storage and loading overlap.
 
     The official BFL loader retains FP8 weights and FP32 row scales. Norm Q/K
     weights stay FP32. Single-file conversion retains a whole source checkpoint;
@@ -248,14 +259,19 @@ def parameter_census(status, model_type, repository, revision, dtype, *, weight_
     if (type(snapshots) is not list or len(snapshots) != 1 or type(snapshots[0]) is not dict
             or snapshots[0].get('complete') is not True or type(snapshots[0].get('path')) is not str
             or not snapshots[0]['path']):
-        raise ValueError('The FP8r census requires one exact complete snapshot observation.')
-    if weight_format not in {'fp8r', 'nvfp4'}:
-        raise ValueError('The bounded census requires an exact declared BFL format.')
-    recipe = _selected_recipe(model_type, repository, revision, weight_format)
+        raise ValueError('The FLUX.3 census requires one exact complete snapshot observation.')
+    if weight_format not in {'fp8r', 'nvfp4', 'native'}:
+        raise ValueError('The bounded census requires an exact declared weight format.')
+    if weight_format == 'native':
+        if model_type != 'Flux3DistilledModularPipeline':
+            raise ValueError('Native Auto is restricted to FLUX.3 Klein.')
+        recipe = {'loaderClass': 'Flux3Transformer2DModel'}
+    else:
+        recipe = _selected_recipe(model_type, repository, revision, weight_format)
     from pathlib import Path
     snapshot = Path(snapshots[0]['path'])
     if snapshot.name != revision:
-        raise ValueError('The FP8r census snapshot does not match the immutable revision.')
+        raise ValueError('The FLUX.3 census snapshot does not match the immutable revision.')
     index = _loading_json_file(_snapshot_file(snapshot / 'modular_model_index.json', snapshot))
     if type(index) is not dict or not 0 < len(index) <= 128:
         raise ValueError('The installed Modular component index must be a bounded object.')
@@ -264,14 +280,20 @@ def parameter_census(status, model_type, repository, revision, dtype, *, weight_
                 'transformer': ['diffusers', recipe['loaderClass']]}
     if (index.get('_class_name') != model_type or any(type(index.get(name)) is not list
             or len(index[name]) != 3 or index[name][:2] != pair for name, pair in expected.items())):
-        raise ValueError('The installed Modular component index differs from the reviewed FP8r route.')
-    selected = frozenset({'text_encoder', 'vae'})
+        raise ValueError('The installed Modular component index differs from the reviewed FLUX.3 route.')
+    selected = frozenset(expected) if weight_format == 'native' else frozenset({'text_encoder', 'vae'})
+    # Both reviewed Klein loaders keep the VAE in FP32. Apply the same
+    # override to resident bytes and cold casts, including packed variants.
+    component_dtypes = {'vae': 'float32'}
     bound = artifact_parameter_lower_bound(status, revision, dtype,
-        _index_file='modular_model_index.json', _components=selected)
+        _index_file='modular_model_index.json', _components=selected, _component_dtypes=component_dtypes)
     reserve = artifact_parameter_conversion_reserve(status, revision, dtype,
-        _index_file='modular_model_index.json', _components=selected)
+        _index_file='modular_model_index.json', _components=selected, _component_dtypes=component_dtypes)
     if not bound or not reserve or set(bound['components']) != selected or set(reserve['components']) != selected:
-        raise ValueError('The exact FP8r recipe needs complete text encoder and VAE parameter/loading headers.')
+        raise ValueError('The selected FLUX.3 recipe needs complete parameter and loading headers.')
+    if weight_format == 'native':
+        # The ordinary shard path has no packed-linear dequantization phase.
+        return bound, reserve, None
     weight = _snapshot_file(snapshot / recipe['weight']['path'], snapshot)
     if weight.stat().st_size != recipe['weight']['byteSize']:
         raise ValueError('The FP8r variant file differs from its reviewed size.')
@@ -422,14 +444,18 @@ def workload_missing(form, hardware, profile_id):
             or accelerator.get('backend', 'cuda') != 'cuda'
             or accelerator.get('memoryKind') != 'dedicated'
             or hardware.get('runtimeBackend') == 'rocm' or accelerator.get('sharedMemory') is True)
+    native = form.get('weightFormat') == 'native'
+    if native and (not linux or profile_id != 'flux3-klein:official-provider:v1'
+                   or form.get('device') not in {'cuda', 'cuda:0'}):
+        return ['Native Auto requires FLUX.3 Klein on Linux x86_64 with a shared-memory ROCm gfx1151 GPU on cuda:0.']
     if profile_id not in PUBLIC_PROFILES or not (windows or linux) or form.get('device') not in {'cuda', 'cuda:0'}:
         return ['FP8r Auto requires reviewed Windows x86_64 dedicated NVIDIA CUDA or the separate Linux x86_64 ROCm gfx1151 shared-memory recipe.']
     checks = {'width': 512, 'height': 512, 'batchSize': 1}
     if any(_number(form.get(key, expected)) != expected for key, expected in checks.items()):
-        return ['This FP8r Auto recipe covers only 512×512 output and batch one; authored settings are preserved.']
+        return ['This FLUX.3 Auto recipe covers only 512×512 output and batch one; authored settings are preserved.']
     text_nf4 = form.get('textEncoderQuantization')
     if linux and text_nf4 is not None:
-        return ['Linux shared-memory Auto admits FP8r with the unquantized parent text encoder; NVFP4/NF4 remains Windows-only.']
+        return ['Linux shared-memory Auto requires the unquantized parent text encoder. NVFP4/NF4 remains Windows-only.']
     if text_nf4 is not None:
         from modiff.flux3_text_encoder_quantization import validate_text_encoder_nf4_descriptor, text_encoder_nf4_runtime_ready
         from modiff.auto_resource import _hardware_identity
@@ -442,15 +468,17 @@ def workload_missing(form, hardware, profile_id):
         capability = _hardware_identity(hardware)[3]
         if capability is None or not math.isfinite(capability) or capability < 8.9:
             return ['The text encoder NF4 recipe requires observed NVIDIA CUDA compute capability8.9 or newer.']
-    if (form.get('weightFormat') != ('nvfp4' if text_nf4 is not None else 'fp8r') or form.get('dtype') != 'bfloat16'
+    expected_format = 'nvfp4' if text_nf4 is not None else ('native' if native else 'fp8r')
+    if (form.get('weightFormat') != expected_format or form.get('dtype') != 'bfloat16'
             or form.get('quantizationMode', 'none') != 'none'
             or form.get('weight_loading_mode', 'cpu') != 'cpu'):
         return [('This Auto recipe requires explicit NVFP4 storage, exact text encoder NF4, BF16 compute and CPU source loading.'
                  if text_nf4 is not None else
+                 'Native Auto requires BF16 compute, CPU weight loading and no additional quantization.' if native else
                  'This Auto recipe requires explicit FP8r storage, BF16 compute, CPU weight loading and no additional quantization.')]
     steps = 50 if profile_id.startswith('flux3-klein-base:') else 16
     if _number(form.get('steps', steps)) != steps or _number(form.get('maxSequenceLength', 8192)) not in range(1, 8193):
-        return ['This FP8r Auto recipe requires the reviewed step count and at most 8192 prompt tokens.']
+        return ['This FLUX.3 Auto recipe requires the reviewed step count and at most 8192 prompt tokens.']
     if profile_id.startswith('flux3-klein-base:') and (
             _number(form.get('guidanceScale', 3.5)) != 3.5 or _number(form.get('guidanceRescale', 0)) != 0):
         return ['Base Auto preserves the reviewed 50 steps, CFG 3.5 and rescale zero recipe.']
@@ -465,8 +493,8 @@ def workload_missing(form, hardware, profile_id):
             return ['Edit Auto needs actual source and processed reference geometry.']
         source, processed = row['sourceSize'], row['processedSize']
         if (type(source) is not list or len(source) != 2 or any(type(v) is not int or not 16 <= v <= 1024 for v in source)
-                or processed != [v // 16 * 16 for v in source]):
-            return ['Edit Auto references must fit the reviewed 16-pixel crop within 1024 pixels per side.']
+                or processed != prepared_flux3_reference_size(source, len(references))):
+            return ['Edit Auto references must fit the reviewed 16-pixel grid within 1024 pixels per side.']
         pixels += math.prod(processed)
     return [] if pixels <= 512**2 + 1024**2 else ['Edit Auto processed references exceed the reviewed combined pixel boundary.']
 

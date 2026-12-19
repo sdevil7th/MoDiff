@@ -79,10 +79,8 @@ def test_joint_node_binds_nested_loop_progress_and_step_boundary_stop(pipeline_c
 @pytest.mark.parametrize('pipeline_class', ['MiniMaxH3ModularPipeline', 'PikaH3FlexModularPipeline'])
 @pytest.mark.parametrize('cancel', [False, True])
 def test_exact_installed_joint_loop_retains_its_actual_public_progress_boundary(pipeline_class, cancel):
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-video-d0b9b1b':
-        pytest.skip('Requires the exact installed reviewed video provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime()
     if pipeline_class == 'MiniMaxH3ModularPipeline':
         from diffusers.modular_pipelines.minimax_h3.denoise import MiniMaxH3DenoiseLoopWrapper as Loop
     else:

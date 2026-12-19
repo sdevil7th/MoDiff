@@ -133,10 +133,8 @@ def test_published_h3_index_preflight_accepts_only_the_reviewed_tokenizer(monkey
 def test_actual_h3_factory_accepts_published_metadata_without_loading_weights(monkeypatch, workflow):
     import json
     from pathlib import Path
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-h3-image-875373a':
-        pytest.skip('Requires the exact installed and verified H3 Image provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime(image=True)
     from diffusers import ComponentsManager
     from transformers import Qwen2TokenizerFast
     from modules.ModularDiffusers import loaders
@@ -295,10 +293,8 @@ def test_h3_canvas_allocation_is_checked_after_upstream_rounding(monkeypatch):
 ])
 def test_h3_geometry_uses_the_selected_official_canvas_function(width, height, area, expected):
     from types import SimpleNamespace
-    from modiff.runtime_overlays import active_diffusers_provider
-    provider = active_diffusers_provider()
-    if not provider or provider.get('profileId') != 'huggingface-diffusers-h3-image-875373a':
-        pytest.skip('Requires the exact installed and verified H3 Image provider')
+    from optional_provider_fixtures import h3_api_runtime
+    h3_api_runtime(image=True)
     from modules.ModularDiffusers.h3_image_adapter import _canvas_size
     assert _canvas_size(SimpleNamespace(canvas_multiple=32), {
         'width': width, 'height': height, 'min_generation_area': area}) == expected

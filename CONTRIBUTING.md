@@ -108,6 +108,38 @@ MoDiff may integrate model libraries officially maintained and published by Hugg
 
 Transformers and PEFT are required base dependencies. Verify ordinary image and LoRA readiness after setup without optional installation or activation. Keep imports lazy. Viewing a template, discovering nodes, or planning Auto must never install packages. Additional optional runtimes require an explicit install action outside graph execution and compatibility verification.
 
+### Review affected workflows before promoting a library upgrade
+
+Run `python -m scripts.runtime_upgrade_review` on the old and proposed trees
+with their corresponding locked environments. The command prints a JSON
+inventory and exits with an error on unreviewed changes. It does not install
+packages, write a new baseline or load models. Compare the resolved execution
+profiles, including saved identities, tasks, loaders, optional providers and
+available base alternatives. A change to a shared lock can affect every route.
+Check the diff of the actual inputs as well as the digest.
+
+The [review record](tests/fixtures/runtime-upgrade-review.v1.json) binds the
+base declarations, locked versions and artifacts, accelerator installation
+profiles, execution consumers and optional package contracts. Each optional
+profile records its purpose and when to test it again. Source exceptions bind
+to the specific stable Diffusers release under review.
+
+| Delivery | Interpretation |
+| --- | --- |
+| `historical` | Saved reference to packages now included in the base installation. Old target records confer no activation rights. |
+| `base-or-provider` | Specific public execution profiles have a reviewed stable alternative. The original source identity remains available to saved workflows. |
+| `required` | A loader still needs a verified provider or safety package. |
+| `feature` | A separate feature, optimization or candidate has its own admission rules. A package name in an old profile ID may differ from the actual installed roots. |
+
+The optional target list describes package qualification only. On a release
+change, run the stable tests against each affected workflow and retain separate
+proof for isolated providers. Compare real model results, memory use and
+recovery on supported devices before enabling an execution route. Review the
+exact dependency diff and update only the relevant records and retest reasons.
+Keep immutable source receipts, saved profile identities and the historical
+catalog separate. An unknown provider, a stale exception or a change to the
+consumer list requires another review.
+
 ## Validation
 
 The baseline backend checks are:
@@ -116,10 +148,17 @@ The baseline backend checks are:
 uvx --from ruff==0.12.7 ruff check . --select E9,F
 uv pip check --python .venv/bin/python
 ./scripts/with-runtime-env.sh ./.venv/bin/python -m modiff.preflight --json --check-port 8088 --fail-on-error
-./scripts/with-runtime-env.sh ./.venv/bin/python -m pytest -q
+./scripts/with-runtime-env.sh ./.venv/bin/python -m pytest -q -p scripts.runtime_upgrade_review
 ```
 
 The wrapper applies the installed accelerator profile's process environment before Python imports Torch. On Windows, run `.venv/Scripts/python.exe` directly in the equivalent commands.
+
+The CPU CI matrix uses the same pytest plugin. Missing, skipped, deselected or
+expected-failing required stable probes fail the gate even when ordinary pytest
+would exit successfully. Omit the plugin for focused subsets and explicitly
+activated optional environments. Add coverage for new base consumers to
+`REQUIRED` in [the review script](scripts/runtime_upgrade_review.py). Keep
+model-weight, accelerator-only and exact source-provider checks separate.
 
 Native field accounting distinguishes an empty image execution-profile selector
 from a selected stage route. The whole-pipeline loader records an empty selector
