@@ -379,7 +379,11 @@ class RuntimeStatusTests(unittest.IsolatedAsyncioTestCase):
 
     def test_runtime_storage_snapshot_reports_backing_volume_usage_and_verified_kind(self):
         usage = SimpleNamespace(total=128 * GIB, used=48 * GIB, free=80 * GIB)
+        # The configured cache may be on a disconnected drive with no existing parent.
+        work = Path(self.temp_dir.name)
         with (
+            patch("modiff.server.model_download_cache_root", return_value=work / "hub"),
+            patch("modiff.server.default_offload_root", return_value=work / "offload"),
             patch("modiff.server.shutil.disk_usage", return_value=usage),
             patch.object(self.server, "_storage_kind_for_path", return_value=("ssd", "linux-sysfs")),
             patch.object(
