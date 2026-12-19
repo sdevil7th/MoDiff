@@ -55,6 +55,19 @@ STUDIO_MODEL_TYPES = {
 
 
 class ModelArtifactCatalogTests(unittest.TestCase):
+    def test_uncached_weight_sizes_follow_exact_repository_revision_and_files(self):
+        from copy import deepcopy
+        from modiff.server import STUDIO_MODEL_CAPABILITIES
+        from modiff.model_artifact_catalog import catalog_weight_format_bytes
+        capability = deepcopy(STUDIO_MODEL_CAPABILITIES["Flux3DistilledModularPipeline"])
+        self.assertEqual(catalog_weight_format_bytes(capability), {
+            "native": 20320976972, "fp8r": 15494480749, "nvfp4": 14501205749,
+        })
+        capability["downloadFiles"].pop()
+        self.assertNotIn("native", catalog_weight_format_bytes(capability))
+        capability["revisionCandidates"] = ["b" * 40]
+        self.assertEqual(catalog_weight_format_bytes(capability), {})
+
     def test_catalog_covers_every_studio_profile(self):
         catalog = read_model_artifact_catalog()
         model_types = {model["modelType"] for model in catalog["models"]}

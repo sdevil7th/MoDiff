@@ -15,7 +15,9 @@ class ModelStore:
         self.actualize()
 
     def update_hf(self):
-        self.hf = hf_get_local_models()
+        # The node selector consumes models. Gallery datasets and physical
+        # cache totals are handled by the separate storage inventory.
+        self.hf = hf_get_local_models(models_only=True)
 
     def update_local(self):
         self.local = list_files(LOCAL_MODELS_PATH, True, MODEL_EXTENSIONS)

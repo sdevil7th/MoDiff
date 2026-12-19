@@ -5,6 +5,7 @@ from os import path
 from pathlib import Path
 import shutil
 import tempfile
+import time
 
 logger = logging.getLogger('modiff')
 
@@ -14,6 +15,39 @@ from utils.torch_utils import ImageToTensor, TensorToImage
 from utils.image import resize
 from modiff.config import CONFIG
 from . import MODULE_MAP
+
+
+def observed_placement(descriptor):
+    """Inspect loaded tensor metadata inside the memory-manager lease, without copying weights."""
+    import torch
+
+    net = getattr(descriptor, "model", None)
+    if not isinstance(net, torch.nn.Module):
+        return None
+    params = list(net.parameters())
+    if not params:
+        return None
+    tensors = [*params, *net.buffers()]
+    devices = sorted({str(t.device) for t in tensors})
+    dtypes = sorted({str(t.dtype).removeprefix("torch.") for t in tensors if t.is_floating_point()})
+    device_types = {tensor.device.type for tensor in tensors} & {"cpu", "cuda", "mps", "xpu"}
+    return {
+        "schemaVersion": 1,
+        "source": "upscaler-inference",
+        "modelClass": type(net).__name__[:128],
+        "floatingDtypes": dtypes,
+        "devices": devices,
+        "parameterCount": len(params),
+        "nonFloatingParameters": sum(not parameter.is_floating_point() for parameter in params),
+        "quantizedTensors": sum(tensor.is_quantized for tensor in tensors),
+        "hookedModules": sum(
+            bool(getattr(module, "_hf_hook", None) or getattr(module, "_diffusers_hook", None)
+                 or module._forward_pre_hooks or module._forward_hooks)
+            for module in net.modules()
+        ),
+        "autocastEnabled": any(torch.is_autocast_enabled(kind) for kind in device_types),
+    }
+
 
 class Upscaler(NodeBase):
     params = MODULE_MAP["Upscaler"]["params"]
@@ -31,8 +65,13 @@ class Upscaler(NodeBase):
 
         self._model_path = None
         self._model = None
+        self.last_inference_placement = None
 
     def execute(self, **kwargs):
+        from modiff.builtin_media_evidence import enabled as capture_enabled
+
+        self.last_inference_placement = None
+        self._check_upscale_interrupt()
         image = kwargs.get("image")
         model_id = kwargs.get("model_id", None)
         model_source = model_id.get('source', 'local') if isinstance(model_id, dict) else 'local'
@@ -74,12 +113,13 @@ class Upscaler(NodeBase):
                 )
 
             if not model_path:
-                if online_status == "Offline":
-                    #logger.error(f"Model {model_path} not found in cache and online status is `offline`. Consider changing the online status or adding the model to the cache manually.")
-                    raise FileNotFoundError(f"Model {model_path} not found in cache and online status is `offline`. Consider changing the online status or adding the model to the cache manually.")
-
+                offline_hint = (
+                    " Leave Offline mode before downloading, or add the pinned file to the cache manually."
+                    if online_status == "Offline" else ""
+                )
                 raise FileNotFoundError(
                     f"Upscaler {repo_id}/{file} is not installed. Install the pinned file through Model Manager first."
+                    + offline_hint
                 )
 
         else:
@@ -124,19 +164,47 @@ class Upscaler(NodeBase):
             raise e
 
         self.mm_add(model, priority=0)
-        output = self.mm_exec(
-            lambda: Upscaler.upscale(image, model, tile_size=tile_size, tile_overlap=tile_overlap),
-            device,
-            models=[model],
-        )
+        started_at = time.perf_counter()
+
+        def frame_progress(completed, total):
+            self._check_upscale_interrupt()
+            elapsed = max(0.0, time.perf_counter() - started_at)
+            average = elapsed / completed if completed else None
+            self.progress(
+                int(100 * completed / total) if total else 100,
+                phase="upscaling",
+                message=f"Upscaling frame {completed}/{total}",
+                current_step=completed,
+                total_steps=total,
+                elapsed_seconds=elapsed,
+                average_step_seconds=average,
+                eta_seconds=average * (total - completed) if average is not None else None,
+            )
+
+        def execute_on_device():
+            placement = observed_placement(model) if exact_artifact and capture_enabled() else None
+            result = Upscaler.upscale(
+                image, model, tile_size=tile_size, tile_overlap=tile_overlap,
+                check_interrupt=self._check_upscale_interrupt, frame_progress=frame_progress,
+            )
+            self.last_inference_placement = placement
+            return result
+
+        output = self.mm_exec(execute_on_device, device, models=[model])
 
         if downscale != 1.0:
             output = [resize(o, int(o.width * downscale), int(o.height * downscale), resample='LANCZOS') for o in output]
 
+        if self.last_inference_placement and isinstance(self._execution_input_record, dict):
+            self._execution_input_record["inferencePlacement"] = {**self.last_inference_placement, "batches": 1}
         return { "output": output }
 
+    def _check_upscale_interrupt(self):
+        if self._interrupt:
+            raise InterruptedError("Execution interrupted by the user at an upscaler tile boundary.")
+
     @staticmethod
-    def _upscale_tensor_tiled(image, model, tile_size=256, tile_overlap=32):
+    def _upscale_tensor_tiled(image, model, tile_size=256, tile_overlap=32, *, check_interrupt=None):
         """Upscale one BCHW tensor without retaining full-resolution GPU features.
 
         ESRGAN-style networks can require tens of GiB of temporary activation
@@ -147,12 +215,17 @@ class Upscaler(NodeBase):
         """
         import torch
 
+        if check_interrupt is not None:
+            check_interrupt()
         if image.ndim == 3:
             image = image.unsqueeze(0)
         height, width = image.shape[-2:]
         tile_size = max(0, int(tile_size or 0))
         if tile_size == 0 or (height <= tile_size and width <= tile_size):
-            return model(image.to(model.device)).to("cpu")
+            output = model(image.to(model.device)).to("cpu")
+            if check_interrupt is not None:
+                check_interrupt()
+            return output
 
         overlap = max(0, min(int(tile_overlap or 0), tile_size // 2))
         output = None
@@ -162,12 +235,16 @@ class Upscaler(NodeBase):
             input_top = max(0, top - overlap)
             input_bottom = min(height, bottom + overlap)
             for left in range(0, width, tile_size):
+                if check_interrupt is not None:
+                    check_interrupt()
                 right = min(left + tile_size, width)
                 input_left = max(0, left - overlap)
                 input_right = min(width, right + overlap)
                 tile = image[..., input_top:input_bottom, input_left:input_right].to(model.device)
                 tile_output = model(tile).to("cpu")
                 del tile
+                if check_interrupt is not None:
+                    check_interrupt()
 
                 current_scale_y = tile_output.shape[-2] // (input_bottom - input_top)
                 current_scale_x = tile_output.shape[-1] // (input_right - input_left)
@@ -197,10 +274,12 @@ class Upscaler(NodeBase):
         return output
 
     @staticmethod
-    def upscale(image, model, tile_size=256, tile_overlap=32):
+    def upscale(image, model, tile_size=256, tile_overlap=32, *, check_interrupt=None, frame_progress=None):
         image = ImageToTensor(image)
         image = image if isinstance(image, list) else [image]
         output = []
+        if frame_progress is not None:
+            frame_progress(0, len(image))
 
         for img in image:
             if img.ndim == 3:
@@ -215,8 +294,11 @@ class Upscaler(NodeBase):
                     model,
                     tile_size=tile_size,
                     tile_overlap=tile_overlap,
+                    check_interrupt=check_interrupt,
                 )
             )
+            if frame_progress is not None:
+                frame_progress(len(output), len(image))
         del image
 
         if output:

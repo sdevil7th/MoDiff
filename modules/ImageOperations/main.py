@@ -9,6 +9,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
 from modiff.NodeBase import NodeBase
+from utils.image import has_transparency
 
 
 MAX_IMAGE_COUNT = 64
@@ -85,8 +86,10 @@ def _collapse(values: list[Image.Image], singular: bool) -> Image.Image | list[I
 
 
 def _split_color_alpha(image: Image.Image) -> tuple[Image.Image, Image.Image | None]:
-    alpha = image.getchannel("A") if "A" in image.getbands() else None
-    return image.convert("RGB"), alpha
+    if has_transparency(image):
+        rgba = image.convert("RGBA")
+        return rgba.convert("RGB"), rgba.getchannel("A")
+    return image.convert("RGB"), None
 
 
 def _restore_alpha(image: Image.Image, alpha: Image.Image | None) -> Image.Image:
@@ -441,8 +444,9 @@ class TileImage(NodeBase):
     }
 
     def execute(self, **kwargs):
-        images, singular = _images(kwargs.get("image"))
-        if not singular:
+        # Merge and some model adapters return a list even for one image.
+        images, _ = _images(kwargs.get("image"))
+        if len(images) != 1:
             raise ValueError("Split Image into Tiles accepts exactly one image per execution.")
         try:
             rows = int(kwargs.get("rows", 2))
@@ -566,7 +570,7 @@ class StitchImages(NodeBase):
         if output_width > 8192 or output_height > 8192 or output_pixels > MAX_TOTAL_PIXELS:
             raise ValueError("Stitch output exceeds the 8192-side or total-pixel execution limit.")
 
-        preserve_alpha = background == "transparent" or any("A" in image.getbands() for image in images)
+        preserve_alpha = background == "transparent" or any(has_transparency(image) for image in images)
         mode = "RGBA" if preserve_alpha else "RGB"
         fill = {
             "white": (255, 255, 255, 255) if preserve_alpha else (255, 255, 255),
@@ -650,10 +654,10 @@ class MaskComposite(NodeBase):
     }
 
     def execute(self, **kwargs):
-        background, background_singular = _images(kwargs.get("background"), name="background")
-        foreground, foreground_singular = _images(kwargs.get("foreground"), name="foreground")
-        masks, mask_singular = _images(kwargs.get("mask"), name="mask")
-        if not background_singular or not foreground_singular or not mask_singular:
+        background, _ = _images(kwargs.get("background"), name="background")
+        foreground, _ = _images(kwargs.get("foreground"), name="foreground")
+        masks, _ = _images(kwargs.get("mask"), name="mask")
+        if not len(background) == len(foreground) == len(masks) == 1:
             raise ValueError("Mask Composite accepts exactly one background, foreground, and mask image.")
         background_image = background[0]
         foreground_image = foreground[0]
@@ -677,12 +681,15 @@ class MaskComposite(NodeBase):
         if bool(kwargs.get("invert_mask", False)):
             mask = ImageOps.invert(mask)
 
-        output_mode = "RGBA" if "A" in background_image.getbands() or "A" in foreground_image.getbands() else "RGB"
+        output_mode = "RGBA" if has_transparency(background_image) or has_transparency(foreground_image) else "RGB"
         output = Image.composite(
             foreground_image.convert(output_mode),
             background_image.convert(output_mode),
             mask,
         )
+        # An ordinary quality-100 WebP still changes unselected pixels.
+        # Keep this hint on the in-memory result, outside the saved graph.
+        output.info["modiff_lossless_preview"] = True
         return {"output": output}
 
 
@@ -774,6 +781,15 @@ class ProcessImage(NodeBase):
         operation = str(kwargs.get("operation") or "image_adjustment")
         if operation not in IMAGE_OPERATION_MODES:
             raise ValueError(f"Unsupported built-in image operation {operation!r}.")
+        self.record_generation_inputs({**kwargs, 'pipeline_class': 'BuiltinImageOperationV1', 'executed_task': operation})
+        from modiff.builtin_media_evidence import begin_media_capture
+        capture = begin_media_capture(self, kwargs, inputs={'image': kwargs.get('image'), 'mask': kwargs.get('mask')})
+        result = self._execute_operation(**kwargs)
+        capture.finish({'output': result['output']})
+        return result
+
+    def _execute_operation(self, **kwargs):
+        operation = str(kwargs.get('operation') or 'image_adjustment')
         image = kwargs.get("image")
         if operation == "image_adjustment":
             fields = (

@@ -14,6 +14,14 @@ COMMUNITY_DISPLAY_MIN_LIKES = 10
 IMMUTABLE_HUB_REVISION = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 
 
+def pipeline_layout_issue(repo: str) -> str | None:
+    """These pinned upstream files need component conversion before pipeline loading."""
+    if repo.casefold() in {"black-forest-labs/flux.1-dev-fp8", "black-forest-labs/flux.1-kontext-dev-nvfp4"}:
+        return (f"{repo} is a single checkpoint without a Diffusers model_index.json. "
+                "Choose the original pipeline and a supported offload mode.")
+    return None
+
+
 def read_model_artifact_catalog() -> dict[str, Any]:
     with CATALOG_PATH.open("r", encoding="utf-8") as handle:
         payload = json.load(handle)
@@ -87,8 +95,18 @@ def catalog_repository_pin(repo: str, *, model_type: str | None = None) -> dict[
     repository = str(repo or "").strip()
     if not repository:
         return None
+    return _catalog_repository_pin(read_model_artifact_catalog(), repository, model_type=model_type)
+
+
+def _catalog_repository_pin(
+    catalog: dict[str, Any], repo: str, *, model_type: str | None = None,
+) -> dict[str, Any] | None:
+    """Keep batch publication and individual loaders on the same lookup rules."""
+
+    repository = str(repo or "").strip()
+    if not repository:
+        return None
     repository_lower = repository.lower()
-    catalog = read_model_artifact_catalog()
     models = catalog["models"]
     if model_type:
         scoped = [model for model in models if model.get("modelType") == model_type]
@@ -156,20 +174,44 @@ def catalog_download_inventory(repo: str, revision: str | None, files: list[str]
                if str(item.get("repo", "")).lower() == repo.lower() and item.get("revision") == revision]
     if not matches:
         return None
-    if len(matches) != 1:
-        raise ValueError(f"Duplicate download inventories for {repo!r} at {revision!r}.")
-    inventory = matches[0]
-    entries = inventory.get("files")
-    if not isinstance(entries, list) or not entries:
-        raise ValueError(f"Invalid download inventory for {repo!r}.")
-    names = [entry.get("path") for entry in entries]
-    if (any(not isinstance(name, str) or not name for name in names)
-            or len(set(names)) != len(names)
-            or any(type(entry.get("byteSize")) is not int or entry["byteSize"] < 0 for entry in entries)):
-        raise ValueError(f"Invalid download file metadata for {repo!r}.")
-    if set(names) != set(files):
+    selected = []
+    for inventory in matches:
+        entries = inventory.get("files")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"Invalid download inventory for {repo!r}.")
+        names = [entry.get("path") if isinstance(entry, dict) else None for entry in entries]
+        if (any(not isinstance(name, str) or not name for name in names)
+                or len(set(names)) != len(names)
+                or any(type(entry.get("byteSize")) is not int or entry["byteSize"] < 0 for entry in entries)):
+            raise ValueError(f"Invalid download file metadata for {repo!r}.")
+        if set(names) == set(files):
+            selected.append(inventory)
+    if len(selected) > 1:
+        raise ValueError(f"Duplicate exact download selections for {repo!r} at {revision!r}.")
+    if not selected:
         return None
-    return {**inventory, "exactBytes": sum(entry["byteSize"] for entry in entries)}
+    inventory = selected[0]
+    return {**inventory, "exactBytes": sum(entry["byteSize"] for entry in inventory['files'])}
+
+
+def catalog_weight_format_bytes(capability: dict[str, Any]) -> dict[str, int]:
+    """Exact on-disk totals. Partial cache deltas require a separate observation."""
+    repo = capability.get("defaultRepo")
+    revisions = capability.get("revisionCandidates") or []
+    variants = capability.get("weightFormatSelections")
+    if not repo or not variants or len(revisions) != 1:
+        return {}
+    revision = revisions[0]
+    selections = [{"repo": repo, "revision": revision, "weightFormat": "native",
+                   "downloadFiles": capability.get("downloadFiles")}, *variants]
+    totals = {}
+    for selection in selections:
+        if selection.get("repo") != repo or selection.get("revision") != revision:
+            continue
+        inventory = catalog_download_inventory(repo, revision, selection.get("downloadFiles") or [])
+        if inventory:
+            totals[selection["weightFormat"]] = inventory["exactBytes"]
+    return totals
 
 
 def catalog_revision(repo: str, *, model_type: str | None = None) -> str | None:
@@ -178,10 +220,46 @@ def catalog_revision(repo: str, *, model_type: str | None = None) -> str | None:
     pin = catalog_repository_pin(repo, model_type=model_type)
     if pin is None:
         return None
+    return _catalog_pin_revision(repo, pin)
+
+
+def _catalog_pin_revision(repo: str, pin: dict[str, Any]) -> str:
     revision = str(pin.get("revision") or "").strip()
     if not IMMUTABLE_HUB_REVISION.fullmatch(revision):
         raise ValueError(f"Cataloged Hugging Face repository {repo!r} is missing a 40-character commit revision.")
     return revision.lower()
+
+
+def catalog_profile_repository_revisions(profiles: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
+    """Bind declared profile repositories to reviewed commits with one catalog read.
+
+    The caller selects the profiles eligible for this additive public metadata.
+    Unrelated catalog artifacts and unknown repositories are never inferred.
+    These pins describe authoring inputs, not runtime or artifact qualification.
+    """
+
+    if not profiles:
+        return {}
+    catalog = read_model_artifact_catalog()
+    result = {}
+    for profile in profiles:
+        pairs = []
+        seen = set()
+        for repo in (
+            profile.get("default_repo"), profile.get("fallback_repo"), *profile.get("compatible_repos", []),
+        ):
+            repository = str(repo or "").strip()
+            if not repository or repository.lower() in seen:
+                continue
+            seen.add(repository.lower())
+            pin = _catalog_repository_pin(catalog, repository, model_type=profile.get("model_type"))
+            if pin is not None:
+                pairs.append({"repo": repository, "revision": _catalog_pin_revision(repository, pin)})
+        if len(pairs) > 32:
+            raise ValueError(f"Execution profile {profile['id']!r} has more than 32 reviewed repository revisions.")
+        if pairs:
+            result[profile["id"]] = pairs
+    return result
 
 
 def resolve_model_revision(

@@ -1,2 +1,1 @@
 pytest==9.0.3
-opencv-python-headless>=4.11.0

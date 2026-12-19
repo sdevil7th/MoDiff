@@ -17,13 +17,30 @@ from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from importlib import metadata
+from pathlib import Path
 from types import MappingProxyType
 
 
 OPTIONAL_RUNTIME_SCHEMA_VERSION = 1
+QUALIFICATION_WORKLOAD_CUDA_NF4 = "cuda-nf4-v1"
+DIFFUSERS_FLUX3_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1"
+DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID = "huggingface-diffusers-video-d0b9b1b"
+DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID = "huggingface-diffusers-h3-image-875373a"
+DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID = "huggingface-diffusers-ideogram46-7db8167"
+DIFFUSERS_COMFY_RUNTIME_PROFILE_ID = "huggingface-diffusers-comfy-7db8167-kitchen-0243"
+DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID = "huggingface-diffusers-flux3-7ecb1e1-bitsandbytes-0.50.0"
 TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-peft-5.14.1-0.20.0"
 TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0"
 GALLERY_MEDIA_RUNTIME_PROFILE_ID = "gallery-media-opencv-5.0.0.93-pyav-18.1.0"
+TORCHAO_RUNTIME_PROFILE_ID = "pytorch-torchao-0.17.0"
+WINDOWS_TRITON_RUNTIME_PROFILE_ID = "triton-windows-3.6.0.post26"
+METAL_KERNELS_RUNTIME_PROFILE_ID = "huggingface-metal-kernels-0.16.0"
+AITER_KERNELS_RUNTIME_PROFILE_ID = "huggingface-aiter-kernels-0.16.0"
+HUB_KERNEL_PROFILES = MappingProxyType({
+    METAL_KERNELS_RUNTIME_PROFILE_ID: "metal_flash_hub",
+    AITER_KERNELS_RUNTIME_PROFILE_ID: "aiter_flash_hub",
+})
+_WINDOWS_TRITON_TORCH = "2.11.0+cu128"
 TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-quanto-0.2.7"
 TRANSFORMERS_MAIN_PEFT_GGUF_RUNTIME_PROFILE_ID = "huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0"
 TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID = (
@@ -479,8 +496,31 @@ class OptionalRuntimeProfile:
     activation_available: bool = False
     target_contracts: tuple[OptionalRuntimeTargetContract, ...] = ()
     satisfies_profiles: tuple[tuple[str, str], ...] = ()
+    incompatible_distributions: tuple[str, ...] = ()
+    provides_diffusers: bool = False
+    qualification_workload: str | None = None
+    hub_kernel: dict | None = None
 
     def __post_init__(self) -> None:
+        if type(self.provides_diffusers) is not bool:
+            raise ValueError("Diffusers provider selection must be an explicit boolean.")
+        if self.provides_diffusers:
+            staged = [package for package in self.packages if package.distribution == "diffusers"]
+            if (len(staged) != 1 or staged[0].role != "runtime_root"
+                    or staged[0].import_name != "diffusers"
+                    or any(package.distribution in {"torch", "torchvision", "transformers", "peft"}
+                           for package in self.packages)
+                    or any(package.distribution == "diffusers" for package in self.base_packages)):
+                raise ValueError("A Diffusers provider requires one exact root and preserves all other base model libraries.")
+        elif any(package.distribution == "diffusers" for package in self.packages):
+            raise ValueError("Staging Diffusers requires an explicit provider declaration.")
+        if self.qualification_workload is not None:
+            if (type(self.qualification_workload) is not str
+                    or self.qualification_workload != QUALIFICATION_WORKLOAD_CUDA_NF4):
+                raise ValueError("Optional-runtime qualification requires a supported declared workload.")
+            auxiliary = tuple(package for package in self.packages if package.distribution == "bitsandbytes")
+            if (not self.provides_diffusers or len(auxiliary) != 1 or auxiliary[0].version != "0.50.0"):
+                raise ValueError("CUDA NF4 qualification requires an explicit Diffusers/bitsandbytes 0.50.0 closure.")
         targets = tuple((contract.platform, contract.machine) for contract in self.target_contracts)
         if len(set(targets)) != len(targets):
             raise ValueError("Optional-runtime target contracts must be unique.")
@@ -548,12 +588,21 @@ class OptionalRuntimeProfile:
                 for method, parameters in self.pipeline_adapter_methods
             ],
         }
+        if self.provides_diffusers:
+            spec["providesDiffusers"] = True
+        if self.hub_kernel is not None:
+            # Bind the Hub code as well as the wheel set to install consent.
+            spec["hubKernel"] = deepcopy(self.hub_kernel)
+        if self.qualification_workload is not None:
+            spec["qualificationWorkload"] = self.qualification_workload
         if self.satisfies_profiles:
             spec["satisfiesProfiles"] = [
                 {"id": profile_id, "specDigest": spec_digest} for profile_id, spec_digest in self.satisfies_profiles
             ]
         if self.source_builds:
             spec["sourceBuilds"] = [deepcopy(source_build) for source_build in self.source_builds]
+        if self.incompatible_distributions:
+            spec["incompatibleDistributions"] = list(self.incompatible_distributions)
         return spec
 
     @property
@@ -1253,7 +1302,7 @@ _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE = replace(
 _GALLERY_MEDIA_PROFILE = replace(
     _TRANSFORMERS_MAIN_PEFT_PROFILE,
     id=GALLERY_MEDIA_RUNTIME_PROFILE_ID,
-    label="Transformers main + PEFT + media codecs (OpenCV + PyAV)",
+    label="OpenCV 5.0.0.93",
     packages=(
         *_TRANSFORMERS_MAIN_PEFT_PROFILE.packages,
         OptionalRuntimePackageContract(
@@ -1274,25 +1323,14 @@ _GALLERY_MEDIA_PROFILE = replace(
                 "remap",
             ),
         ),
-        OptionalRuntimePackageContract(
-            distribution="av",
-            import_name="av",
-            version="18.1.0",
-            publisher="PyAV contributors",
-            project_url="https://pyav.org/",
-            distribution_url="https://pypi.org/project/av/18.1.0/",
-            license="BSD-3-Clause",
-            role="runtime_root",
-            required_symbols=("open", "VideoFrame"),
-            required_class_symbols=("VideoFrame",),
-        ),
     ),
-    # OpenCV 5 requires NumPy 2 on Python 3.12. NumPy remains owned by the
-    # application's verified base environment rather than duplicated into the
-    # overlay.
-    base_packages=tuple(
-        replace(package, specifier=">=2,<3") if package.distribution == "numpy" else package
-        for package in _TRANSFORMERS_MAIN_PEFT_PROFILE.base_packages
+    # OpenCV needs NumPy 2. Video decoding uses the PyAV already pinned in the base.
+    base_packages=(
+        *(
+            replace(package, specifier=">=2,<3") if package.distribution == "numpy" else package
+            for package in _TRANSFORMERS_MAIN_PEFT_PROFILE.base_packages
+        ),
+        OptionalRuntimeBaseContract("av", "av", "==18.1.1"),
     ),
     artifact_locks=(
         *_TRANSFORMERS_MAIN_PEFT_PROFILE.artifact_locks,
@@ -1312,17 +1350,17 @@ _GALLERY_MEDIA_PROFILE = replace(
             "machine": "x86_64",
         },
         {
-            "distribution": "av",
-            "version": "18.1.0",
-            "filename": "av-18.1.0-cp311-abi3-manylinux_2_28_x86_64.whl",
+            "distribution": "opencv-python-headless",
+            "version": "5.0.0.93",
+            "filename": "opencv_python_headless-5.0.0.93-cp37-abi3-win_amd64.whl",
             "url": (
-                "https://files.pythonhosted.org/packages/27/3a/"
-                "204dbfc3e08eb4cdc6e6ff57be02150bc44523ebdb50182d10025792ebd9/"
-                "av-18.1.0-cp311-abi3-manylinux_2_28_x86_64.whl"
+                "https://files.pythonhosted.org/packages/b8/88/"
+                "763b967f7efd7226b82c9fae16d560cba049b1f0c036647e65c610fd636e/"
+                "opencv_python_headless-5.0.0.93-cp37-abi3-win_amd64.whl"
             ),
-            "sha256": "8a032e8d8ebc73dec079364b9b4a6837638a2d106e8472314e685ffbf163e700",
-            "byteSize": 35_786_210,
-            "platform": "linux",
+            "sha256": "829717b6a95554f273e49e357cee3b3a2a26b6f4842fbc1bed2b45bdd8f87e0e",
+            "byteSize": 43_825_962,
+            "platform": "windows",
             "pythonTag": "cp312",
             "machine": "x86_64",
         },
@@ -1515,15 +1553,469 @@ _TRANSFORMERS_517_PEFT_PROFILE = replace(
 )
 
 
+def _native_base_auxiliary_profile(
+    profile: OptionalRuntimeProfile,
+    *,
+    label: str,
+    diffusers_symbols: tuple[str, ...],
+    linux_installation_qualified: bool = False,
+) -> OptionalRuntimeProfile:
+    """Keep auxiliary wheel delivery separate from the required model libraries.
+
+    Historical profile IDs remain workflow references; the changed spec digest
+    rejects their previous composite-overlay receipts. An enabled target has
+    passed fresh native-base installation and bounded CPU package checks; it
+    does not imply model, accelerator, Auto-route, or performance qualification.
+    """
+    core = {package.distribution: package for package in _TRANSFORMERS_MAIN_PEFT_PROFILE.packages}
+    extra = tuple(package for package in profile.packages if package.distribution not in core)
+    extra_names = {package.distribution for package in extra}
+    # These direct constraints match the ordinary project dependency floors.
+    # Other former scaffold dependencies are resolved by Transformers/PEFT in
+    # the base and bound to their actual version and import origin at install.
+    minimums = {
+        "transformers": ">=5.18.0",
+        "peft": ">=0.21.2",
+        "huggingface-hub": ">=1.31.0,<2.0",
+        "accelerate": ">=1.4.0",
+    }
+    base = {
+        package.distribution: replace(
+            package, specifier=minimums.get(package.distribution, package.specifier)
+        )
+        for package in profile.base_packages
+    }
+    for name, package in core.items():
+        base[name] = OptionalRuntimeBaseContract(name, package.import_name, minimums.get(name, ""))
+    # GGUF's authenticated METADATA requires Requests; keep it in the existing
+    # application environment with the other shared numerical/I/O libraries.
+    base["requests"] = OptionalRuntimeBaseContract("requests", "requests", ">=2.25")
+    targets = []
+    for contract in profile.target_contracts:
+        qualified = linux_installation_qualified and (contract.platform, contract.machine) == ("linux", "x86_64")
+        targets.append(replace(
+            contract,
+            contract_state="qualified" if qualified else "candidate_unqualified",
+            cutover_ready=qualified,
+            install_action_available=qualified,
+            activation_available=qualified,
+        ))
+    return replace(
+        profile,
+        label=label,
+        packages=extra,
+        base_packages=tuple(base.values()),
+        artifact_locks=tuple(lock for lock in profile.artifact_locks if lock["distribution"] in extra_names),
+        source_builds=(),
+        satisfies_profiles=(),
+        required_diffusers_symbols=diffusers_symbols,
+        pipeline_adapter_symbols=(),
+        pipeline_adapter_methods=(),
+        require_peft_backend=bool(diffusers_symbols),
+        contract_state="candidate_unqualified",
+        cutover_ready=False,
+        install_action_available=False,
+        activation_available=False,
+        target_contracts=tuple(targets),
+    )
+
+
+_TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE = _native_base_auxiliary_profile(
+    _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE,
+    label="Optimum Quanto 0.2.7",
+    diffusers_symbols=("QuantoConfig",),
+    linux_installation_qualified=True,
+)
+# The Windows port publishes a distinct wheel that owns the same import as
+# upstream Triton. Only the tested CPython, CUDA and PyTorch combination may
+# stage it. A successful install alone does not establish compiler readiness.
+_WINDOWS_TRITON_PROFILE = OptionalRuntimeProfile(
+    id=WINDOWS_TRITON_RUNTIME_PROFILE_ID,
+    label="Triton for Windows · PyTorch 2.11 CUDA 12.8",
+    packages=(OptionalRuntimePackageContract(
+        distribution="triton-windows", import_name="triton", version="3.6.0.post26",
+        publisher="Triton Windows maintainers",
+        project_url="https://github.com/triton-lang/triton-windows",
+        distribution_url="https://pypi.org/project/triton-windows/3.6.0.post26/",
+        license="MIT", role="runtime_root", required_symbols=("jit", "compile"),
+    ),),
+    base_packages=(
+        OptionalRuntimeBaseContract("packaging", "packaging", ">=20.0"),
+        OptionalRuntimeBaseContract("torch", "torch", f"=={_WINDOWS_TRITON_TORCH}"),
+    ),
+    incompatible_distributions=("triton", "pytorch-triton", "pytorch-triton-rocm"),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    artifact_locks=({
+        "distribution": "triton-windows", "version": "3.6.0.post26",
+        "platform": "windows", "machine": "x86_64", "pythonTag": "cp312",
+        "filename": "triton_windows-3.6.0.post26-cp312-cp312-win_amd64.whl",
+        "url": "https://files.pythonhosted.org/packages/62/1e/8d9814e67ba3f20094cf3c69e7815a491f20beb86469a647550ba86728b0/"
+               "triton_windows-3.6.0.post26-cp312-cp312-win_amd64.whl",
+        "sha256": "189d8c57911aa9d2ff983a715e5c967b325f576307db60924cab22b501a36515", "byteSize": 47_402_104,
+    },),
+    target_contracts=tuple(
+        OptionalRuntimeTargetContract(
+            platform=platform_name, machine=machine,
+            contract_state="qualified" if qualified else "candidate_unqualified",
+            cutover_ready=qualified, install_action_available=qualified, activation_available=qualified,
+        )
+        for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+        for qualified in [(platform_name, machine) == ("windows", "x86_64")]
+    ),
+)
+
+
+def _hub_kernel_profiles() -> dict[str, OptionalRuntimeProfile]:
+    """Reviewed client and signature verifier wheels, with one exact payload per OS."""
+    catalog = json.loads(
+        (Path(__file__).resolve().parent.parent / "data/hub-kernel-artifacts.v1.json").read_text(encoding="utf-8")
+    )
+    packages = tuple(
+        OptionalRuntimePackageContract(
+            distribution=name, import_name=item["module"], version=item["version"],
+            publisher="Hugging Face" if name in {"kernels", "kernels-data"} else item["project"].split("/")[0],
+            project_url=f"https://github.com/{item['project']}",
+            distribution_url=f"https://pypi.org/project/{name}/{item['version']}/",
+            license=item["license"], role="runtime_root" if name == "kernels" else "dependency",
+            required_symbols=("get_local_kernel", "kernels.verify:GitHubWorkflowPolicy") if name == "kernels" else (),
+        )
+        for name, item in catalog["wheels"].items()
+    )
+    base = (
+        OptionalRuntimeBaseContract("huggingface-hub", "huggingface_hub", ">=1.31.0,<2.0"),
+        OptionalRuntimeBaseContract("packaging", "packaging", ">=20.0"),
+        OptionalRuntimeBaseContract("pyyaml", "yaml", ">=6"),
+        OptionalRuntimeBaseContract("requests", "requests", ">=2.27"),
+        OptionalRuntimeBaseContract("rich", "rich", ">=13"),
+        OptionalRuntimeBaseContract("typing-extensions", "typing_extensions", ">=4.14.1"),
+    )
+    profiles = {}
+    for profile_id, provider in HUB_KERNEL_PROFILES.items():
+        if profile_id == METAL_KERNELS_RUNTIME_PROFILE_ID:
+            os_name, arch, label = "macos", "arm64", "Metal Flash SDPA · Apple Silicon"
+            hardware = (OptionalRuntimeBaseContract("torch", "torch", "==2.11.0"),)
+        else:
+            os_name, arch, label = "linux", "x86_64", "AITER FlashAttention · ROCm Triton"
+            hardware = (
+                OptionalRuntimeBaseContract("torch", "torch", "==2.9.1+rocm7.2.0.lw.git7e1940d4"),
+                OptionalRuntimeBaseContract("triton", "triton", "==3.5.1+rocm7.2.0.gita272dfa8"),
+            )
+        locks = []
+        for name, item in catalog["wheels"].items():
+            wheel = item.get("any") or item[os_name]
+            locks.append({
+                "distribution": name, "version": item["version"], "platform": os_name, "machine": arch,
+                "pythonTag": "cp312", "filename": wheel["url"].rsplit("/", 1)[1], **wheel,
+            })
+        profiles[profile_id] = OptionalRuntimeProfile(
+            id=profile_id, label=label, packages=packages, base_packages=base + hardware,
+            artifact_locks=tuple(locks), hub_kernel=catalog["kernels"][provider],
+            excluded_qualification_symbols=("add_weighted_adapter",),
+            target_contracts=tuple(
+                OptionalRuntimeTargetContract(
+                    platform=platform_name, machine=machine,
+                    contract_state="qualified" if eligible else "candidate_unqualified",
+                    cutover_ready=eligible, install_action_available=eligible, activation_available=eligible,
+                )
+                for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+                for eligible in [(platform_name, machine) == (os_name, arch)]
+            ),
+        )
+    return profiles
+
+
+_TORCHAO_PROFILE = OptionalRuntimeProfile(
+    id=TORCHAO_RUNTIME_PROFILE_ID,
+    label="TorchAO 0.17.0",
+    packages=(OptionalRuntimePackageContract(
+        distribution="torchao", import_name="torchao", version="0.17.0", publisher="PyTorch",
+        project_url="https://github.com/pytorch/ao", distribution_url="https://pypi.org/project/torchao/0.17.0/",
+        license="BSD-3-Clause", role="runtime_root", required_symbols=("quantize_",),
+    ),),
+    base_packages=_TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE.base_packages,
+    required_diffusers_symbols=("TorchAoConfig",),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    artifact_locks=({
+        "distribution": "torchao", "version": "0.17.0", "platform": "linux", "machine": "x86_64", "pythonTag": "cp312",
+        "filename": "torchao-0.17.0-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+        "url": "https://files.pythonhosted.org/packages/32/fe/a4036a8e80fa800c92dbcbf75f541cd4c106248b6b579db6dab1800f616a/"
+               "torchao-0.17.0-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "87a418ce0ec064a821ceab83c921b501acef0ce9a6ccd1be358fcd16c3ae8c58", "byteSize": 3_206_172,
+    },),
+    target_contracts=tuple(
+        OptionalRuntimeTargetContract(
+            platform=platform_name, machine=machine,
+            contract_state="qualified" if qualified else "candidate_unqualified",
+            cutover_ready=qualified, install_action_available=qualified, activation_available=qualified,
+        )
+        for platform_name, _, machine in _OPTIONAL_RUNTIME_TARGETS
+        for qualified in [(platform_name, machine) == ("linux", "x86_64")]
+    ),
+)
+_TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE = _native_base_auxiliary_profile(
+    _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE,
+    label="GGUF 0.19.0",
+    diffusers_symbols=("GGUFQuantizationConfig", "FluxTransformer2DModel"),
+    linux_installation_qualified=True,
+)
+_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE = _native_base_auxiliary_profile(
+    _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE,
+    label="bitsandbytes 0.50.0",
+    diffusers_symbols=("BitsAndBytesConfig",),
+)
+_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE = replace(
+    _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE,
+    artifact_locks=(
+        *_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.artifact_locks,
+        {
+            "distribution": "bitsandbytes", "version": "0.50.0",
+            "filename": "bitsandbytes-0.50.0-py3-none-win_amd64.whl",
+            "url": "https://files.pythonhosted.org/packages/78/40/7b2253f94ec8c6235606aa393f315d941d02c44f141b7bccae14202b3fea/bitsandbytes-0.50.0-py3-none-win_amd64.whl",
+            "sha256": "7f9ebf51d76a00341711cdd557af97555274b5aad3444975ff9927866a18bc11",
+            "byteSize": 37_961_095, "platform": "windows", "pythonTag": "cp312", "machine": "x86_64",
+        },
+    ),
+    target_contracts=tuple(
+        replace(contract, contract_state="qualified", cutover_ready=True,
+                install_action_available=True, activation_available=True)
+        if (contract.platform, contract.machine) == ("windows", "x86_64") else contract
+        for contract in _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.target_contracts
+    ),
+)
+_GALLERY_MEDIA_PROFILE = _native_base_auxiliary_profile(
+    _GALLERY_MEDIA_PROFILE,
+    label="OpenCV 5.0.0.93 video conditioning",
+    diffusers_symbols=(),
+    linux_installation_qualified=True,
+)
+_GALLERY_MEDIA_PROFILE = replace(
+    _GALLERY_MEDIA_PROFILE,
+    incompatible_distributions=("opencv-python", "opencv-contrib-python", "opencv-contrib-python-headless"),
+)
+
+
+_cosmos_runtime_artifacts = json.loads(
+    (Path(__file__).resolve().parent.parent / "data/cosmos-safety-runtime-artifacts.v1.json").read_text(encoding="utf-8")
+)
+_COSMOS_SAFETY_PROFILE = OptionalRuntimeProfile(
+    id="cosmos-guardrail-0.3.1",
+    label="Cosmos Guardrail 0.3.1",
+    packages=tuple(OptionalRuntimePackageContract(
+        **{**value, "required_symbols": tuple(value["required_symbols"])}
+    ) for value in _cosmos_runtime_artifacts["packages"]),
+    base_packages=tuple(OptionalRuntimeBaseContract(*value) for value in (
+        ("packaging", "packaging", ">=21"), ("torch", "torch", ">=2.6"),
+        ("torchvision", "torchvision", ">=0.21"), ("transformers", "transformers", ">=5.18"),
+        ("peft", "peft", ">=0.14"), ("huggingface-hub", "huggingface_hub", ">=1.31,<2"),
+        ("attrs", "attrs", ">=25.1"), ("numpy", "numpy", ">=2,<3"),
+        ("scipy", "scipy", ">=1.11.4"), ("networkx", "networkx", ">=3"),
+        ("pillow", "PIL", ">=11.1"), ("protobuf", "google.protobuf", ""),
+        ("safetensors", "safetensors", ">=0.5.3"), ("sentencepiece", "sentencepiece", ">=0.2"),
+        ("requests", "requests", ">=2.28"), ("tqdm", "tqdm", ""),
+        ("imageio", "imageio", ""), ("imageio-ffmpeg", "imageio_ffmpeg", ""),
+        ("click", "click", ""), ("regex", "regex", ""),
+    )),
+    required_diffusers_symbols=("Cosmos3OmniModularPipeline", "Cosmos3DistilledModularPipeline"),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    artifact_locks=tuple(_cosmos_runtime_artifacts["artifactLocks"]),
+    incompatible_distributions=("opencv-python-headless", "opencv-contrib-python", "opencv-contrib-python-headless"),
+    target_contracts=tuple(OptionalRuntimeTargetContract(
+        platform=platform_name, machine=machine,
+        contract_state="qualified" if (platform_name, machine) == ("linux", "x86_64") else "candidate_unqualified",
+        cutover_ready=(platform_name, machine) == ("linux", "x86_64"),
+        install_action_available=(platform_name, machine) == ("linux", "x86_64"),
+        activation_available=(platform_name, machine) == ("linux", "x86_64"),
+    ) for platform_name, _python_tag, machine in _OPTIONAL_RUNTIME_TARGETS),
+)
+
+
+def assert_optional_runtime_distribution_compatibility(profile, *, version_resolver=None):
+    """An optional package must not silently replace another provider's import namespace."""
+    resolve_version = version_resolver or metadata.version
+    if profile.id in HUB_KERNEL_PROFILES:
+        try:
+            compatible = (
+                sys.implementation.cache_tag == "cpython-312"
+                and (profile.id != METAL_KERNELS_RUNTIME_PROFILE_ID or int(platform.mac_ver()[0].split(".")[0]) >= 26)
+                and all(resolve_version(dep.distribution) == dep.specifier[2:]
+                        for dep in profile.base_packages if dep.distribution in {"torch", "triton"})
+            )
+        except (metadata.PackageNotFoundError, ValueError, TypeError, OSError):
+            compatible = False
+        if not compatible:
+            raise RuntimeError(f"{profile.label} requires its reviewed CPython, OS and accelerator build.")
+    if profile.id == WINDOWS_TRITON_RUNTIME_PROFILE_ID:
+        try:
+            compatible = (
+                sys.implementation.cache_tag == "cpython-312"
+                and resolve_version("torch") == _WINDOWS_TRITON_TORCH
+            )
+        except (metadata.PackageNotFoundError, ValueError, TypeError, OSError):
+            compatible = False
+        if not compatible:
+            raise RuntimeError(f"Triton for Windows requires CPython 3.12 and PyTorch {_WINDOWS_TRITON_TORCH}.")
+    for distribution in profile.incompatible_distributions:
+        try:
+            resolve_version(distribution)
+        except metadata.PackageNotFoundError:
+            continue
+        raise RuntimeError(
+            f"Optional runtime {profile.id!r} requires {distribution!r} to be absent; "
+            "prepare a reviewed environment with a single provider before installing or activating it."
+        )
+
+
+_flux3_source_build = json.loads(
+    (Path(__file__).resolve().parent.parent / "data/diffusers-flux3-source-build.v1.json").read_text(encoding="utf-8")
+)
+_FLUX3_DIFFUSERS_CLASSES = (
+    "Flux3ModularPipeline", "Flux3DistilledModularPipeline", "Flux3Transformer2DModel",
+    "AutoencoderKLFlux2", "FlowMatchEulerDiscreteScheduler", "ClassifierFreeGuidance",
+    "ModularPipeline", "ComponentsManager", "ComponentSpec",
+)
+_FLUX3_BASE_REQUIREMENTS = {
+    package.distribution: replace(package, specifier=">=1.32.0,<2.0")
+    if package.distribution == "huggingface-hub" else package
+    for package in _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.base_packages
+}
+for _distribution, _import_name in (
+    ("urllib3", "urllib3"), ("charset-normalizer", "charset_normalizer"),
+    ("importlib-metadata", "importlib_metadata"),
+):
+    _FLUX3_BASE_REQUIREMENTS.setdefault(
+        _distribution, OptionalRuntimeBaseContract(_distribution, _import_name),
+    )
+_DIFFUSERS_FLUX3_PROFILE = OptionalRuntimeProfile(
+    id=DIFFUSERS_FLUX3_RUNTIME_PROFILE_ID,
+    label="Official Diffusers FLUX 3 source runtime",
+    packages=(OptionalRuntimePackageContract(
+        distribution="diffusers", import_name="diffusers", version=_flux3_source_build["version"],
+        publisher="Hugging Face", project_url="https://github.com/huggingface/diffusers",
+        distribution_url=_flux3_source_build["sourceArtifact"]["url"], license="Apache-2.0",
+        role="runtime_root", required_symbols=(*_FLUX3_DIFFUSERS_CLASSES,
+            "diffusers.loaders.lora_conversion_utils:_convert_non_diffusers_flux3_lora_to_diffusers"),
+        required_class_symbols=_FLUX3_DIFFUSERS_CLASSES,
+    ),),
+    base_packages=tuple(_FLUX3_BASE_REQUIREMENTS.values()),
+    required_diffusers_symbols=_FLUX3_DIFFUSERS_CLASSES,
+    require_peft_backend=True,
+    pipeline_adapter_symbols=("Flux3ModularPipeline", "Flux3DistilledModularPipeline"),
+    pipeline_adapter_methods=(("load_components", ("names", "workflow")), ("__call__", ("state", "output"))),
+    source_builds=(_flux3_source_build,),
+    excluded_qualification_symbols=("add_weighted_adapter",),
+    provides_diffusers=True,
+    # Pure-Python packaging is not target installation or model qualification.
+    target_contracts=tuple(OptionalRuntimeTargetContract(
+        platform=platform_name, machine=machine, contract_state="candidate_unqualified",
+        cutover_ready=False, install_action_available=False, activation_available=False,
+    ) for platform_name, _python_tag, machine in _OPTIONAL_RUNTIME_TARGETS),
+)
+
+
+def _diffusers_source_profile(profile_id, label, build_name, pipelines, components, *,
+                              methods=(("load_components", ("names", "workflow")), ("__call__", ("state", "output")))):
+    """Declare the exact component classes and pipeline API a source provider must pass."""
+    build_path = Path(__file__).resolve().parents[1] / "data" / build_name
+    source_build = json.loads(build_path.read_text(encoding="utf-8"))
+    symbols = (*pipelines, *components, "ModularPipeline", "ComponentsManager", "ComponentSpec")
+    return OptionalRuntimeProfile(
+        id=profile_id,
+        label=label,
+        packages=(OptionalRuntimePackageContract(
+            distribution="diffusers", import_name="diffusers", version=source_build["version"],
+            publisher="Hugging Face", project_url="https://github.com/huggingface/diffusers",
+            distribution_url=source_build["sourceArtifact"]["url"], license="Apache-2.0",
+            role="runtime_root", required_symbols=symbols, required_class_symbols=symbols,
+        ),),
+        base_packages=tuple(_FLUX3_BASE_REQUIREMENTS.values()),
+        required_diffusers_symbols=symbols,
+        require_peft_backend=True,
+        pipeline_adapter_symbols=pipelines,
+        pipeline_adapter_methods=methods,
+        source_builds=(source_build,),
+        excluded_qualification_symbols=("add_weighted_adapter",),
+        provides_diffusers=True,
+        target_contracts=tuple(OptionalRuntimeTargetContract(
+            platform=platform_name, machine=machine, contract_state="candidate_unqualified",
+            cutover_ready=False, install_action_available=False, activation_available=False,
+        ) for platform_name, _python_tag, machine in _OPTIONAL_RUNTIME_TARGETS),
+    )
+
+
+_DIFFUSERS_VIDEO_PROFILE = _diffusers_source_profile(
+    DIFFUSERS_VIDEO_RUNTIME_PROFILE_ID,
+    "Official Diffusers joint video source runtime",
+    "diffusers-video-source-build.v1.json",
+    ("MiniMaxH3ModularPipeline", "PikaH3FlexModularPipeline"),
+    ("MiniMaxH3Scheduler", "MiniMaxH3Transformer3DModel", "AutoencoderKLMiniMaxH3", "AutoencoderKLMiniMaxH3Audio"),
+)
+_DIFFUSERS_H3_IMAGE_PROFILE = _diffusers_source_profile(
+    DIFFUSERS_H3_IMAGE_RUNTIME_PROFILE_ID,
+    "Official Diffusers MiniMax H3 Image source runtime",
+    "diffusers-h3-image-source-build.v1.json",
+    ("MiniMaxH3ImageModularPipeline",),
+    ("MiniMaxH3ImageBlocks", "MiniMaxH3Scheduler", "MiniMaxH3ImageTransformer2DModel", "AutoencoderKLMiniMaxH3Image"),
+)
+_DIFFUSERS_IDEOGRAM46_PROFILE = _diffusers_source_profile(
+    DIFFUSERS_IDEOGRAM46_RUNTIME_PROFILE_ID,
+    "Official Diffusers Ideogram 4.6 source runtime",
+    "diffusers-ideogram46-source-build.v1.json",
+    ("Ideogram46Pipeline",),
+    ("Ideogram46Transformer2DModel", "AutoencoderKLFlux2", "FlowMatchEulerDiscreteScheduler"),
+    methods=(
+        ("encode_prompt", ("prompt", "reference_images", "grid_h", "grid_w")),
+        ("__call__", ("prompt", "reference_images", "height", "width", "num_inference_steps",
+                      "generator", "guidance_scale", "snapback", "callback_on_step_end")),
+    ),
+)
+
+
+# A helper wheel is not a standalone model provider. Its presence beside a
+# different activated Diffusers build must never grant execution authority.
+_COMFY_SOURCE = _diffusers_source_profile(
+    DIFFUSERS_COMFY_RUNTIME_PROFILE_ID,
+    "Official Diffusers with Comfy Kitchen quantized components",
+    "diffusers-ideogram46-source-build.v1.json",
+    ("ZImagePipeline", "QwenImagePipeline"),
+    ("ZImageTransformer2DModel", "QwenImageTransformer2DModel", "ComfyQuantizationConfig"),
+    methods=(("__call__", ("prompt", "num_inference_steps", "generator")),),
+)
+_COMFY_KITCHEN = OptionalRuntimePackageContract(
+    distribution="comfy-kitchen", import_name="comfy_kitchen", version="0.2.43",
+    publisher="Comfy-Org", project_url="https://github.com/Comfy-Org/comfy-kitchen",
+    distribution_url="https://pypi.org/project/comfy-kitchen/0.2.43/",
+    license="Apache-2.0", role="runtime_dependency", required_symbols=(),
+)
+_DIFFUSERS_COMFY_PROFILE = replace(
+    _COMFY_SOURCE, packages=(*_COMFY_SOURCE.packages, _COMFY_KITCHEN),
+    artifact_locks=tuple({
+        "distribution": "comfy-kitchen", "version": "0.2.43",
+        "filename": "comfy_kitchen-0.2.43-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/fa/9b/eee4f475f865411820552de4905aa2baacd906de1f34410bd59825aabe54/comfy_kitchen-0.2.43-py3-none-any.whl",
+        "sha256": "946482a0496c4d13cdfaf2614b74ef6fab7d900f77d030e645f7277a965adc7d", "byteSize": 380194,
+        "platform": system, "pythonTag": tag, "machine": machine,
+    } for system, tag, machine in _OPTIONAL_RUNTIME_TARGETS),
+)
+
+
 OPTIONAL_RUNTIME_PROFILES: Mapping[str, OptionalRuntimeProfile] = MappingProxyType(
     {
         _TRANSFORMERS_517_PEFT_PROFILE.id: _TRANSFORMERS_517_PEFT_PROFILE,
         _TRANSFORMERS_PEFT_PROFILE.id: _TRANSFORMERS_PEFT_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_QUANTO_PROFILE,
+        _TORCHAO_PROFILE.id: _TORCHAO_PROFILE,
+        _WINDOWS_TRITON_PROFILE.id: _WINDOWS_TRITON_PROFILE,
+        **_hub_kernel_profiles(),
         _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_GGUF_PROFILE,
         _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.id: _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE,
         _GALLERY_MEDIA_PROFILE.id: _GALLERY_MEDIA_PROFILE,
+        _COSMOS_SAFETY_PROFILE.id: _COSMOS_SAFETY_PROFILE,
+        _DIFFUSERS_FLUX3_PROFILE.id: _DIFFUSERS_FLUX3_PROFILE,
+        _DIFFUSERS_VIDEO_PROFILE.id: _DIFFUSERS_VIDEO_PROFILE,
+        _DIFFUSERS_H3_IMAGE_PROFILE.id: _DIFFUSERS_H3_IMAGE_PROFILE,
+        _DIFFUSERS_IDEOGRAM46_PROFILE.id: _DIFFUSERS_IDEOGRAM46_PROFILE,
+        _DIFFUSERS_COMFY_PROFILE.id: _DIFFUSERS_COMFY_PROFILE,
     }
 )
 
@@ -1565,6 +2057,105 @@ def project_optional_runtime_qualification(
             for contract in profile.target_contracts
         ),
     )
+
+
+# Recorded maintained qualification on clean source 627843d5a97cef4ed2cf7ab06d089f0f900af471:
+# exact source/wheel, official APIs and tiny CLIP/PEFT CPU workload, including
+# base identity preservation and rollback. This grants no model/GPU/Auto proof.
+_DIFFUSERS_FLUX3_PROFILE = project_optional_runtime_qualification(
+    _DIFFUSERS_FLUX3_PROFILE, platform_name='linux', machine='x86_64',
+)
+_DIFFUSERS_FLUX3_PROFILE = project_optional_runtime_qualification(
+    _DIFFUSERS_FLUX3_PROFILE, platform_name='windows', machine='x86_64',
+)
+# The Windows managed installer and its CPU Canny/PyAV check passed against
+# the required native base. Keep the same workflow profile ID on both hosts.
+_GALLERY_MEDIA_PROFILE = project_optional_runtime_qualification(
+    _GALLERY_MEDIA_PROFILE, platform_name="windows", machine="x86_64",
+)
+OPTIONAL_RUNTIME_PROFILES = MappingProxyType({
+    **OPTIONAL_RUNTIME_PROFILES,
+    _DIFFUSERS_FLUX3_PROFILE.id: _DIFFUSERS_FLUX3_PROFILE,
+    _GALLERY_MEDIA_PROFILE.id: _GALLERY_MEDIA_PROFILE,
+})
+
+
+# Exact provider installation/API/tiny CPU workload and rollback were observed
+# on clean Linux source 15364109e4cd03b4dc83e7455b1dcff837e52dcc. The private
+# receipt has SHA-256 8d584e8e1e1486a1cca5facad3658c0f36fcd6760f26fffbe41f2bacaddb6097.
+# This enables package actions on that target, not model/GPU/Auto qualification.
+_DIFFUSERS_VIDEO_PROFILE = project_optional_runtime_qualification(
+    _DIFFUSERS_VIDEO_PROFILE, platform_name='linux', machine='x86_64',
+)
+# Both x86_64 package targets passed isolated installation, activation and rollback
+# on clean source 84514dfe52ebe91f0be6ce5a709ff0ff5a83a855. Model execution is
+# separately admitted by the graph and its exact artifact binding.
+for _platform in ("linux", "windows"):
+    _DIFFUSERS_H3_IMAGE_PROFILE = project_optional_runtime_qualification(
+        _DIFFUSERS_H3_IMAGE_PROFILE, platform_name=_platform, machine="x86_64",
+    )
+# Clean 306bed2f30d5ed2e8906e0f51d4b8a01f9e3fb04 passed isolated source
+# installation, activation, API and CPU checks, and base rollback on these
+# targets. Package qualification does not establish model fit or Auto support.
+for _platform, _machine in (("linux", "x86_64"), ("windows", "x86_64"), ("macos", "arm64")):
+    _DIFFUSERS_IDEOGRAM46_PROFILE = project_optional_runtime_qualification(
+        _DIFFUSERS_IDEOGRAM46_PROFILE, platform_name=_platform, machine=_machine,
+    )
+OPTIONAL_RUNTIME_PROFILES = MappingProxyType({
+    **OPTIONAL_RUNTIME_PROFILES,
+    _DIFFUSERS_VIDEO_PROFILE.id: _DIFFUSERS_VIDEO_PROFILE,
+    _DIFFUSERS_H3_IMAGE_PROFILE.id: _DIFFUSERS_H3_IMAGE_PROFILE,
+    _DIFFUSERS_IDEOGRAM46_PROFILE.id: _DIFFUSERS_IDEOGRAM46_PROFILE,
+})
+
+
+# This explicitly selected closure never copies an earlier active overlay.
+# The auxiliary profile stages only bitsandbytes; TF/PEFT remain base-owned.
+# Qualification of either separate package does not qualify their combination.
+_DIFFUSERS_FLUX3_BITSANDBYTES_PROFILE = replace(
+    _DIFFUSERS_FLUX3_PROFILE,
+    id=DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID,
+    label="Official Diffusers FLUX 3 + bitsandbytes 0.50.0",
+    qualification_workload=QUALIFICATION_WORKLOAD_CUDA_NF4,
+    packages=(
+        *_DIFFUSERS_FLUX3_PROFILE.packages,
+        *_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.packages,
+    ),
+    artifact_locks=(
+        *_DIFFUSERS_FLUX3_PROFILE.artifact_locks,
+        *_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.artifact_locks,
+    ),
+    required_diffusers_symbols=tuple(dict.fromkeys((
+        *_DIFFUSERS_FLUX3_PROFILE.required_diffusers_symbols,
+        *_TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.required_diffusers_symbols,
+    ))),
+    satisfies_profiles=(
+        (_DIFFUSERS_FLUX3_PROFILE.id, _DIFFUSERS_FLUX3_PROFILE.spec_digest),
+        (
+            _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.id,
+            _TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_PROFILE.spec_digest,
+        ),
+    ),
+    contract_state="candidate_unqualified",
+    cutover_ready=False,
+    install_action_available=False,
+    activation_available=False,
+    target_contracts=tuple(
+        replace(contract, contract_state="candidate_unqualified", cutover_ready=False,
+                install_action_available=False, activation_available=False)
+        for contract in _DIFFUSERS_FLUX3_PROFILE.target_contracts
+    ),
+)
+# Recorded maintained qualification on clean source ada881395bb4e51a6c2337919b6936defa8996fe:
+# exact combined delivery, official APIs and tiny CUDA NF4 compatibility, with
+# original-base preservation and rollback. This grants no pretrained/fit/Auto proof.
+_DIFFUSERS_FLUX3_BITSANDBYTES_PROFILE = project_optional_runtime_qualification(
+    _DIFFUSERS_FLUX3_BITSANDBYTES_PROFILE, platform_name="windows", machine="x86_64",
+)
+OPTIONAL_RUNTIME_PROFILES = MappingProxyType({
+    **OPTIONAL_RUNTIME_PROFILES,
+    _DIFFUSERS_FLUX3_BITSANDBYTES_PROFILE.id: _DIFFUSERS_FLUX3_BITSANDBYTES_PROFILE,
+})
 
 
 def _selected_profiles(profile_ids: Iterable[str] | None) -> tuple[OptionalRuntimeProfile, ...]:
@@ -1642,6 +2233,14 @@ def public_optional_runtime_profiles(
             platform_name=platform_name,
             machine=machine,
         )
+        if (profile.id == WINDOWS_TRITON_RUNTIME_PROFILE_ID or profile.id in HUB_KERNEL_PROFILES) and target_contract.cutover_ready:
+            try:
+                assert_optional_runtime_distribution_compatibility(profile, version_resolver=resolve_version)
+            except (RuntimeError, ValueError, TypeError, OSError):
+                target_contract = replace(
+                    target_contract, contract_state="candidate_unqualified",
+                    cutover_ready=False, install_action_available=False, activation_available=False,
+                )
         root_packages = [package for package in profile.packages if package.role == "runtime_root"]
         package_statuses = [_package_status(package, version_resolver=resolve_version) for package in root_packages]
         package_states = {package["status"] for package in package_statuses}

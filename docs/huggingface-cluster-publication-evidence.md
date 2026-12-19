@@ -206,50 +206,37 @@ route ID.
 
 Legacy schema-v1 reports without `routeQualifications` remain readable as an
 empty route lane. Newly generated reports always write the field explicitly.
-The current 12 family measurements are all `legacy_unbound`, and the current
-checked report contains zero exact route qualifications.
+Even with an exact binding, `autoEligible` stays false until a distinct
+checked-in Auto publication authority enables the route.
 
-Even with that binding, `autoEligible` stays false until a distinct checked-in
-Auto publication authority enables the route.
+## Release coverage and Cluster publication
 
-## Current audited routes
+On December 12, 2026 the [release candidate report](../data/qualification/release/release-candidate-report.v1.json)
+reported `ready` with all seven gates passing and no blockers. It covers
+220 of 220 workflows and 217 of 217 templates with complete receipts.
+The [resource report](../data/qualification/release/resource-recipe-coverage.v1.json)
+qualifies all 238 configurations required for release. The 239th configuration,
+fully GPU-resident MiniMax H3 Image in BF16, is deferred.
 
-The checked-in evidence on September 2, 2026 resolves as follows:
+All 238 measurements carry `bindingStatus: legacy_unbound`. They establish
+family coverage. The `routeQualifications` list is empty, so none grants
+authority to publish a particular registered Cluster definition.
 
-| Route | Insertable | Live proof | Executable | Auto | Gallery | Release eligible |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Qwen Image 2512 Modular text-to-image | yes | no | no | no | no | no |
-| MiniMax Music 3 official Modular workflow | yes | no | no | no | no | no |
-| Wan 2.2 TI2V 5B text-to-video | yes | no | no | no | no | no |
-| Cosmos 3 Nano Modular text-to-image | yes | no | no | no | no | no |
-| Cosmos 3 Nano Modular text-to-video | yes | no | no | no | no | no |
+The default publication audit checked these three routes on the same date.
+Each permits graph insertion. For each, `liveProof`, `executable`,
+`autoEligible`, `galleryEligible` and `releaseEligible` are false.
 
-The precise remaining blockers are:
+| Audited Cluster route | Qualified family configurations | Output review needed |
+| --- | ---: | --- |
+| Qwen Image 2512 Modular text-to-image | 3 of 3 | Renew the historical approval against the current Block V2 identity |
+| MiniMax Music 3 official Modular workflow | 3 of 3 | Renew the historical approval against the current Block V2 identity |
+| Wan 2.2 TI2V 5B text-to-video | 2 of 2 | Obtain the first owner review for this route |
 
-- Qwen: fresh owner approval bound to the current Block V2 identity, per-run
-  runtime authority, exact-route resource binding, immutable Gallery asset
-  publication, and Gallery rights approval.
-- MiniMax Music 3: fresh owner approval bound to the current Block V2 identity,
-  per-run runtime authority, a declared and measured release resource recipe,
-  immutable Gallery asset publication, and Gallery rights approval.
-- Wan 2.2 TI2V 5B: per-run runtime authority, workspace-owner output approval,
-  exact-route resource binding, immutable Gallery asset publication, and
-  Gallery rights approval.
-- Cosmos 3 Nano: the public model snapshot is pinned at
-  `7a312c868bcce8e40b3eb40861300a9d0ba3fde1`, but both routes require the
-  mandatory gated `nvidia/Cosmos-Guardrail1` revision
-  `d6d4bfa899a71454a700907664f3e88f503950cf`. The workspace owner has not
-  acknowledged that guardrail's NVIDIA terms, its exact `cosmos-guardrail`
-  0.3.1 runtime has not been admitted, and neither the 34,986,890,561-byte
-  Nano snapshot nor the 7,171,449,905-byte guardrail snapshot has completed a
-  real resource/output qualification. No quantization, offload, executable,
-  Auto, template, Gallery, or public flag is inferred from static graph
-  admission.
-
-The global release candidate remains blocked separately by incomplete template,
-workflow, qualification-receipt, resource-recipe, and physical-profile evidence.
-Those release-wide blockers do not revoke graph insertion, and graph insertion
-does not bypass them.
+Each route also needs per-run runtime admission, an exact resource binding,
+immutable Gallery assets and a rights review. These findings apply only to
+the audited admission IDs. A released workflow can use the same model through
+a different execution path. The default audit makes no decision about
+unlisted routes, including Cosmos 3 Nano.
 
 ## Audit command
 
@@ -266,3 +253,8 @@ schema-v1 approvals as `historical_non_authorizing`, detects any mismatch
 between a current receipt and `liveProof`, and emits route flags plus
 machine-readable blocker codes. It performs no model load, download, graph
 mutation, or workflow migration.
+
+For release readiness, run `npm run release:qualification:gate` in the paired
+MoDiff Client checkout. It checks the resource report and regenerates the
+release decision for comparison with the checked-in report. Use the reports
+and audit output for the revision under review when the counts above change.

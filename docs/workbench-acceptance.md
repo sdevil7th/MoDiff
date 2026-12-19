@@ -49,6 +49,13 @@ reuse/resource, service-export and platform evidence. Generated inventory hashes
 and route counts do not promote live execution or public asset approval.
 A bounded installed-model Windows test is not an all-model release gate.
 
+A workflow may count within an explicitly reviewed private scope while its
+preview stays withheld. Revalidate the retained request, native task, selected
+revisions and exact delivered bytes against the current workflow. For an approved
+variant, bind the authorized controls and input hashes to the original route.
+Track private execution independently of public Gallery approval, browser
+interaction and resource qualification. Keep the evidence archive outside Git.
+
 ## Required integrated journeys
 
 - Create fresh text-to-image, image-to-image and edit workflows. Required media
@@ -89,9 +96,14 @@ In particular, re-audit advertised native variants (including previously
 equivalent-only ERNIE routes), quantized component bindings, conditioned/edit
 routes, repeated-run reuse and final continuous custom-node/model-switch
 journeys. Retain exact per-model blockers and whole-pipeline exceptions.
-Windows Qwen on a 16 GB VRAM / 32 GB RAM host remains unqualified unless an
-appropriate exact-route receipt proves otherwise; other machines' results
-cannot close that boundary.
+
+A recorded Windows Auto run on an RTX 4080 with 16 GiB VRAM and 32 GiB RAM
+generated a 1024 × 1024 image in 50 steps with original Qwen-Image
+(revision `75e0b4be04f60ec59a75f475837eced720f823b6`, BF16, SSD streaming).
+An unchanged repeat reused every stage and returned identical image bytes.
+Changing only the seed reused model loading and prompt encoding and produced a
+different image. This evidence covers that configuration. Other Qwen variants,
+loading modes, hardware and current builds require separate checks.
 
 ## Bounded execution, trust and publication
 

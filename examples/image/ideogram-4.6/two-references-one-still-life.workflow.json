@@ -1,0 +1,5168 @@
+{
+  "nodes": [
+    {
+      "id": "node-4nFXqmrTXo7Gel-87c5fc",
+      "type": "custom",
+      "position": {
+        "x": 460,
+        "y": 40
+      },
+      "data": {
+        "module": "modules.DiffusersImage",
+        "action": "Edit",
+        "type": "custom",
+        "label": "Generate Image",
+        "category": "Diffusers Image",
+        "description": "Edit an image with a Diffusers image pipeline.",
+        "resizable": true,
+        "skipParamsCheck": false,
+        "style": {},
+        "params": {
+          "latents": {
+            "label": "Latents",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "prompt_embeds": {
+            "label": "Prompt Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "pooled_prompt_embeds": {
+            "label": "Pooled Prompt Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "negative_prompt_embeds": {
+            "label": "Negative Prompt Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "negative_pooled_prompt_embeds": {
+            "label": "Negative Pooled Prompt Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "masked_image_latents": {
+            "label": "Masked Image Latents",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "generator": {
+            "label": "Generator",
+            "type": "generator",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "prompt_2": {
+            "label": "Prompt 2",
+            "type": "text",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "negative_prompt_2": {
+            "label": "Negative Prompt 2",
+            "type": "text",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "num_images_per_prompt": {
+            "label": "Num Images Per Prompt",
+            "type": "int",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "sigmas": {
+            "label": "Sigmas",
+            "type": "float",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "text_encoder_out_layers": {
+            "label": "Text Encoder Out Layers",
+            "type": "int",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "caption_upsample_temperature": {
+            "label": "Caption Upsample Temperature",
+            "type": "float",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "max_area": {
+            "label": "Max Area",
+            "type": "int",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "_auto_resize": {
+            "label": "Auto Resize",
+            "type": "bool",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "image_reference": {
+            "label": "Image Reference",
+            "type": "image",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "prompt_embeds_scale": {
+            "label": "Prompt Embeds Scale",
+            "type": "float",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "pooled_prompt_embeds_scale": {
+            "label": "Pooled Prompt Embeds Scale",
+            "type": "float",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "joint_attention_kwargs": {
+            "label": "Joint Attention Kwargs",
+            "type": "object",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "attention_kwargs": {
+            "label": "Attention Kwargs",
+            "type": "object",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "ip_adapter_image": {
+            "label": "Ip Adapter Image",
+            "type": "image",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "negative_ip_adapter_image": {
+            "label": "Negative Ip Adapter Image",
+            "type": "image",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "ip_adapter_image_embeds": {
+            "label": "Ip Adapter Image Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "negative_ip_adapter_image_embeds": {
+            "label": "Negative Ip Adapter Image Embeds",
+            "type": "tensor",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "control_mode": {
+            "label": "Control Mode",
+            "type": "int",
+            "display": "input",
+            "hidden": true,
+            "description": "Optional upstream input. Leave disconnected to preserve the current call defaults."
+          },
+          "use_kv_cache": {
+            "label": "Reuse attention context",
+            "type": "bool",
+            "hidden": true,
+            "description": "Prefill fixed prompt and reference context once, then reuse it during denoising. Uses extra memory. Changing this setting can change reduced-precision outputs. The cache belongs to one generation and is never shared with another request."
+          },
+          "pipeline": {
+            "label": "Pipeline",
+            "display": "input",
+            "type": "image_diffusion_pipeline",
+            "required": true,
+            "onSignal": [
+              {
+                "action": "value",
+                "target": "image_contract"
+              },
+              {
+                "action": "exec",
+                "data": "update_image_contract"
+              }
+            ],
+            "signalCompatibility": {
+              "required": true,
+              "action": "$node"
+            },
+            "fieldOptions": {
+              "suppressAutomaticSignalAction": true
+            }
+          },
+          "image_contract": {
+            "label": "Image Contract",
+            "type": "object",
+            "default": {
+              "schemaVersion": 1,
+              "library": "diffusers",
+              "mediaKind": "image",
+              "pipelineClass": "FluxPipeline",
+              "mode": "text_to_image",
+              "modes": [
+                "text_to_image"
+              ],
+              "actions": {
+                "Generate": [
+                  "text_to_image"
+                ]
+              },
+              "fieldParams": {
+                "negative_prompt": {
+                  "hidden": false
+                },
+                "width": {
+                  "hidden": false
+                },
+                "height": {
+                  "hidden": false
+                },
+                "guidance_scale": {
+                  "hidden": false,
+                  "label": "True CFG"
+                },
+                "strength": {
+                  "hidden": true
+                },
+                "padding_mask_crop": {
+                  "hidden": true
+                },
+                "max_sequence_length": {
+                  "hidden": false
+                },
+                "reference_strength": {
+                  "hidden": true
+                },
+                "image_guidance_scale": {
+                  "hidden": true
+                },
+                "pag_scale": {
+                  "hidden": true
+                },
+                "pag_adaptive_scale": {
+                  "hidden": true
+                },
+                "conditioning_scale": {
+                  "hidden": true
+                },
+                "control_guidance_start": {
+                  "hidden": true
+                },
+                "control_guidance_end": {
+                  "hidden": true
+                },
+                "layers": {
+                  "hidden": true
+                },
+                "resolution": {
+                  "hidden": true
+                },
+                "cfg_normalize": {
+                  "hidden": true
+                },
+                "use_en_prompt": {
+                  "hidden": true
+                },
+                "num_images_per_prompt": {
+                  "hidden": false
+                },
+                "sigmas": {
+                  "hidden": false
+                },
+                "generator": {
+                  "hidden": false
+                },
+                "latents": {
+                  "hidden": false
+                },
+                "prompt_embeds": {
+                  "hidden": false
+                },
+                "prompt_2": {
+                  "hidden": false
+                },
+                "pooled_prompt_embeds": {
+                  "hidden": false
+                },
+                "joint_attention_kwargs": {
+                  "hidden": false
+                },
+                "negative_prompt_2": {
+                  "hidden": false
+                },
+                "negative_prompt_embeds": {
+                  "hidden": false
+                },
+                "negative_pooled_prompt_embeds": {
+                  "hidden": false
+                },
+                "ip_adapter_image": {
+                  "hidden": false
+                },
+                "ip_adapter_image_embeds": {
+                  "hidden": false
+                },
+                "negative_ip_adapter_image": {
+                  "hidden": false
+                },
+                "negative_ip_adapter_image_embeds": {
+                  "hidden": false
+                },
+                "use_guidance_scale_2": {
+                  "hidden": false,
+                  "label": "Override Distilled Guidance",
+                  "default": false
+                },
+                "guidance_scale_2": {
+                  "hidden": false,
+                  "label": "Distilled Guidance",
+                  "default": 3.5,
+                  "description": "Used only when its override toggle is enabled; otherwise retain the upstream default."
+                },
+                "output_type": {
+                  "options": [
+                    "pil",
+                    "np",
+                    "pt",
+                    "latent"
+                  ]
+                },
+                "latents_out": {
+                  "hidden": false
+                }
+              },
+              "connectionActions": {
+                "Generate": [
+                  "text_to_image"
+                ],
+                "DecodeLatents": [
+                  "text_to_image"
+                ]
+              }
+            },
+            "hidden": true,
+            "value": {
+              "schemaVersion": 1,
+              "library": "diffusers",
+              "mediaKind": "image",
+              "pipelineClass": "Ideogram46Pipeline",
+              "mode": "multi_image_reference_edit",
+              "modes": [
+                "text_to_image",
+                "edit_image",
+                "multi_image_reference_edit"
+              ],
+              "actions": {
+                "Generate": [
+                  "text_to_image"
+                ],
+                "Edit": [
+                  "edit_image",
+                  "multi_image_reference_edit"
+                ]
+              },
+              "fieldParams": {
+                "negative_prompt": {
+                  "hidden": true
+                },
+                "width": {
+                  "hidden": false,
+                  "min": 256,
+                  "max": 8192,
+                  "step": 16
+                },
+                "height": {
+                  "hidden": false,
+                  "min": 256,
+                  "max": 8192,
+                  "step": 16
+                },
+                "guidance_scale": {
+                  "hidden": true
+                },
+                "strength": {
+                  "hidden": true
+                },
+                "padding_mask_crop": {
+                  "hidden": true
+                },
+                "max_sequence_length": {
+                  "hidden": true
+                },
+                "reference_strength": {
+                  "hidden": true
+                },
+                "image_guidance_scale": {
+                  "hidden": true
+                },
+                "pag_scale": {
+                  "hidden": true
+                },
+                "pag_adaptive_scale": {
+                  "hidden": true
+                },
+                "conditioning_scale": {
+                  "hidden": true
+                },
+                "control_guidance_start": {
+                  "hidden": true
+                },
+                "control_guidance_end": {
+                  "hidden": true
+                },
+                "layers": {
+                  "hidden": true
+                },
+                "resolution": {
+                  "hidden": true
+                },
+                "cfg_normalize": {
+                  "hidden": true
+                },
+                "use_en_prompt": {
+                  "hidden": true
+                },
+                "edit_size": {
+                  "hidden": false
+                },
+                "snapback": {
+                  "hidden": false
+                },
+                "num_inference_steps": {
+                  "hidden": false,
+                  "default": 12
+                }
+              },
+              "maxOutputPixels": 16777216
+            }
+          },
+          "prompt": {
+            "label": "Prompt",
+            "display": "textarea",
+            "type": "text",
+            "default": "",
+            "fieldOptions": {
+              "captionGuide": {
+                "title": "Direct the edit",
+                "fields": [
+                  {
+                    "key": "instruction_caption",
+                    "label": "Refer to each source by number, starting with image 1",
+                    "kind": "group",
+                    "fields": [
+                      {
+                        "key": "high_level_instruction",
+                        "label": "Edit instruction",
+                        "kind": "text"
+                      },
+                      {
+                        "key": "content_change_instructions",
+                        "label": "Change",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "object_reference:object_modify": "Change an object",
+                              "object_reference:object_move": "Move an object",
+                              "object_add": "Add an object",
+                              "character_reference:character_modify": "Change a person or character",
+                              "character_reference:character_move": "Move a person or character",
+                              "character_add": "Add a character",
+                              "text_reference:text_modify": "Replace or restyle text",
+                              "text_reference:text_move": "Move text",
+                              "text_add": "Add text",
+                              "style_reference": "Match a style",
+                              "perspective_shift": "Change perspective",
+                              "spot_change": "Change a small detail",
+                              "background_variation": "Change the background",
+                              "color_palette": "Change colours",
+                              "layout_reference": "Match a layout",
+                              "background_removal": "Remove the background",
+                              "ui_change": "Edit a user interface",
+                              "inpainting": "Fill a described area",
+                              "upscale": "Refine detail",
+                              "resolution_changes": "Adapt to a new resolution",
+                              "aspect_ratio_changes": "Reframe",
+                              "general_edits": "Other edit"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "content_that_stay_the_same",
+                        "label": "Keep",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "object_reference:object_same": "Object",
+                              "character_reference:character_same": "Character",
+                              "text_reference:text_same": "Text",
+                              "background_reference": "Background",
+                              "layout_reference": "Layout",
+                              "style_reference": "Style"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "style_change_instructions",
+                        "label": "Change the style",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "style_reference": "Reference style",
+                              "color_palette": "Palette or lighting",
+                              "style_transfer": "Transfer style"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "key": "style_that_stay_the_same",
+                        "label": "Preserve the style",
+                        "kind": "list",
+                        "fields": [
+                          {
+                            "key": "type",
+                            "label": "Task",
+                            "kind": "choice",
+                            "choices": {
+                              "style_reference": "Reference style",
+                              "color_palette": "Palette or lighting"
+                            }
+                          },
+                          {
+                            "key": "desc",
+                            "label": "Description",
+                            "kind": "text"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "exampleAttribution": "MoDiff task example"
+            },
+            "value": "Take the vessel shape and framing from the first image. Apply the palette and surface pattern from the second image to that vessel. Keep its rim and handle geometry. Use a seamless warm-grey background and one soft light from the left."
+          },
+          "negative_prompt": {
+            "label": "Negative Prompt",
+            "display": "textarea",
+            "type": "text",
+            "default": "",
+            "hidden": true
+          },
+          "width": {
+            "label": "Width",
+            "type": "int",
+            "default": 1024,
+            "min": 256,
+            "max": 8192,
+            "step": 16,
+            "hidden": false,
+            "value": 1024
+          },
+          "height": {
+            "label": "Height",
+            "type": "int",
+            "default": 1024,
+            "min": 256,
+            "max": 8192,
+            "step": 16,
+            "hidden": false,
+            "value": 1024
+          },
+          "seed": {
+            "label": "Seed",
+            "type": "int",
+            "display": "random",
+            "default": 0,
+            "min": 0,
+            "max": 4294967295,
+            "value": 173
+          },
+          "num_inference_steps": {
+            "label": "Steps",
+            "display": "slider",
+            "type": "int",
+            "default": 12,
+            "min": 1,
+            "max": 100,
+            "hidden": false,
+            "value": 12
+          },
+          "guidance_scale": {
+            "label": "Guidance",
+            "display": "slider",
+            "type": "float",
+            "default": 0,
+            "min": 0,
+            "max": 20,
+            "step": 0.1,
+            "hidden": true
+          },
+          "image_guidance_scale": {
+            "label": "Image Guidance",
+            "display": "slider",
+            "type": "float",
+            "default": 1.5,
+            "min": 1,
+            "max": 20,
+            "step": 0.1,
+            "hidden": true
+          },
+          "use_guidance_scale_2": {
+            "label": "Override Secondary Guidance",
+            "type": "bool",
+            "default": false,
+            "hidden": true
+          },
+          "guidance_scale_2": {
+            "label": "Secondary Guidance",
+            "type": "float",
+            "display": "slider",
+            "default": 3.5,
+            "min": 0,
+            "max": 20,
+            "step": 0.1,
+            "hidden": true,
+            "description": "Used only when its override toggle is enabled."
+          },
+          "pag_scale": {
+            "label": "PAG Scale",
+            "display": "slider",
+            "type": "float",
+            "default": 3,
+            "min": 0,
+            "max": 20,
+            "step": 0.1,
+            "hidden": true
+          },
+          "pag_adaptive_scale": {
+            "label": "PAG Adaptive Scale",
+            "display": "slider",
+            "type": "float",
+            "default": 0,
+            "min": 0,
+            "max": 20,
+            "step": 0.1,
+            "hidden": true
+          },
+          "control_guidance_start": {
+            "label": "Control Guidance Start",
+            "display": "slider",
+            "type": "float",
+            "default": 0,
+            "min": 0,
+            "max": 1,
+            "step": 0.01,
+            "hidden": true
+          },
+          "control_guidance_end": {
+            "label": "Control Guidance End",
+            "display": "slider",
+            "type": "float",
+            "default": 1,
+            "min": 0,
+            "max": 1,
+            "step": 0.01,
+            "hidden": true
+          },
+          "layers": {
+            "label": "Layers",
+            "type": "int",
+            "default": 4,
+            "min": 1,
+            "max": 10,
+            "hidden": true
+          },
+          "resolution": {
+            "label": "Resolution",
+            "type": "int",
+            "options": [
+              {
+                "schemaVersion": 1,
+                "value": "640",
+                "label": "640",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "1024",
+                "label": "1024",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            ],
+            "default": 640,
+            "hidden": true
+          },
+          "cfg_normalize": {
+            "label": "Normalize CFG",
+            "type": "bool",
+            "default": false,
+            "hidden": true
+          },
+          "use_en_prompt": {
+            "label": "Use English Auto-caption",
+            "type": "bool",
+            "default": false,
+            "hidden": true
+          },
+          "strength": {
+            "label": "Strength",
+            "display": "slider",
+            "type": "float",
+            "default": 0.8,
+            "min": 0,
+            "max": 1,
+            "step": 0.01,
+            "hidden": true
+          },
+          "padding_mask_crop": {
+            "label": "Padding Mask Crop",
+            "type": "int",
+            "default": 0,
+            "min": 0,
+            "max": 512,
+            "step": 8,
+            "hidden": true
+          },
+          "max_sequence_length": {
+            "label": "Max Sequence Length",
+            "type": "int",
+            "default": 256,
+            "min": 1,
+            "max": 512,
+            "hidden": true
+          },
+          "output_type": {
+            "label": "Output type",
+            "type": "string",
+            "options": [
+              {
+                "schemaVersion": 1,
+                "value": "pil",
+                "label": "pil",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "np",
+                "label": "np",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "pt",
+                "label": "pt",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            ],
+            "default": "pil"
+          },
+          "images": {
+            "label": "Images",
+            "display": "output",
+            "type": "image"
+          },
+          "latents_out": {
+            "label": "Latents",
+            "display": "output",
+            "type": "tensor",
+            "hidden": true,
+            "description": "Exact upstream latent tensor when Output type is latent. Connect a compatible tensor consumer; Images/Width/Height are empty. Layout is pipeline-specific."
+          },
+          "width_out": {
+            "label": "Width",
+            "display": "output",
+            "type": "int"
+          },
+          "height_out": {
+            "label": "Height",
+            "display": "output",
+            "type": "int"
+          },
+          "edit_size": {
+            "label": "Output size",
+            "type": "string",
+            "display": "select",
+            "hidden": false,
+            "options": [
+              {
+                "schemaVersion": 1,
+                "value": "Custom",
+                "label": "Custom",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "Match first image",
+                "label": "Match first image",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            ],
+            "default": "Custom",
+            "description": "Match the first reference exactly or set a new width and height."
+          },
+          "snapback": {
+            "label": "Restore unchanged areas",
+            "type": "bool",
+            "default": true,
+            "hidden": false,
+            "description": "Copy unchanged pixels from the first reference when it matches the output size. Turn off for a full restyle."
+          },
+          "restoration_advanced": {
+            "label": "Advanced restoration",
+            "type": "bool",
+            "default": false,
+            "description": "Tune how the original pixels return after editing. Use the first image size.",
+            "hidden": false
+          },
+          "restoration_threshold": {
+            "label": "Change threshold",
+            "type": "float",
+            "default": 15,
+            "min": 0,
+            "max": 255,
+            "step": 0.5,
+            "description": "Higher values bring back more of the original. Lower values keep smaller edits.",
+            "hidden": false
+          },
+          "restoration_blur": {
+            "label": "Detection blur (px)",
+            "type": "float",
+            "default": 8,
+            "min": 0,
+            "max": 64,
+            "step": 0.5,
+            "description": "Smooth the difference map before detecting changes. Zero keeps fine differences.",
+            "hidden": false
+          },
+          "restoration_feather": {
+            "label": "Edge feather (px)",
+            "type": "float",
+            "default": 60,
+            "min": 0,
+            "max": 512,
+            "step": 1,
+            "description": "Blend the edit back into the source across this distance. Zero gives a hard edge.",
+            "hidden": false
+          },
+          "restoration_shading": {
+            "label": "Match shading",
+            "type": "bool",
+            "default": true,
+            "description": "Adjust the edit's colours to match nearby source pixels.",
+            "hidden": false
+          },
+          "restoration_mask": {
+            "label": "Keep edit mask",
+            "type": "image",
+            "display": "input",
+            "required": false,
+            "description": "White keeps the edit. Black uses automatic change detection. Applied after generation when restoration is on.",
+            "hidden": false
+          },
+          "image": {
+            "label": "Image or references",
+            "display": "input",
+            "type": "image",
+            "required": true,
+            "description": "A single source image or a list of references for pipelines that support multi-reference editing."
+          },
+          "reference_strength": {
+            "label": "Secondary reference strength",
+            "type": "float",
+            "default": 1,
+            "min": 0,
+            "max": 1,
+            "step": 0.05,
+            "hidden": true,
+            "description": "Relative influence of every reference after the first composition anchor, when supported by the selected adapter."
+          }
+        },
+        "time": [
+          0,
+          0,
+          0
+        ],
+        "memory": [
+          0,
+          0,
+          0
+        ],
+        "cache": false,
+        "operationAuthoring": {
+          "schemaVersion": 1,
+          "operation": {
+            "pipelineClass": "Ideogram46Pipeline",
+            "task": "multi_image_reference_edit",
+            "operationId": "diffusion.generate_image",
+            "nodeKey": "modules.DiffusersImage.Edit",
+            "nodeType": "pipeline",
+            "blockName": null,
+            "decomposition": "pipeline",
+            "support": "declared",
+            "ports": [
+              {
+                "name": "latents",
+                "semanticName": "latents",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "latents",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "same_loader",
+                  "members": []
+                }
+              },
+              {
+                "name": "prompt_embeds",
+                "semanticName": "prompt_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "pooled_prompt_embeds",
+                "semanticName": "pooled_prompt_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_prompt_embeds",
+                "semanticName": "negative_prompt_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_pooled_prompt_embeds",
+                "semanticName": "negative_pooled_prompt_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "masked_image_latents",
+                "semanticName": "masked_image_latents",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "latents",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "same_loader",
+                  "members": []
+                }
+              },
+              {
+                "name": "generator",
+                "semanticName": "generator",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "generator"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "prompt_2",
+                "semanticName": "prompt_2",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "text"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_prompt_2",
+                "semanticName": "negative_prompt_2",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "text"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "num_images_per_prompt",
+                "semanticName": "num_images_per_prompt",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "sigmas",
+                "semanticName": "sigmas",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "text_encoder_out_layers",
+                "semanticName": "text_encoder_out_layers",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "caption_upsample_temperature",
+                "semanticName": "caption_upsample_temperature",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "max_area",
+                "semanticName": "max_area",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "_auto_resize",
+                "semanticName": "_auto_resize",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "image_reference",
+                "semanticName": "image_reference",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "prompt_embeds_scale",
+                "semanticName": "prompt_embeds_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "pooled_prompt_embeds_scale",
+                "semanticName": "pooled_prompt_embeds_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "joint_attention_kwargs",
+                "semanticName": "joint_attention_kwargs",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "attention_kwargs",
+                "semanticName": "attention_kwargs",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "ip_adapter_image",
+                "semanticName": "ip_adapter_image",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_ip_adapter_image",
+                "semanticName": "negative_ip_adapter_image",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "ip_adapter_image_embeds",
+                "semanticName": "ip_adapter_image_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_ip_adapter_image_embeds",
+                "semanticName": "negative_ip_adapter_image_embeds",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "control_mode",
+                "semanticName": "control_mode",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "use_kv_cache",
+                "semanticName": "use_kv_cache",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "pipeline",
+                "semanticName": "pipeline",
+                "direction": "input",
+                "roles": [
+                  "pipeline"
+                ],
+                "types": [
+                  "image_diffusion_pipeline"
+                ],
+                "required": true,
+                "hidden": false,
+                "semantics": {
+                  "kind": "pipeline",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "same_loader",
+                  "members": []
+                }
+              },
+              {
+                "name": "image_contract",
+                "semanticName": "image_contract",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "opaque",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "prompt",
+                "semanticName": "prompt",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "text"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "negative_prompt",
+                "semanticName": "negative_prompt",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "text"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "width",
+                "semanticName": "width",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "height",
+                "semanticName": "height",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "seed",
+                "semanticName": "seed",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "num_inference_steps",
+                "semanticName": "num_inference_steps",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "guidance_scale",
+                "semanticName": "guidance_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "image_guidance_scale",
+                "semanticName": "image_guidance_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "use_guidance_scale_2",
+                "semanticName": "use_guidance_scale_2",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "guidance_scale_2",
+                "semanticName": "guidance_scale_2",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "pag_scale",
+                "semanticName": "pag_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "pag_adaptive_scale",
+                "semanticName": "pag_adaptive_scale",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "control_guidance_start",
+                "semanticName": "control_guidance_start",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "control_guidance_end",
+                "semanticName": "control_guidance_end",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "layers",
+                "semanticName": "layers",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "resolution",
+                "semanticName": "resolution",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "cfg_normalize",
+                "semanticName": "cfg_normalize",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "use_en_prompt",
+                "semanticName": "use_en_prompt",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "strength",
+                "semanticName": "strength",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "padding_mask_crop",
+                "semanticName": "padding_mask_crop",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "max_sequence_length",
+                "semanticName": "max_sequence_length",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "output_type",
+                "semanticName": "output_type",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "images",
+                "semanticName": "images",
+                "direction": "output",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "latents_out",
+                "semanticName": "latents_out",
+                "direction": "output",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "tensor"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "latents",
+                  "scope": "Ideogram46Pipeline",
+                  "state": null,
+                  "owner": "same_loader",
+                  "members": []
+                }
+              },
+              {
+                "name": "width_out",
+                "semanticName": "width_out",
+                "direction": "output",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "height_out",
+                "semanticName": "height_out",
+                "direction": "output",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "int"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "edit_size",
+                "semanticName": "edit_size",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "snapback",
+                "semanticName": "snapback",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_advanced",
+                "semanticName": "restoration_advanced",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_threshold",
+                "semanticName": "restoration_threshold",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_blur",
+                "semanticName": "restoration_blur",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_feather",
+                "semanticName": "restoration_feather",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_shading",
+                "semanticName": "restoration_shading",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "bool"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "restoration_mask",
+                "semanticName": "restoration_mask",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": false,
+                "hidden": false,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "image",
+                "semanticName": "image",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "image"
+                ],
+                "required": true,
+                "hidden": false,
+                "semantics": {
+                  "kind": "media",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              },
+              {
+                "name": "reference_strength",
+                "semanticName": "reference_strength",
+                "direction": "input",
+                "roles": [
+                  "value"
+                ],
+                "types": [
+                  "float"
+                ],
+                "required": false,
+                "hidden": true,
+                "semantics": {
+                  "kind": "value",
+                  "scope": null,
+                  "state": null,
+                  "owner": "none",
+                  "members": []
+                }
+              }
+            ],
+            "workflowId": null,
+            "binding": {
+              "pipelineClass": "Ideogram46Pipeline",
+              "values": {}
+            }
+          },
+          "defaults": {
+            "prompt": "Place the subjects from the reference images together in a sunlit garden, preserving their appearances.",
+            "width": 1024,
+            "height": 1024,
+            "seed": 0,
+            "num_inference_steps": 12,
+            "output_type": "pil",
+            "edit_size": "Custom",
+            "snapback": true,
+            "restoration_advanced": false,
+            "restoration_threshold": 15,
+            "restoration_blur": 8,
+            "restoration_feather": 60,
+            "restoration_shading": true
+          },
+          "retained": []
+        }
+      }
+    },
+    {
+      "id": "node-_tWGWbMTcO5qk8CfxcYeV",
+      "type": "custom",
+      "position": {
+        "x": 1050,
+        "y": 40
+      },
+      "data": {
+        "module": "modules.Image",
+        "action": "Preview",
+        "type": "custom",
+        "label": "Preview Image",
+        "category": "image",
+        "description": "Preview an image",
+        "resizable": true,
+        "skipParamsCheck": false,
+        "style": {},
+        "params": {
+          "vae": {
+            "type": "pipeline",
+            "display": "input",
+            "label": "VAE"
+          },
+          "device": {
+            "type": "string",
+            "default": "cpu:0",
+            "options": {
+              "cpu:0": {
+                "schemaVersion": 1,
+                "value": "cpu:0",
+                "label": "cpu:0",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              "cpu": {
+                "schemaVersion": 1,
+                "value": "cpu",
+                "label": "cpu",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            },
+            "runtimeOptions": "choices"
+          },
+          "image": {
+            "type": [
+              "image",
+              "latent"
+            ],
+            "display": "input",
+            "onChange": {
+              "action": "show",
+              "data": {
+                "true": [
+                  "vae",
+                  "device"
+                ],
+                "false": []
+              },
+              "condition": {
+                "type": "latent"
+              }
+            }
+          },
+          "preview": {
+            "display": "ui_image",
+            "type": "url",
+            "dataSource": "output"
+          },
+          "output": {
+            "type": "image",
+            "display": "output",
+            "label": "All images"
+          },
+          "export": {
+            "type": "str",
+            "default": "0",
+            "description": "Export the image at the given index. Leave empty to export all images."
+          },
+          "filtered": {
+            "type": "image",
+            "display": "output",
+            "label": "Selected image"
+          }
+        },
+        "time": [
+          0,
+          0,
+          0
+        ],
+        "memory": [
+          0,
+          0,
+          0
+        ],
+        "cache": false
+      }
+    },
+    {
+      "id": "node-jBXIejG_Q-YgJW7U9ytif",
+      "type": "custom",
+      "position": {
+        "x": 40,
+        "y": 580
+      },
+      "data": {
+        "module": "modules.Image",
+        "action": "Load",
+        "type": "custom",
+        "label": "Reference images (in order)",
+        "category": "image",
+        "description": "Load an image from a file",
+        "resizable": true,
+        "skipParamsCheck": false,
+        "style": {},
+        "params": {
+          "image": {
+            "label": "Image",
+            "display": "output",
+            "type": "image"
+          },
+          "label": {
+            "display": "ui_label",
+            "value": "Load Image"
+          },
+          "file": {
+            "label": false,
+            "display": "filebrowser",
+            "type": "str",
+            "onChange": "show_authored_outputs",
+            "fieldOptions": {
+              "fileTypes": [
+                "image"
+              ],
+              "multiple": true
+            }
+          },
+          "alpha_channel": {
+            "label": "Alpha Channel",
+            "type": "string",
+            "options": [
+              {
+                "schemaVersion": 1,
+                "value": "ignore",
+                "label": "ignore",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "add alpha",
+                "label": "add alpha",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              },
+              {
+                "schemaVersion": 1,
+                "value": "remove alpha",
+                "label": "remove alpha",
+                "compatibility": "compatible",
+                "availability": "installed",
+                "installationState": "installed"
+              }
+            ],
+            "default": "ignore"
+          },
+          "width": {
+            "display": "output",
+            "type": "int"
+          },
+          "height": {
+            "display": "output",
+            "type": "int"
+          },
+          "mask": {
+            "display": "output",
+            "type": "image",
+            "label": "Alpha mask"
+          },
+          "source_hash": {
+            "display": "output",
+            "type": "str",
+            "label": "Source hash"
+          },
+          "edit_mask": {
+            "display": "output",
+            "type": "image",
+            "label": "Edit mask",
+            "hidden": true
+          },
+          "structure_guide": {
+            "display": "output",
+            "type": "image",
+            "label": "Structure guide",
+            "hidden": true
+          },
+          "depth_map": {
+            "display": "output",
+            "type": "image",
+            "label": "Prepared depth",
+            "hidden": true
+          },
+          "pose_map": {
+            "display": "output",
+            "type": "image",
+            "label": "Pose drawing",
+            "hidden": true
+          },
+          "pose_joints": {
+            "display": "output",
+            "type": "collection",
+            "label": "Normalized pose joints",
+            "hidden": true
+          },
+          "regional_prompts": {
+            "display": "output",
+            "type": "collection",
+            "label": "Regional prompts and masks",
+            "hidden": true
+          },
+          "region_layout": {
+            "display": "output",
+            "type": "layout_conditioning",
+            "label": "Regional prompt boxes",
+            "hidden": true
+          },
+          "reference_images": {
+            "display": "output",
+            "type": "image",
+            "label": "Ordered references",
+            "hidden": true
+          },
+          "control_images": {
+            "display": "output",
+            "type": "image",
+            "label": "Ordered control images",
+            "hidden": true
+          },
+          "control_scales": {
+            "display": "output",
+            "type": "float",
+            "label": "Control strengths",
+            "hidden": true
+          },
+          "control_starts": {
+            "display": "output",
+            "type": "float",
+            "label": "Control sampling starts",
+            "hidden": true
+          },
+          "control_ends": {
+            "display": "output",
+            "type": "float",
+            "label": "Control sampling ends",
+            "hidden": true
+          }
+        },
+        "time": [
+          0,
+          0,
+          0
+        ],
+        "memory": [
+          0,
+          0,
+          0
+        ],
+        "cache": false
+      }
+    },
+    {
+      "id": "visual-2zARUyVg5nuYrL0E7EPmT",
+      "type": "block",
+      "position": {
+        "x": 40,
+        "y": 40
+      },
+      "width": 400,
+      "height": 420,
+      "style": {
+        "width": 400,
+        "height": 420
+      },
+      "data": {
+        "type": "block",
+        "module": "MoDiff",
+        "action": "BlockV2",
+        "label": "Model Setup",
+        "category": "User Nodes",
+        "params": {},
+        "resizable": true,
+        "blockInstanceV2": {
+          "schemaVersion": 2,
+          "instanceId": "visual-2zARUyVg5nuYrL0E7EPmT",
+          "definitionRef": {
+            "definitionId": "definition-visual-2zARUyVg5nuYrL0E7EPmT",
+            "contentHash": "block-definition-v2-c1829da4"
+          },
+          "definitionSnapshot": {
+            "schemaVersion": 2,
+            "definitionId": "definition-visual-2zARUyVg5nuYrL0E7EPmT",
+            "displayName": "Model Setup",
+            "source": {
+              "kind": "user",
+              "provider": "modiff.visual-stages.v1/setup"
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "nodeType": "custom",
+                  "data": {
+                    "module": "modules.DiffusersImage",
+                    "action": "LoadPipeline",
+                    "type": "custom",
+                    "label": "Load Models",
+                    "category": "Diffusers Image",
+                    "description": "Load a generic Diffusers image pipeline.",
+                    "resizable": true,
+                    "skipParamsCheck": false,
+                    "style": {},
+                    "params": {
+                      "pipeline": {
+                        "label": "Pipeline",
+                        "display": "output",
+                        "type": "image_diffusion_pipeline",
+                        "signal": {
+                          "direction": "output",
+                          "origin": "pipeline_class",
+                          "value": {
+                            "schemaVersion": 1,
+                            "library": "diffusers",
+                            "mediaKind": "image",
+                            "pipelineClass": "Ideogram46Pipeline",
+                            "mode": "multi_image_reference_edit",
+                            "modes": [
+                              "text_to_image",
+                              "edit_image",
+                              "multi_image_reference_edit"
+                            ],
+                            "actions": {
+                              "Generate": [
+                                "text_to_image"
+                              ],
+                              "Edit": [
+                                "edit_image",
+                                "multi_image_reference_edit"
+                              ]
+                            },
+                            "fieldParams": {
+                              "negative_prompt": {
+                                "hidden": true
+                              },
+                              "width": {
+                                "hidden": false,
+                                "min": 256,
+                                "max": 8192,
+                                "step": 16
+                              },
+                              "height": {
+                                "hidden": false,
+                                "min": 256,
+                                "max": 8192,
+                                "step": 16
+                              },
+                              "guidance_scale": {
+                                "hidden": true
+                              },
+                              "strength": {
+                                "hidden": true
+                              },
+                              "padding_mask_crop": {
+                                "hidden": true
+                              },
+                              "max_sequence_length": {
+                                "hidden": true
+                              },
+                              "reference_strength": {
+                                "hidden": true
+                              },
+                              "image_guidance_scale": {
+                                "hidden": true
+                              },
+                              "pag_scale": {
+                                "hidden": true
+                              },
+                              "pag_adaptive_scale": {
+                                "hidden": true
+                              },
+                              "conditioning_scale": {
+                                "hidden": true
+                              },
+                              "control_guidance_start": {
+                                "hidden": true
+                              },
+                              "control_guidance_end": {
+                                "hidden": true
+                              },
+                              "layers": {
+                                "hidden": true
+                              },
+                              "resolution": {
+                                "hidden": true
+                              },
+                              "cfg_normalize": {
+                                "hidden": true
+                              },
+                              "use_en_prompt": {
+                                "hidden": true
+                              },
+                              "edit_size": {
+                                "hidden": false
+                              },
+                              "snapback": {
+                                "hidden": false
+                              },
+                              "num_inference_steps": {
+                                "hidden": false,
+                                "default": 12
+                              }
+                            },
+                            "maxOutputPixels": 16777216
+                          }
+                        }
+                      },
+                      "model_id": {
+                        "label": "Model",
+                        "display": "modelselect",
+                        "type": "string",
+                        "value": {
+                          "source": "hub",
+                          "value": "ideogram-ai/Ideogram-4.6-dev"
+                        },
+                        "fieldOptions": {
+                          "noValidation": true,
+                          "sources": [
+                            "hub"
+                          ],
+                          "filter": {
+                            "hub": {
+                              "className": [
+                                "Ideogram46Pipeline"
+                              ]
+                            },
+                            "local": {
+                              "className": [
+                                "Ideogram46Pipeline"
+                              ]
+                            }
+                          },
+                          "suppressInitialFieldAction": true
+                        },
+                        "onChange": "update_pipeline_contract"
+                      },
+                      "pipeline_class": {
+                        "label": "Pipeline Class",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "Ideogram46Pipeline",
+                            "label": "Ideogram46Pipeline",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "FluxPipeline",
+                        "fieldOptions": {
+                          "noValidation": true,
+                          "suppressInitialFieldAction": true
+                        },
+                        "onChange": "update_pipeline_contract",
+                        "value": "Ideogram46Pipeline"
+                      },
+                      "mode": {
+                        "label": "Mode",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "text_to_image",
+                            "label": "text_to_image",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "edit_image",
+                            "label": "edit_image",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "multi_image_reference_edit",
+                            "label": "multi_image_reference_edit",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "text_to_image",
+                        "fieldOptions": {
+                          "noValidation": true,
+                          "suppressInitialFieldAction": true
+                        },
+                        "onChange": "update_pipeline_contract",
+                        "value": "multi_image_reference_edit"
+                      },
+                      "execution_profile_id": {
+                        "label": "Execution Profile",
+                        "type": "string",
+                        "default": "",
+                        "hidden": true,
+                        "fieldOptions": {
+                          "noValidation": true
+                        },
+                        "value": "ideogram-46-dev:direct"
+                      },
+                      "revision": {
+                        "label": "Revision",
+                        "type": "string",
+                        "default": "",
+                        "value": "3293483fef40536b15b2edbb9696ecb870432493"
+                      },
+                      "conditioning_kind": {
+                        "label": "Conditioning Kind",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "none",
+                            "label": "none",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "none",
+                        "fieldOptions": {
+                          "noValidation": true
+                        },
+                        "hidden": true,
+                        "value": "none"
+                      },
+                      "conditioning_model_id": {
+                        "label": "Conditioning Model",
+                        "display": "modelselect",
+                        "type": "string",
+                        "value": "",
+                        "fieldOptions": {
+                          "noValidation": true,
+                          "sources": [
+                            "hub"
+                          ],
+                          "filter": {
+                            "hub": {
+                              "className": []
+                            }
+                          }
+                        },
+                        "hidden": true
+                      },
+                      "conditioning_revision": {
+                        "label": "Conditioning Revision",
+                        "type": "string",
+                        "default": "",
+                        "hidden": true,
+                        "value": ""
+                      },
+                      "dtype": {
+                        "label": "DType",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "float32",
+                            "label": "float32",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "float16",
+                            "label": "float16",
+                            "compatibility": "incompatible",
+                            "availability": "unavailable",
+                            "installationState": "unavailable",
+                            "disabledReason": "float16 is not supported by the active runtime."
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "bfloat16",
+                            "label": "bfloat16",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "bfloat16",
+                        "value": "bfloat16",
+                        "runtimeOptions": "availability"
+                      },
+                      "device": {
+                        "label": "Device",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "cpu:0",
+                            "label": "cpu:0",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "cpu",
+                            "label": "cpu",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "cpu:0",
+                        "runtimeOptions": "choices"
+                      },
+                      "quantization_mode": {
+                        "label": "Quantization",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "none",
+                            "label": "none",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "none",
+                        "hidden": true,
+                        "runtimeOptions": "availability"
+                      },
+                      "quantized_components": {
+                        "label": "Quantized Components",
+                        "type": "string",
+                        "display": "select",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "transformer",
+                            "label": "transformer",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "transformer_2",
+                            "label": "transformer_2",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "text_encoder",
+                            "label": "text_encoder",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "text_encoder_2",
+                            "label": "text_encoder_2",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "vae",
+                            "label": "vae",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "fieldOptions": {
+                          "multiple": true
+                        },
+                        "default": [],
+                        "hidden": true
+                      },
+                      "execution_recipe": {
+                        "label": "Execution Recipe",
+                        "display": "input",
+                        "type": "diffusers_execution_recipe",
+                        "required": false
+                      },
+                      "prequantized_transformer": {
+                        "label": "Pre-quantized Transformer",
+                        "display": "input",
+                        "type": "any",
+                        "required": false,
+                        "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly.",
+                        "hidden": true
+                      },
+                      "image_prompt_adapter": {
+                        "label": "Image Prompt Adapter",
+                        "display": "input",
+                        "type": "diffusers_image_prompt_adapter",
+                        "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only.",
+                        "hidden": true
+                      },
+                      "control_components": {
+                        "label": "Control Components",
+                        "display": "input",
+                        "type": "diffusers_control_components",
+                        "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components.",
+                        "hidden": true
+                      },
+                      "device_map": {
+                        "label": "Device Map",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "none",
+                            "label": "none",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "cuda",
+                            "label": "cuda",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "auto",
+                            "label": "auto",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "balanced",
+                            "label": "balanced",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "balanced_low_0",
+                            "label": "balanced_low_0",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "cpu",
+                            "label": "cpu",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "default": "none"
+                      },
+                      "auto_offload": {
+                        "label": "Auto offload",
+                        "type": "bool",
+                        "default": true
+                      },
+                      "offload_mode": {
+                        "label": "Offload Mode",
+                        "type": "string",
+                        "options": [
+                          {
+                            "schemaVersion": 1,
+                            "value": "none",
+                            "label": "none",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          },
+                          {
+                            "schemaVersion": 1,
+                            "value": "model_cpu",
+                            "label": "model_cpu",
+                            "compatibility": "compatible",
+                            "availability": "installed",
+                            "installationState": "installed"
+                          }
+                        ],
+                        "value": "model_cpu",
+                        "default": "model_cpu"
+                      },
+                      "enable_vae_slicing": {
+                        "label": "VAE slicing",
+                        "type": "bool",
+                        "default": true
+                      },
+                      "enable_vae_tiling": {
+                        "label": "VAE tiling",
+                        "type": "bool",
+                        "default": true
+                      },
+                      "low_cpu_mem_usage": {
+                        "label": "Low CPU memory",
+                        "type": "bool",
+                        "default": true
+                      },
+                      "resolved_artifact": {
+                        "label": "Resolved Artifact",
+                        "display": "output",
+                        "type": "string"
+                      }
+                    },
+                    "time": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "memory": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "cache": false,
+                    "operationAuthoring": {
+                      "schemaVersion": 1,
+                      "operation": {
+                        "pipelineClass": "Ideogram46Pipeline",
+                        "task": "multi_image_reference_edit",
+                        "operationId": "diffusion.load_models",
+                        "nodeKey": "modules.DiffusersImage.LoadPipeline",
+                        "nodeType": "loader",
+                        "blockName": null,
+                        "decomposition": "loader",
+                        "support": "declared",
+                        "ports": [
+                          {
+                            "name": "pipeline",
+                            "semanticName": "pipeline",
+                            "direction": "output",
+                            "roles": [
+                              "pipeline"
+                            ],
+                            "types": [
+                              "image_diffusion_pipeline"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "pipeline",
+                              "scope": "Ideogram46Pipeline",
+                              "state": null,
+                              "owner": "same_loader",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "model_id",
+                            "semanticName": "model_id",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "pipeline_class",
+                            "semanticName": "pipeline_class",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "mode",
+                            "semanticName": "mode",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "execution_profile_id",
+                            "semanticName": "execution_profile_id",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "revision",
+                            "semanticName": "revision",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "conditioning_kind",
+                            "semanticName": "conditioning_kind",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "conditioning_model_id",
+                            "semanticName": "conditioning_model_id",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "conditioning_revision",
+                            "semanticName": "conditioning_revision",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "dtype",
+                            "semanticName": "dtype",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "device",
+                            "semanticName": "device",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "quantization_mode",
+                            "semanticName": "quantization_mode",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "quantized_components",
+                            "semanticName": "quantized_components",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "execution_recipe",
+                            "semanticName": "execution_recipe",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "diffusers_execution_recipe"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "opaque",
+                              "scope": "Ideogram46Pipeline",
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "prequantized_transformer",
+                            "semanticName": "prequantized_transformer",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "any"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "opaque",
+                              "scope": "Ideogram46Pipeline",
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "image_prompt_adapter",
+                            "semanticName": "image_prompt_adapter",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "diffusers_image_prompt_adapter"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "opaque",
+                              "scope": "Ideogram46Pipeline",
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "control_components",
+                            "semanticName": "control_components",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "diffusers_control_components"
+                            ],
+                            "required": false,
+                            "hidden": true,
+                            "semantics": {
+                              "kind": "opaque",
+                              "scope": "Ideogram46Pipeline",
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "device_map",
+                            "semanticName": "device_map",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "auto_offload",
+                            "semanticName": "auto_offload",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "bool"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "offload_mode",
+                            "semanticName": "offload_mode",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "enable_vae_slicing",
+                            "semanticName": "enable_vae_slicing",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "bool"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "enable_vae_tiling",
+                            "semanticName": "enable_vae_tiling",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "bool"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "low_cpu_mem_usage",
+                            "semanticName": "low_cpu_mem_usage",
+                            "direction": "input",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "bool"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          },
+                          {
+                            "name": "resolved_artifact",
+                            "semanticName": "resolved_artifact",
+                            "direction": "output",
+                            "roles": [
+                              "value"
+                            ],
+                            "types": [
+                              "string"
+                            ],
+                            "required": false,
+                            "hidden": false,
+                            "semantics": {
+                              "kind": "value",
+                              "scope": null,
+                              "state": null,
+                              "owner": "none",
+                              "members": []
+                            }
+                          }
+                        ],
+                        "workflowId": null,
+                        "binding": {
+                          "pipelineClass": "Ideogram46Pipeline",
+                          "values": {
+                            "pipeline_class": "Ideogram46Pipeline",
+                            "mode": "multi_image_reference_edit"
+                          }
+                        }
+                      },
+                      "defaults": {
+                        "model_id": {
+                          "source": "hub",
+                          "value": "ideogram-ai/Ideogram-4.6-dev"
+                        },
+                        "pipeline_class": "Ideogram46Pipeline",
+                        "mode": "multi_image_reference_edit",
+                        "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+                        "dtype": "bfloat16",
+                        "device": "cpu:0",
+                        "device_map": "none",
+                        "auto_offload": true,
+                        "offload_mode": "model_cpu",
+                        "enable_vae_slicing": true,
+                        "enable_vae_tiling": true,
+                        "low_cpu_mem_usage": true
+                      },
+                      "retained": []
+                    },
+                    "visualStageSourceIndex": 0
+                  }
+                }
+              ],
+              "edges": [],
+              "graphHash": "block-graph-v2-ddc62c48"
+            },
+            "boundary": {
+              "mode": "explicit",
+              "inputs": [
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:execution_recipe",
+                  "label": "Execution Recipe",
+                  "valueType": "diffusers_execution_recipe",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "execution_recipe"
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
+                  "label": "Pipeline",
+                  "valueType": "image_diffusion_pipeline",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "pipeline"
+                  }
+                },
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:resolved_artifact",
+                  "label": "Resolved Artifact",
+                  "valueType": "string",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "resolved_artifact"
+                  }
+                }
+              ]
+            },
+            "controls": [
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:model_id",
+                "label": "Model",
+                "valueType": "string",
+                "order": 0,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "model_id"
+                },
+                "defaultValue": {
+                  "source": "hub",
+                  "value": "ideogram-ai/Ideogram-4.6-dev"
+                },
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline_class",
+                "label": "Pipeline Class",
+                "valueType": "string",
+                "order": 1,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "pipeline_class"
+                },
+                "defaultValue": "Ideogram46Pipeline",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:mode",
+                "label": "Mode",
+                "valueType": "string",
+                "order": 2,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "mode"
+                },
+                "defaultValue": "multi_image_reference_edit",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:revision",
+                "label": "Revision",
+                "valueType": "string",
+                "order": 3,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "revision"
+                },
+                "defaultValue": "3293483fef40536b15b2edbb9696ecb870432493",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:dtype",
+                "label": "DType",
+                "valueType": "string",
+                "order": 4,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "dtype"
+                },
+                "defaultValue": "bfloat16",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device",
+                "label": "Device",
+                "valueType": "string",
+                "order": 5,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "device"
+                },
+                "defaultValue": "cpu:0",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device_map",
+                "label": "Device Map",
+                "valueType": "string",
+                "order": 6,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "device_map"
+                },
+                "defaultValue": "none",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:auto_offload",
+                "label": "Auto offload",
+                "valueType": "bool",
+                "order": 7,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "auto_offload"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:offload_mode",
+                "label": "Offload Mode",
+                "valueType": "string",
+                "order": 8,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "offload_mode"
+                },
+                "defaultValue": "model_cpu",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_slicing",
+                "label": "VAE slicing",
+                "valueType": "bool",
+                "order": 9,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "enable_vae_slicing"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_tiling",
+                "label": "VAE tiling",
+                "valueType": "bool",
+                "order": 10,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "enable_vae_tiling"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:low_cpu_mem_usage",
+                "label": "Low CPU memory",
+                "valueType": "bool",
+                "order": 11,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "low_cpu_mem_usage"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              }
+            ],
+            "previews": [],
+            "ownership": {
+              "kind": "user",
+              "definitionMutable": true
+            },
+            "contentHash": "block-definition-v2-c1829da4"
+          },
+          "effectiveGraph": {
+            "nodes": [
+              {
+                "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                "nodeType": "custom",
+                "data": {
+                  "module": "modules.DiffusersImage",
+                  "action": "LoadPipeline",
+                  "type": "custom",
+                  "label": "Load Models",
+                  "category": "Diffusers Image",
+                  "description": "Load a generic Diffusers image pipeline.",
+                  "resizable": true,
+                  "skipParamsCheck": false,
+                  "style": {},
+                  "params": {
+                    "pipeline": {
+                      "label": "Pipeline",
+                      "display": "output",
+                      "type": "image_diffusion_pipeline",
+                      "signal": {
+                        "direction": "output",
+                        "origin": "pipeline_class",
+                        "value": {
+                          "schemaVersion": 1,
+                          "library": "diffusers",
+                          "mediaKind": "image",
+                          "pipelineClass": "Ideogram46Pipeline",
+                          "mode": "multi_image_reference_edit",
+                          "modes": [
+                            "text_to_image",
+                            "edit_image",
+                            "multi_image_reference_edit"
+                          ],
+                          "actions": {
+                            "Generate": [
+                              "text_to_image"
+                            ],
+                            "Edit": [
+                              "edit_image",
+                              "multi_image_reference_edit"
+                            ]
+                          },
+                          "fieldParams": {
+                            "negative_prompt": {
+                              "hidden": true
+                            },
+                            "width": {
+                              "hidden": false,
+                              "min": 256,
+                              "max": 8192,
+                              "step": 16
+                            },
+                            "height": {
+                              "hidden": false,
+                              "min": 256,
+                              "max": 8192,
+                              "step": 16
+                            },
+                            "guidance_scale": {
+                              "hidden": true
+                            },
+                            "strength": {
+                              "hidden": true
+                            },
+                            "padding_mask_crop": {
+                              "hidden": true
+                            },
+                            "max_sequence_length": {
+                              "hidden": true
+                            },
+                            "reference_strength": {
+                              "hidden": true
+                            },
+                            "image_guidance_scale": {
+                              "hidden": true
+                            },
+                            "pag_scale": {
+                              "hidden": true
+                            },
+                            "pag_adaptive_scale": {
+                              "hidden": true
+                            },
+                            "conditioning_scale": {
+                              "hidden": true
+                            },
+                            "control_guidance_start": {
+                              "hidden": true
+                            },
+                            "control_guidance_end": {
+                              "hidden": true
+                            },
+                            "layers": {
+                              "hidden": true
+                            },
+                            "resolution": {
+                              "hidden": true
+                            },
+                            "cfg_normalize": {
+                              "hidden": true
+                            },
+                            "use_en_prompt": {
+                              "hidden": true
+                            },
+                            "edit_size": {
+                              "hidden": false
+                            },
+                            "snapback": {
+                              "hidden": false
+                            },
+                            "num_inference_steps": {
+                              "hidden": false,
+                              "default": 12
+                            }
+                          },
+                          "maxOutputPixels": 16777216
+                        }
+                      }
+                    },
+                    "model_id": {
+                      "label": "Model",
+                      "display": "modelselect",
+                      "type": "string",
+                      "value": {
+                        "source": "hub",
+                        "value": "ideogram-ai/Ideogram-4.6-dev"
+                      },
+                      "fieldOptions": {
+                        "noValidation": true,
+                        "sources": [
+                          "hub"
+                        ],
+                        "filter": {
+                          "hub": {
+                            "className": [
+                              "Ideogram46Pipeline"
+                            ]
+                          },
+                          "local": {
+                            "className": [
+                              "Ideogram46Pipeline"
+                            ]
+                          }
+                        },
+                        "suppressInitialFieldAction": true
+                      },
+                      "onChange": "update_pipeline_contract"
+                    },
+                    "pipeline_class": {
+                      "label": "Pipeline Class",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "Ideogram46Pipeline",
+                          "label": "Ideogram46Pipeline",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "FluxPipeline",
+                      "fieldOptions": {
+                        "noValidation": true,
+                        "suppressInitialFieldAction": true
+                      },
+                      "onChange": "update_pipeline_contract",
+                      "value": "Ideogram46Pipeline"
+                    },
+                    "mode": {
+                      "label": "Mode",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "text_to_image",
+                          "label": "text_to_image",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "edit_image",
+                          "label": "edit_image",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "multi_image_reference_edit",
+                          "label": "multi_image_reference_edit",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "text_to_image",
+                      "fieldOptions": {
+                        "noValidation": true,
+                        "suppressInitialFieldAction": true
+                      },
+                      "onChange": "update_pipeline_contract",
+                      "value": "multi_image_reference_edit"
+                    },
+                    "execution_profile_id": {
+                      "label": "Execution Profile",
+                      "type": "string",
+                      "default": "",
+                      "hidden": true,
+                      "fieldOptions": {
+                        "noValidation": true
+                      },
+                      "value": "ideogram-46-dev:direct"
+                    },
+                    "revision": {
+                      "label": "Revision",
+                      "type": "string",
+                      "default": "",
+                      "value": "3293483fef40536b15b2edbb9696ecb870432493"
+                    },
+                    "conditioning_kind": {
+                      "label": "Conditioning Kind",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "none",
+                          "label": "none",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "none",
+                      "fieldOptions": {
+                        "noValidation": true
+                      },
+                      "hidden": true,
+                      "value": "none"
+                    },
+                    "conditioning_model_id": {
+                      "label": "Conditioning Model",
+                      "display": "modelselect",
+                      "type": "string",
+                      "value": "",
+                      "fieldOptions": {
+                        "noValidation": true,
+                        "sources": [
+                          "hub"
+                        ],
+                        "filter": {
+                          "hub": {
+                            "className": []
+                          }
+                        }
+                      },
+                      "hidden": true
+                    },
+                    "conditioning_revision": {
+                      "label": "Conditioning Revision",
+                      "type": "string",
+                      "default": "",
+                      "hidden": true,
+                      "value": ""
+                    },
+                    "dtype": {
+                      "label": "DType",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "float32",
+                          "label": "float32",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "float16",
+                          "label": "float16",
+                          "compatibility": "incompatible",
+                          "availability": "unavailable",
+                          "installationState": "unavailable",
+                          "disabledReason": "float16 is not supported by the active runtime."
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "bfloat16",
+                          "label": "bfloat16",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "bfloat16",
+                      "value": "bfloat16",
+                      "runtimeOptions": "availability"
+                    },
+                    "device": {
+                      "label": "Device",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "cpu:0",
+                          "label": "cpu:0",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "cpu",
+                          "label": "cpu",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "cpu:0",
+                      "runtimeOptions": "choices"
+                    },
+                    "quantization_mode": {
+                      "label": "Quantization",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "none",
+                          "label": "none",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "none",
+                      "hidden": true,
+                      "runtimeOptions": "availability"
+                    },
+                    "quantized_components": {
+                      "label": "Quantized Components",
+                      "type": "string",
+                      "display": "select",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "transformer",
+                          "label": "transformer",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "transformer_2",
+                          "label": "transformer_2",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "text_encoder",
+                          "label": "text_encoder",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "text_encoder_2",
+                          "label": "text_encoder_2",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "vae",
+                          "label": "vae",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "fieldOptions": {
+                        "multiple": true
+                      },
+                      "default": [],
+                      "hidden": true
+                    },
+                    "execution_recipe": {
+                      "label": "Execution Recipe",
+                      "display": "input",
+                      "type": "diffusers_execution_recipe",
+                      "required": false
+                    },
+                    "prequantized_transformer": {
+                      "label": "Pre-quantized Transformer",
+                      "display": "input",
+                      "type": "any",
+                      "required": false,
+                      "description": "Optional reviewed single-file transformer component for exact base-pipeline assembly.",
+                      "hidden": true
+                    },
+                    "image_prompt_adapter": {
+                      "label": "Image Prompt Adapter",
+                      "display": "input",
+                      "type": "diffusers_image_prompt_adapter",
+                      "description": "Optional pinned configuration. Attach to this loader before offload; supported FLUX.1 pipelines only.",
+                      "hidden": true
+                    },
+                    "control_components": {
+                      "label": "Control Components",
+                      "display": "input",
+                      "type": "diffusers_control_components",
+                      "description": "Optional exact configurations replace the single conditioning-model selection. Loaded as independently owned upstream ControlNet components.",
+                      "hidden": true
+                    },
+                    "device_map": {
+                      "label": "Device Map",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "none",
+                          "label": "none",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "cuda",
+                          "label": "cuda",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "auto",
+                          "label": "auto",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "balanced",
+                          "label": "balanced",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "balanced_low_0",
+                          "label": "balanced_low_0",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "cpu",
+                          "label": "cpu",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "default": "none"
+                    },
+                    "auto_offload": {
+                      "label": "Auto offload",
+                      "type": "bool",
+                      "default": true
+                    },
+                    "offload_mode": {
+                      "label": "Offload Mode",
+                      "type": "string",
+                      "options": [
+                        {
+                          "schemaVersion": 1,
+                          "value": "none",
+                          "label": "none",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        },
+                        {
+                          "schemaVersion": 1,
+                          "value": "model_cpu",
+                          "label": "model_cpu",
+                          "compatibility": "compatible",
+                          "availability": "installed",
+                          "installationState": "installed"
+                        }
+                      ],
+                      "value": "model_cpu",
+                      "default": "model_cpu"
+                    },
+                    "enable_vae_slicing": {
+                      "label": "VAE slicing",
+                      "type": "bool",
+                      "default": true
+                    },
+                    "enable_vae_tiling": {
+                      "label": "VAE tiling",
+                      "type": "bool",
+                      "default": true
+                    },
+                    "low_cpu_mem_usage": {
+                      "label": "Low CPU memory",
+                      "type": "bool",
+                      "default": true
+                    },
+                    "resolved_artifact": {
+                      "label": "Resolved Artifact",
+                      "display": "output",
+                      "type": "string"
+                    }
+                  },
+                  "time": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "memory": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "cache": false,
+                  "operationAuthoring": {
+                    "schemaVersion": 1,
+                    "operation": {
+                      "pipelineClass": "Ideogram46Pipeline",
+                      "task": "multi_image_reference_edit",
+                      "operationId": "diffusion.load_models",
+                      "nodeKey": "modules.DiffusersImage.LoadPipeline",
+                      "nodeType": "loader",
+                      "blockName": null,
+                      "decomposition": "loader",
+                      "support": "declared",
+                      "ports": [
+                        {
+                          "name": "pipeline",
+                          "semanticName": "pipeline",
+                          "direction": "output",
+                          "roles": [
+                            "pipeline"
+                          ],
+                          "types": [
+                            "image_diffusion_pipeline"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "pipeline",
+                            "scope": "Ideogram46Pipeline",
+                            "state": null,
+                            "owner": "same_loader",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "model_id",
+                          "semanticName": "model_id",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "pipeline_class",
+                          "semanticName": "pipeline_class",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "mode",
+                          "semanticName": "mode",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "execution_profile_id",
+                          "semanticName": "execution_profile_id",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "revision",
+                          "semanticName": "revision",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "conditioning_kind",
+                          "semanticName": "conditioning_kind",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "conditioning_model_id",
+                          "semanticName": "conditioning_model_id",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "conditioning_revision",
+                          "semanticName": "conditioning_revision",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "dtype",
+                          "semanticName": "dtype",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "device",
+                          "semanticName": "device",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "quantization_mode",
+                          "semanticName": "quantization_mode",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "quantized_components",
+                          "semanticName": "quantized_components",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "execution_recipe",
+                          "semanticName": "execution_recipe",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "diffusers_execution_recipe"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "opaque",
+                            "scope": "Ideogram46Pipeline",
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "prequantized_transformer",
+                          "semanticName": "prequantized_transformer",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "any"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "opaque",
+                            "scope": "Ideogram46Pipeline",
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "image_prompt_adapter",
+                          "semanticName": "image_prompt_adapter",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "diffusers_image_prompt_adapter"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "opaque",
+                            "scope": "Ideogram46Pipeline",
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "control_components",
+                          "semanticName": "control_components",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "diffusers_control_components"
+                          ],
+                          "required": false,
+                          "hidden": true,
+                          "semantics": {
+                            "kind": "opaque",
+                            "scope": "Ideogram46Pipeline",
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "device_map",
+                          "semanticName": "device_map",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "auto_offload",
+                          "semanticName": "auto_offload",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "bool"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "offload_mode",
+                          "semanticName": "offload_mode",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "enable_vae_slicing",
+                          "semanticName": "enable_vae_slicing",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "bool"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "enable_vae_tiling",
+                          "semanticName": "enable_vae_tiling",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "bool"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "low_cpu_mem_usage",
+                          "semanticName": "low_cpu_mem_usage",
+                          "direction": "input",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "bool"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        },
+                        {
+                          "name": "resolved_artifact",
+                          "semanticName": "resolved_artifact",
+                          "direction": "output",
+                          "roles": [
+                            "value"
+                          ],
+                          "types": [
+                            "string"
+                          ],
+                          "required": false,
+                          "hidden": false,
+                          "semantics": {
+                            "kind": "value",
+                            "scope": null,
+                            "state": null,
+                            "owner": "none",
+                            "members": []
+                          }
+                        }
+                      ],
+                      "workflowId": null,
+                      "binding": {
+                        "pipelineClass": "Ideogram46Pipeline",
+                        "values": {
+                          "pipeline_class": "Ideogram46Pipeline",
+                          "mode": "multi_image_reference_edit"
+                        }
+                      }
+                    },
+                    "defaults": {
+                      "model_id": {
+                        "source": "hub",
+                        "value": "ideogram-ai/Ideogram-4.6-dev"
+                      },
+                      "pipeline_class": "Ideogram46Pipeline",
+                      "mode": "multi_image_reference_edit",
+                      "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+                      "dtype": "bfloat16",
+                      "device": "cpu:0",
+                      "device_map": "none",
+                      "auto_offload": true,
+                      "offload_mode": "model_cpu",
+                      "enable_vae_slicing": true,
+                      "enable_vae_tiling": true,
+                      "low_cpu_mem_usage": true
+                    },
+                    "retained": []
+                  },
+                  "visualStageSourceIndex": 0
+                }
+              }
+            ],
+            "edges": [],
+            "graphHash": "block-graph-v2-ddc62c48"
+          },
+          "effectiveInterface": {
+            "boundary": {
+              "mode": "explicit",
+              "inputs": [
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:execution_recipe",
+                  "label": "Execution Recipe",
+                  "valueType": "diffusers_execution_recipe",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "execution_recipe"
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
+                  "label": "Pipeline",
+                  "valueType": "image_diffusion_pipeline",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "pipeline"
+                  }
+                },
+                {
+                  "portId": "stage-node-TgSM21O0jFAq2DL9JKIz_:resolved_artifact",
+                  "label": "Resolved Artifact",
+                  "valueType": "string",
+                  "required": false,
+                  "binding": {
+                    "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                    "fieldOrPortId": "resolved_artifact"
+                  }
+                }
+              ]
+            },
+            "controls": [
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:model_id",
+                "label": "Model",
+                "valueType": "string",
+                "order": 0,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "model_id"
+                },
+                "defaultValue": {
+                  "source": "hub",
+                  "value": "ideogram-ai/Ideogram-4.6-dev"
+                },
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline_class",
+                "label": "Pipeline Class",
+                "valueType": "string",
+                "order": 1,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "pipeline_class"
+                },
+                "defaultValue": "Ideogram46Pipeline",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:mode",
+                "label": "Mode",
+                "valueType": "string",
+                "order": 2,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "mode"
+                },
+                "defaultValue": "multi_image_reference_edit",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:revision",
+                "label": "Revision",
+                "valueType": "string",
+                "order": 3,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "revision"
+                },
+                "defaultValue": "3293483fef40536b15b2edbb9696ecb870432493",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:dtype",
+                "label": "DType",
+                "valueType": "string",
+                "order": 4,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "dtype"
+                },
+                "defaultValue": "bfloat16",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device",
+                "label": "Device",
+                "valueType": "string",
+                "order": 5,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "device"
+                },
+                "defaultValue": "cpu:0",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:device_map",
+                "label": "Device Map",
+                "valueType": "string",
+                "order": 6,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "device_map"
+                },
+                "defaultValue": "none",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:auto_offload",
+                "label": "Auto offload",
+                "valueType": "bool",
+                "order": 7,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "auto_offload"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:offload_mode",
+                "label": "Offload Mode",
+                "valueType": "string",
+                "order": 8,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "offload_mode"
+                },
+                "defaultValue": "model_cpu",
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_slicing",
+                "label": "VAE slicing",
+                "valueType": "bool",
+                "order": 9,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "enable_vae_slicing"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:enable_vae_tiling",
+                "label": "VAE tiling",
+                "valueType": "bool",
+                "order": 10,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "enable_vae_tiling"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              },
+              {
+                "controlId": "stage-node-TgSM21O0jFAq2DL9JKIz_:low_cpu_mem_usage",
+                "label": "Low CPU memory",
+                "valueType": "bool",
+                "order": 11,
+                "binding": {
+                  "nodeId": "stage-node-TgSM21O0jFAq2DL9JKIz_",
+                  "fieldId": "low_cpu_mem_usage"
+                },
+                "defaultValue": true,
+                "group": "Load Models"
+              }
+            ],
+            "baseInterfaceHash": "block-interface-v2-b36e7912",
+            "effectiveInterfaceHash": "block-interface-v2-b36e7912"
+          },
+          "values": {},
+          "customization": {
+            "state": "unchanged",
+            "baseGraphHash": "block-graph-v2-ddc62c48",
+            "effectiveGraphHash": "block-graph-v2-ddc62c48"
+          },
+          "presentation": {
+            "expanded": false,
+            "position": {
+              "x": 40,
+              "y": 40
+            },
+            "size": {
+              "width": 400,
+              "height": 420
+            },
+            "internalLayout": {
+              "stage-node-TgSM21O0jFAq2DL9JKIz_": {
+                "x": 28,
+                "y": 110,
+                "width": 360,
+                "height": 460
+              }
+            }
+          },
+          "previewStates": [],
+          "authorities": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "visual-2zARUyVg5nuYrL0E7EPmT",
+      "sourceHandle": "stage-node-TgSM21O0jFAq2DL9JKIz_:pipeline",
+      "target": "node-4nFXqmrTXo7Gel-87c5fc",
+      "targetHandle": "pipeline",
+      "id": "edge-q_mjvCwWOYmrcrjC6CvlS",
+      "type": "default"
+    },
+    {
+      "id": "preview-image",
+      "source": "node-4nFXqmrTXo7Gel-87c5fc",
+      "sourceHandle": "images",
+      "target": "node-_tWGWbMTcO5qk8CfxcYeV",
+      "targetHandle": "image",
+      "type": "default"
+    },
+    {
+      "id": "source-image",
+      "source": "node-jBXIejG_Q-YgJW7U9ytif",
+      "sourceHandle": "image",
+      "target": "node-4nFXqmrTXo7Gel-87c5fc",
+      "targetHandle": "image",
+      "type": "default"
+    }
+  ]
+}

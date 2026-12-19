@@ -18,6 +18,7 @@ from modules.Audio.main import (
     Join,
     Load,
     MatchLoudness,
+    MixLayer,
     ProcessAudio,
     TrimPad,
     _atempo_factors,
@@ -38,6 +39,42 @@ def _audio(*, frames=16000, sample_rate=16000, channels=1):
 
 
 class BuiltinAudioOperationTests(unittest.TestCase):
+    def test_mix_layer_places_stereo_over_mono_at_requested_gain_without_mutating_either_track(self):
+        main = _audio(frames=8000, sample_rate=8000)
+        main["samples"][:] = 0.125
+        layer = _audio(frames=6000, sample_rate=8000, channels=2)
+        layer["samples"][:] = [0.25, -0.5]
+        output = MixLayer().execute(main=main, layer=layer, level_db=20*np.log10(0.5), start_seconds=0.5)["output"]
+        self.assertEqual((output["samples"].shape, output["channels"], output["sample_rate"]), ((8000, 2), 2, 8000))
+        np.testing.assert_allclose(output["samples"][:4000], 0.125)
+        np.testing.assert_allclose(output["samples"][4000:, 0], 0.25)
+        np.testing.assert_allclose(output["samples"][4000:, 1], -0.125)
+        np.testing.assert_array_equal(main["samples"], 0.125)
+        np.testing.assert_array_equal(layer["samples"][:, 1], -0.5)
+
+    def test_mix_layer_resamples_the_layer_and_prevents_clipping_on_a_shared_timeline(self):
+        main = _audio(frames=16000, sample_rate=16000, channels=2)
+        main["samples"][:] = 0.75
+        layer = _audio(frames=4000, sample_rate=8000)
+        layer["samples"][:] = 0.75
+        result = MixLayer().execute(main=main, layer=layer)["output"]
+        self.assertEqual(result["duration_seconds"], 1)
+        samples = result["samples"]
+        self.assertAlmostEqual(float(np.max(np.abs(samples))), 1)
+        # Average a run of samples to include both phases of the polyphase resampler.
+        self.assertAlmostEqual(float(samples[4000:4100, 0].mean() / samples[12000, 0]), 2, places=4)
+        np.testing.assert_equal(samples[:, 0], samples[:, 1])
+
+    def test_mix_layer_rejects_bad_level_timing_channel_layout_and_missing_inputs(self):
+        main, layer = _audio(), _audio()
+        for options in ({"start_seconds": 1}, {"start_seconds": -1}, {"level_db": float("nan")}, {"level_db": 25}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                MixLayer().execute(main=main, layer=layer, **options)
+        with self.assertRaisesRegex(ValueError, "both a main track"):
+            MixLayer().execute(main=main)
+        with self.assertRaisesRegex(ValueError, "channel layouts"):
+            MixLayer().execute(main=_audio(channels=2), layer=_audio(channels=6))
+
     def test_config_exposes_the_audio_export_directory(self):
         self.assertIn("audio", CONFIG.paths)
         self.assertTrue(Path(CONFIG.paths["audio"]).is_dir())

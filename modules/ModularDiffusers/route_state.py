@@ -41,6 +41,7 @@ ROUTE_RESERVED_PIPELINE_INPUTS = frozenset(
         "generator",
         "processed_mask_image",
         "mask_overlay_kwargs",
+        "qwen_inpaint_compatibility_state",
         "mask",
     }
 )
@@ -233,17 +234,19 @@ class _PipelineInstanceToken:
         "_repo_id",
         "_repo_source",
         "_revision",
+        "_workflow_config",
         "_sealed",
         "__weakref__",
     )
 
-    def __init__(self, seal, *, model_type, repo_id, repo_source, revision):
+    def __init__(self, seal, *, model_type, repo_id, repo_source, revision, workflow_config):
         if seal is not _ISSUER_SEAL:
             raise TypeError("Pipeline instance tokens are issued only by ModelsLoader.")
         object.__setattr__(self, "_model_type", model_type)
         object.__setattr__(self, "_repo_id", repo_id)
         object.__setattr__(self, "_repo_source", repo_source)
         object.__setattr__(self, "_revision", revision)
+        object.__setattr__(self, "_workflow_config", workflow_config)
         object.__setattr__(self, "_sealed", True)
 
     def __setattr__(self, _name, _value):
@@ -404,6 +407,7 @@ class _QwenRoutePayload(_SealedRoutePayload):
         "_paired_latents_ref",
         "_paired_control_latents_ref",
         "_standalone_controlnet_binding",
+        "_inpaint_compatibility_state",
     )
 
     def __init__(
@@ -416,6 +420,7 @@ class _QwenRoutePayload(_SealedRoutePayload):
         paired_latents_ref,
         paired_control_latents_ref=None,
         standalone_controlnet_binding=None,
+        inpaint_compatibility_state=None,
     ):
         object.__setattr__(self, "_generator_snapshot", generator_snapshot)
         object.__setattr__(self, "_processed_mask_image", processed_mask_image)
@@ -424,6 +429,7 @@ class _QwenRoutePayload(_SealedRoutePayload):
         object.__setattr__(self, "_paired_latents_ref", paired_latents_ref)
         object.__setattr__(self, "_paired_control_latents_ref", paired_control_latents_ref)
         object.__setattr__(self, "_standalone_controlnet_binding", standalone_controlnet_binding)
+        object.__setattr__(self, "_inpaint_compatibility_state", inpaint_compatibility_state)
         object.__setattr__(self, "_sealed", True)
 
 
@@ -1093,7 +1099,36 @@ def _component_id_inventory(component):
     return tuple(sorted(values))
 
 
-def issue_pipeline_instance_token(*, model_type, repo_id, repo_source, revision):
+def _reviewed_workflow_config(model_type, model_index):
+    """Carry reviewed checkpoint settings into stages rebuilt with block.init_pipeline()."""
+    if model_type == "Cosmos3DistilledModularPipeline":
+        # The two pinned four-step checkpoints share this exact schedule. Keep a
+        # frozen copy for the SDK's timestep block without forwarding arbitrary index fields.
+        sigmas = model_index.get("distilled_sigmas") if isinstance(model_index, Mapping) else None
+        if (
+            type(sigmas) is not list
+            or model_index.get("is_distilled") is not True
+            or sigmas != [1.0, 0.9375, 0.8333333333333334, 0.625]
+            or any(type(value) is not float for value in sigmas)
+        ):
+            raise ValueError("Cosmos 3 Distilled requires the reviewed four-step distilled_sigmas schedule.")
+        return (("distilled_sigmas", tuple(sigmas)),)
+    if model_type != "MiniMaxH3ImageModularPipeline" or model_index is None:
+        return ()
+    if not isinstance(model_index, Mapping):
+        raise ValueError("The reviewed H3 Image model index must be a mapping.")
+    values = []
+    for prefix, default_max in (("reference", 2048), ("vision", 1024)):
+        low, high = (prefix + suffix for suffix in ("_min_short_edge", "_max_short_edge"))
+        minimum = model_index.get(low, 1024)
+        maximum = model_index.get(high, default_max)
+        if type(minimum) is not int or type(maximum) is not int or not 32 <= minimum <= maximum <= 2048:
+            raise ValueError("H3 Image reference geometry falls outside its reviewed range.")
+        values.extend((name, model_index[name]) for name in (low, high) if name in model_index)
+    return tuple(values)
+
+
+def issue_pipeline_instance_token(*, model_type, repo_id, repo_source, revision, model_index=None):
     """Mint the identity token for one successful ModelsLoader execution."""
 
     if not isinstance(model_type, str) or not model_type:
@@ -1110,6 +1145,7 @@ def issue_pipeline_instance_token(*, model_type, repo_id, repo_source, revision)
         repo_id=repo_id,
         repo_source=repo_source,
         revision=revision,
+        workflow_config=_reviewed_workflow_config(model_type, model_index),
     )
     with _REGISTRY_LOCK:
         _ISSUED_BINDINGS.add(token)
@@ -1314,7 +1350,10 @@ def validate_route_field_contract(kwargs, node_config):
 def _route_reserved_inputs(*, model_type, action):
     contract = route_contract_for_model_type(model_type)
     if contract != _SDXL_ROUTE_CONTRACT:
-        return ROUTE_RESERVED_PIPELINE_INPUTS, ROUTE_RESERVED_PIPELINE_INPUTS
+        reserved = ROUTE_RESERVED_PIPELINE_INPUTS
+        if action in {"denoise", "decoder"}:
+            reserved = reserved | {"inpaint_compatibility"}
+        return reserved, reserved
     common = frozenset({"generator", "processed_mask_image", "mask_overlay_kwargs"})
     if action == "denoise":
         return common | {"crops_coords"}, common | {"crops_coords", "mask", "masked_image_latents"}
@@ -1738,7 +1777,7 @@ def _wan_clip_resize_dimensions(height, width, *, workflow):
     )
 
 
-def _wan_last_image_intermediate_dimensions(last_image, *, height, width, stage):
+def _wan_last_frame_output_size(last_image, *, height, width, stage):
     if last_image is None:
         return None
     resize_ratio = max(width / last_image.width, height / last_image.height)
@@ -1749,7 +1788,7 @@ def _wan_last_image_intermediate_dimensions(last_image, *, height, width, stage)
         resized_width,
         label=f"FLF {stage} last-image intermediate",
     )
-    return resized_height, resized_width
+    return width, height
 
 
 def wan_area_budget_dimensions(image, height, width):
@@ -1781,7 +1820,7 @@ def preflight_wan_image_encoder_inputs(*, image, last_image, height, width):
         first_width,
         workflow=workflow,
     )
-    last_intermediate = _wan_last_image_intermediate_dimensions(
+    last_size = _wan_last_frame_output_size(
         last_image,
         height=first_height,
         width=first_width,
@@ -1795,7 +1834,7 @@ def preflight_wan_image_encoder_inputs(*, image, last_image, height, width):
         first_width,
         clip_height,
         clip_width,
-        last_intermediate,
+        last_size,
     )
 
 
@@ -2384,8 +2423,8 @@ def _sdxl_ip_adapter_parameter_seal(modules):
     return tuple(values)
 
 
-def sdxl_ip_adapter_unet_contract(unet, *, scale):
-    """Seal one loaded adapter projection plus its exact attention processors."""
+def _sdxl_ip_adapter_layers(unet, *, scale):
+    """Resolve only the reviewed projection and its exact attention processors."""
 
     if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(float(scale)):
         raise ValueError("SDXL IP-Adapter scale must be a finite number.")
@@ -2423,11 +2462,27 @@ def sdxl_ip_adapter_unet_contract(unet, *, scale):
     config = getattr(unet, "config", None)
     if getattr(config, "encoder_hid_dim_type", None) != "ip_image_proj":
         raise ValueError("The resident SDXL UNet does not advertise the reviewed IP image projection contract.")
+    return projection, layers[0], adapter_processors, tuple(processor_seal)
+
+
+def place_new_sdxl_ip_adapter_layers(unet, *, scale, device):
+    """Group hooks own the original UNet weights, not later adapter additions."""
+    from modiff.diffusers_offload import _is_group_offloaded
+
+    if _is_group_offloaded(unet):
+        _, layer, processors, _ = _sdxl_ip_adapter_layers(unet, scale=scale)
+        for component in (layer, *processors):
+            component.to(device=device)
+
+
+def sdxl_ip_adapter_unet_contract(unet, *, scale):
+    """Seal one loaded adapter projection plus its exact attention processors."""
+    projection, layer, processors, processor_seal = _sdxl_ip_adapter_layers(unet, scale=scale)
     return (
         id(projection),
-        id(layers[0]),
-        tuple(processor_seal),
-        _sdxl_ip_adapter_parameter_seal([layers[0], *adapter_processors]),
+        id(layer),
+        processor_seal,
+        _sdxl_ip_adapter_parameter_seal([layer, *processors]),
     )
 
 
@@ -2921,7 +2976,7 @@ def issue_wan_image_encoder_route_state(
         first_width,
         _clip_height,
         _clip_width,
-        last_intermediate,
+        last_size,
     ) = current_preflight
     _validate_wan_resized_media(
         workflow=workflow,
@@ -2929,7 +2984,7 @@ def issue_wan_image_encoder_route_state(
         resized_last_image=resized_last_image,
         height=first_height,
         width=first_width,
-        expected_last_size=last_intermediate,
+        expected_last_size=last_size,
         stage="image encoding",
     )
     _validate_wan_image_embeds(image_embeds, workflow=workflow)
@@ -3095,7 +3150,7 @@ def preflight_wan_vae_route_state(
         payload._first_height,
         payload._first_width,
     )
-    second_last_intermediate = _wan_last_image_intermediate_dimensions(
+    second_last_size = _wan_last_frame_output_size(
         last_image,
         height=second_height,
         width=second_width,
@@ -3115,7 +3170,7 @@ def preflight_wan_vae_route_state(
         spatial_scale,
         temporal_scale,
         _wan_vae_config_seal(vae_component),
-        second_last_intermediate,
+        second_last_size,
         video_tensor_bytes,
     )
 
@@ -3180,7 +3235,7 @@ def issue_wan_vae_route_state(
         spatial_scale,
         temporal_scale,
         vae_config_seal,
-        second_last_intermediate,
+        second_last_size,
         _video_tensor_bytes,
     ) = current_preflight
     video_processor_config_seal = wan_video_processor_config_seal(video_processor)
@@ -3190,7 +3245,7 @@ def issue_wan_vae_route_state(
         resized_last_image=resized_last_image,
         height=second_height,
         width=second_width,
-        expected_last_size=second_last_intermediate,
+        expected_last_size=second_last_size,
         stage="VAE encoding",
     )
     _validate_wan_video_tensor(
@@ -3449,6 +3504,7 @@ def issue_encoder_route_state(
     vae_component=None,
     vae_latent_channels=None,
     vae_scale_factor=None,
+    inpaint_compatibility_state=None,
 ):
     """Seal post-VAE generator state and mask routing values for Denoise."""
 
@@ -3461,6 +3517,15 @@ def issue_encoder_route_state(
     if not isinstance(generator, torch.Generator) or generator.initial_seed() != seed:
         raise ValueError("The post-VAE generator does not match the validated Modular route seed.")
     contract = route_contract_for_model_type(binding._model_type)
+    if inpaint_compatibility_state is not None:
+        from .qwen_inpaint_compatibility import QwenInpaintCompatibilityState
+
+        if (
+            binding._model_type != "QwenImageEditModularPipeline"
+            or processed_mask_image is None
+            or type(inpaint_compatibility_state) is not QwenInpaintCompatibilityState
+        ):
+            raise ValueError("Qwen whole_v1 media state requires the exact Qwen Edit inpaint route.")
     if contract == _SDXL_ROUTE_CONTRACT:
         if processed_mask_image is not None or mask_overlay_kwargs is not None:
             raise ValueError("SDXL route state cannot contain Qwen processed-mask or overlay fields.")
@@ -3606,6 +3671,7 @@ def issue_encoder_route_state(
             processed_mask_image=processed_mask_image,
             mask_overlay_kwargs=dict(mask_overlay_kwargs) if mask_overlay_kwargs is not None else None,
             inpaint=processed_mask_image is not None,
+            inpaint_compatibility_state=inpaint_compatibility_state,
             paired_latents_ref=_paired_latents_reference(
                 image_latents,
                 label="VAE image latents",
@@ -3710,6 +3776,8 @@ def consume_encoder_route_state(
         "generator": _clone_generator(generator),
         "processed_mask_image": route_state._processed_mask_image,
     }
+    if route_state._contract == _QWEN_ROUTE_CONTRACT and route_state._payload._inpaint_compatibility_state is not None:
+        values["qwen_inpaint_compatibility_state"] = route_state._payload._inpaint_compatibility_state
     if route_state._contract == _SDXL_ROUTE_CONTRACT:
         values.update(
             mask=mask,
@@ -4056,6 +4124,8 @@ def consume_denoise_route_state(
         "generator": _clone_generator(generator),
         "processed_mask_image": route_state._processed_mask_image,
     }
+    if route_state._contract == _QWEN_ROUTE_CONTRACT and route_state._payload._inpaint_compatibility_state is not None:
+        values["qwen_inpaint_compatibility_state"] = route_state._payload._inpaint_compatibility_state
     if route_state._contract == _SDXL_ROUTE_CONTRACT:
         values.update(
             mask=mask,
@@ -4096,6 +4166,7 @@ def issue_decode_route_state(
             processed_mask_image=None,
             mask_overlay_kwargs=route_state._mask_overlay_kwargs,
             inpaint=actual_inpaint,
+            inpaint_compatibility_state=route_state._payload._inpaint_compatibility_state,
             paired_latents_ref=_paired_latents_reference(latents, label="Denoise latents"),
         )
     elif route_state._contract == _SDXL_ROUTE_CONTRACT:
@@ -4362,6 +4433,7 @@ def consume_decode_route_state(
         "contract": _QWEN_ROUTE_CONTRACT,
         "inpaint": route_state._inpaint,
         "decode_inputs": None,
+        "qwen_inpaint_compatibility_state": route_state._payload._inpaint_compatibility_state,
         "mask_overlay_kwargs": (
             dict(route_state._mask_overlay_kwargs) if route_state._mask_overlay_kwargs is not None else None
         ),

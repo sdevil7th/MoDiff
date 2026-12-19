@@ -756,6 +756,7 @@ class StandaloneComponentBindingTests(unittest.TestCase):
                 )
         bind_output.assert_not_called()
 
+    @patch("huggingface_hub.constants.HF_HUB_OFFLINE", False)
     def test_auto_model_fingerprint_change_cannot_republish_a_resident_model(self):
         node = AutoModelLoader()
         identity_a = _standalone_identity(
@@ -1945,15 +1946,28 @@ class OpaqueRoutePrimitiveTests(unittest.TestCase):
 
 
 class SDXLIPAdapterReceiptTests(unittest.TestCase):
+    def test_both_embedding_lists_follow_execution_device_without_moving_receipt(self):
+        for key in ("ip_adapter_embeds", "negative_ip_adapter_embeds"):
+            with self.subTest(key=key):
+                original = torch.zeros((1, 1, 1280), dtype=torch.float16)
+                embeddings = [original]
+                # A distinct destination even on the CPU-only CI runner.
+                isolated = _isolate_mutated_upstream_input(key, embeddings, device=torch.device("meta"))
+                self.assertEqual(isolated[0].device.type, "meta")
+                self.assertEqual(isolated[0].dtype, original.dtype)
+                self.assertEqual(isolated[0].shape, original.shape)
+                self.assertIs(embeddings[0], original)
+                self.assertEqual(original.device.type, "cpu")
+
     def test_upstream_embedding_list_normalization_is_isolated_from_the_receipt(self):
         embeddings = [torch.zeros((1, 1, 1280))]
-        isolated = _isolate_mutated_upstream_input("ip_adapter_embeds", embeddings)
+        isolated = _isolate_mutated_upstream_input("ip_adapter_embeds", embeddings, device="cpu")
         self.assertIsNot(isolated, embeddings)
         self.assertIs(isolated[0], embeddings[0])
         isolated[0] = torch.cat([isolated[0]], dim=0)
         self.assertIsNot(isolated[0], embeddings[0])
         self.assertIs(
-            _isolate_mutated_upstream_input("prompt_embeds", embeddings),
+            _isolate_mutated_upstream_input("prompt_embeds", embeddings, device="meta"),
             embeddings,
         )
 
@@ -5351,6 +5365,10 @@ class PinnedRouteSchemaTests(unittest.TestCase):
         }
         for model_type in PINNED_MODULAR_WORKFLOW_TRUTH:
             metadata = get_model_type_metadata(model_type)
+            if metadata is None:
+                self.assertIn(model_type, {"Flux3ModularPipeline", "Flux3DistilledModularPipeline"})
+                self.assertIsNone(getattr(diffusers, model_type, None))
+                continue  # Exact future source declarations stay unregistered on the released wheel.
             actions = metadata["node_params"]
             for action in ("vae_encoder", "denoise", "decoder"):
                 config = actions.get(action)

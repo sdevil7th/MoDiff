@@ -1,3 +1,4 @@
+import ssl
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +38,29 @@ class MediaImportTests(unittest.TestCase):
 
         socket_mock.assert_called_once_with(2, 1)
         socket_mock.return_value.connect.assert_called_once_with(("93.184.216.34", 80))
+
+    @patch("modiff.media_import.socket.socket")
+    @patch(
+        "modiff.media_import.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+    )
+    def test_https_import_pins_address_and_verifies_original_hostname(self, _resolve, socket_mock):
+        # Exercise the real urllib handler up to the TLS handshake.
+        with TemporaryDirectory() as directory, patch.object(
+            ssl.SSLContext, "wrap_socket", autospec=True,
+            side_effect=ssl.SSLCertVerificationError("untrusted certificate"),
+        ) as handshake:
+            with self.assertRaisesRegex(ValueError, "untrusted certificate"):
+                import_web_media("https://example.com/image.png", root=directory)
+            self.assertEqual(list((Path(directory) / "web").iterdir()), [])
+
+        socket_mock.return_value.connect.assert_called_once_with(("93.184.216.34", 443))
+        handshake.assert_called_once()
+        context, sock = handshake.call_args.args
+        self.assertIs(sock, socket_mock.return_value)
+        self.assertEqual(handshake.call_args.kwargs["server_hostname"], "example.com")
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
     @patch("modiff.media_import.socket.socket")
     @patch(

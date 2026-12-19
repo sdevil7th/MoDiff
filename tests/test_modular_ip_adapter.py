@@ -356,7 +356,7 @@ class ModularIPAdapterTests(unittest.TestCase):
                 ),
                 patch("modules.ModularDiffusers.ip_adapter.components.get_components_by_ids", side_effect=manager),
                 patch("modules.ModularDiffusers.ip_adapter.resolve_reviewed_sdxl_ip_adapter", return_value=artifact),
-                patch.object(node, "_load_image_encoder", return_value=encoder),
+                patch.object(node, "_load_image_encoder", return_value=encoder) as load_encoder,
             ):
                 result = node.execute(
                     unet=outputs["unet_out"],
@@ -373,14 +373,145 @@ class ModularIPAdapterTests(unittest.TestCase):
             "unet": unet,
             "other_unet": other_unet,
             "encoder": encoder,
+            "encoder_device": load_encoder.call_args.kwargs["device"],
             "guider": guider,
             "image": image,
             "pipeline": pipeline,
             "result": result,
         }
 
+    def test_grouped_sdxl_keeps_the_upcasting_vae_free_of_offload_hooks(self):
+        from types import SimpleNamespace
+
+        from modiff import diffusers_offload
+        from modules.ModularDiffusers import modular_utils
+
+        modes = modular_utils.component_offload_modes(SDXL)
+        self.assertEqual(modes, {"vae": "none"})
+        for mode in ("group_cpu", "group_disk"):
+            with self.subTest(mode=mode), torch.inference_mode(), patch.object(
+                diffusers_offload, "supports_accelerator_cpu_offload", return_value=True
+            ):
+                vae = torch.nn.Conv2d(3, 2, 1).half()
+                placement = diffusers_offload.apply_component_group_offload(
+                    SimpleNamespace(vae=vae), component_names=["vae"], device="cpu",
+                    mode=mode, node_id="sdxl-fixture", resident_components=tuple(modes),
+                )
+                self.assertEqual(placement.components, [])
+                self.assertFalse(diffusers_offload._is_group_offloaded(vae))
+                self.assertEqual(vae.float()(torch.zeros(1, 3, 4, 4)).dtype, torch.float32)
+                self.assertEqual(vae.half().weight.dtype, torch.float16)
+
+    def test_only_new_adapter_layers_follow_the_grouped_unet_device(self):
+        for grouped in (False, True):
+            moved = []
+
+            def record(module, *, device):
+                moved.append((module, device))
+                return module
+
+            with self.subTest(grouped=grouped), patch(
+                "modiff.diffusers_offload._is_group_offloaded", return_value=grouped
+            ), patch.object(torch.nn.Module, "to", record):
+                fixture = self._execute()
+                unet = fixture["unet"]
+                layers = [unet.encoder_hid_proj.image_projection_layers[0], *unet.attn_processors.values()]
+                self.assertEqual(moved, [(layer, torch.device("cpu")) for layer in layers] if grouped else [])
+
+    def test_encoder_uses_the_connected_unets_group_onload_device(self):
+        # An empty modular pipeline reports CPU until the offloaded UNet is bound.
+        class GroupOffloadPipeline(FixturePipeline):
+            def update_components(self, **values):
+                super().update_components(**values)
+                if "unet" in values:
+                    self._execution_device = torch.device("cuda:0")
+
+        fixture = self._execute(pipeline=GroupOffloadPipeline())
+        self.assertEqual(fixture["encoder_device"], torch.device("cuda:0"))
+
+    def test_warm_control_switch_after_ip_adapter_keeps_cpu_offload_ownership(self):
+        from diffusers import ComponentsManager
+        from diffusers.modular_pipelines import components_manager as upstream
+
+        from modiff.diffusers_offload import assert_components_manager_offload_ownership
+
+        manager = ComponentsManager()
+        device = torch.device("cuda:0")
+
+        class ManagedPipeline(FixturePipeline):
+            def update_components(self, **values):
+                super().update_components(**values)
+                if "unet" in values:
+                    self._execution_device = device
+                    self.unet._modiff_offload_mode = "model_cpu"
+                    self.unet._modiff_execution_device = str(device)
+                    manager.add("unet", self.unet, collection="sdxl")
+                if "image_encoder" in values:
+                    manager.add("image_encoder", self.image_encoder)
+
+        def check_next_control():
+            assert_components_manager_offload_ownership(
+                manager, mode="model_cpu", device=device, node_id="control", configure_global=False,
+            )
+
+        with (
+            patch("modules.ModularDiffusers.ip_adapter.components", manager),
+            patch.object(upstream.TorchDeviceBackend, "mem_get_info", return_value=(1024, 2048)),
+        ):
+            canny = torch.nn.Linear(2, 2)
+            canny._modiff_offload_mode = "model_cpu"
+            canny._modiff_execution_device = str(device)
+            manager.add("controlnet", canny, collection="control")
+            manager.enable_auto_cpu_offload(device=device)
+            self.addCleanup(manager.disable_auto_cpu_offload)
+            check_next_control()
+            fixture = self._execute(pipeline=ManagedPipeline())
+            encoder = fixture["encoder"]
+            check_next_control()
+            self.assertEqual(encoder._modiff_offload_mode, "model_cpu")
+            self.assertEqual(encoder._modiff_execution_device, str(device))
+            union = torch.nn.Linear(2, 2)
+            union._modiff_offload_mode = "model_cpu"
+            union._modiff_execution_device = str(device)
+            manager.add("controlnet", union, collection="control")
+            previous_hook = encoder._hf_hook
+            IPAdapter._bind_image_encoder(fixture["pipeline"], encoder)
+            self.assertIs(encoder._hf_hook, previous_hook)
+            check_next_control()
+            with patch.object(encoder, "_hf_hook", None), self.assertRaisesRegex(ValueError, "live model owner"):
+                check_next_control()
+
+    def test_image_encoder_requires_live_placement_and_never_adopts_an_unowned_peer(self):
+        from diffusers import ComponentsManager
+        from diffusers.modular_pipelines import components_manager as upstream
+
+        manager = ComponentsManager()
+        encoder = FixtureEncoder()
+        pipeline = Mock(_execution_device=torch.device("cuda:0"))
+        with (
+            patch("modules.ModularDiffusers.ip_adapter.components", manager),
+            patch.object(upstream.TorchDeviceBackend, "mem_get_info", return_value=(1024, 2048)),
+        ):
+            manager.enable_auto_cpu_offload(device=pipeline._execution_device)
+            self.addCleanup(manager.disable_auto_cpu_offload)
+            with self.assertRaisesRegex(ValueError, "managed CPU offload hook"):
+                IPAdapter._bind_image_encoder(pipeline, encoder)
+            self.assertFalse(hasattr(encoder, "_modiff_offload_mode"))
+
+            # The manager owns a real hook now, but the foreign component's
+            # intended policy is unknown. Reject before replacing any hook.
+            manager.add("image_encoder", encoder, collection="other")
+            previous_hook = encoder._hf_hook
+            pipeline.update_components.reset_mock()
+            with self.assertRaisesRegex(ValueError, "live model owner"):
+                IPAdapter._bind_image_encoder(pipeline, encoder)
+            pipeline.update_components.assert_not_called()
+            self.assertIs(encoder._hf_hook, previous_hook)
+            self.assertFalse(hasattr(encoder, "_modiff_offload_mode"))
+
     def test_action_loads_one_exact_local_adapter_and_publishes_the_bound_bundle(self):
         fixture = self._execute()
+        self.assertEqual(fixture["encoder_device"], torch.device("cpu"))
         pipeline = fixture["pipeline"]
         self.assertEqual(len(pipeline.load_calls), 1)
         _path, kwargs = pipeline.load_calls[0]

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "distribution": "diffusers",
+  "version": "0.44.0.dev0",
+  "sourceArtifact": {
+    "kind": "github_commit_tarball",
+    "repository": "huggingface/diffusers",
+    "commit": "7db8167bea15e9ee2db2dc23d0436ddfa6f719a8",
+    "archiveRoot": "diffusers-7db8167bea15e9ee2db2dc23d0436ddfa6f719a8",
+    "filename": "diffusers-7db8167bea15e9ee2db2dc23d0436ddfa6f719a8.tar.gz",
+    "url": "https://codeload.github.com/huggingface/diffusers/tar.gz/7db8167bea15e9ee2db2dc23d0436ddfa6f719a8",
+    "sha256": "85e275e9c491b5241d638b9035e64f4c64dc055766274bb2ed988f63ecbc67c2",
+    "byteSize": 12277210
+  },
+  "recipe": "modiff_pure_python_wheel_v1",
+  "pythonTag": "py3",
+  "sourceDateEpoch": 315532800,
+  "sourceFiles": [
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "setup.py"
+  ],
+  "sourceTrees": [
+    "src/diffusers"
+  ],
+  "buildDependencies": [],
+  "wheelMetadata": {
+    "summary": "State-of-the-art diffusion in PyTorch.",
+    "license": "Apache 2.0 License",
+    "requiresPython": ">=3.11.0",
+    "requiresDist": [
+      "importlib_metadata",
+      "filelock",
+      "huggingface-hub<3.0,>=1.32.0",
+      "numpy",
+      "regex!=2019.12.17",
+      "requests",
+      "safetensors>=0.8.0",
+      "Pillow"
+    ],
+    "consoleScripts": {
+      "diffusers-cli": "diffusers.commands.diffusers_cli:main"
+    },
+    "packageRoot": "src",
+    "licenseFile": "LICENSE"
+  },
+  "outputWheel": {
+    "distribution": "diffusers",
+    "version": "0.44.0.dev0",
+    "filename": "diffusers-0.44.0.dev0-py3-none-any.whl",
+    "sha256": "e0088cd7febaceed36f4aec2ebcf061a476119f3d4c874193b9543c188709af0",
+    "byteSize": 29165056,
+    "platform": "any",
+    "pythonTag": "py3",
+    "machine": "any"
+  }
+}

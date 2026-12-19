@@ -5,6 +5,11 @@ from diffusers import BaseGuidance, ComponentSpec
 
 from modiff.NodeBase import NodeBase
 from modiff.auxiliary_ip_adapter import resolve_reviewed_sdxl_ip_adapter
+from modiff.diffusers_offload import (
+    OFFLOAD_MODE_MODEL_CPU,
+    assert_components_manager_offload_ownership,
+    normalize_execution_device,
+)
 
 from . import MODULAR_IP_ADAPTER_OPTIONS, components
 from .modular_utils import (
@@ -16,6 +21,7 @@ from .modular_utils import (
 from .route_state import (
     clear_sdxl_ip_adapter_state,
     issue_sdxl_ip_adapter_bundle,
+    place_new_sdxl_ip_adapter_layers,
     prepare_sdxl_ip_adapter_unet,
     reject_route_reserved_inputs_before_identity_resolution,
     require_component_binding,
@@ -166,6 +172,32 @@ class IPAdapter(NodeBase):
         self._image_encoder_identity = identity
         return image_encoder
 
+    @staticmethod
+    def _bind_image_encoder(pipeline, image_encoder):
+        # A new encoder registers after ModelsLoader recorded the base components.
+        # Diffusers rebuilds the manager's CPU hooks on add, including this encoder.
+        managed = components._auto_offload_enabled
+        if managed:
+            device = normalize_execution_device(pipeline._execution_device)
+            assert_components_manager_offload_ownership(
+                components, mode=OFFLOAD_MODE_MODEL_CPU, device=device, configure_global=False,
+            )
+            fresh = all(component is not image_encoder for component in components.components.values())
+        pipeline.update_components(image_encoder=image_encoder)
+        if not managed or not fresh:
+            return
+
+        # Never infer ownership from a requested mode or relabel an existing peer.
+        hook = getattr(image_encoder, "_hf_hook", None)
+        if (hook is None or getattr(hook, "execution_device", None) != device
+                or not any(wrapper.model is image_encoder and wrapper.hook is hook
+                           and components.components.get(wrapper.model_id) is image_encoder
+                           for wrapper in components.model_hooks)):
+            raise ValueError("The SDXL IP-Adapter image encoder did not receive its managed CPU offload hook.")
+        image_encoder._modiff_offload_mode = OFFLOAD_MODE_MODEL_CPU
+        image_encoder._modiff_execution_device = str(device)
+        image_encoder._modiff_offload_node_id = None
+
     def execute(self, **kwargs):
         kwargs = dict(kwargs)
         require_route_state_shape_before_identity_resolution(kwargs)
@@ -196,12 +228,15 @@ class IPAdapter(NodeBase):
             binding=binding,
         )
         pipeline = blocks.init_pipeline(components_manager=components)
+        # Diffusers resolves group offload's execution device from the bound
+        # UNet. An empty pipeline reports CPU even when sampling runs on CUDA.
+        pipeline.update_components(unet=unet, guider=guider)
         image_encoder = self._load_image_encoder(
             artifact,
             dtype=getattr(unet, "dtype", torch.float32),
             device=pipeline._execution_device,
         )
-        pipeline.update_components(unet=unet, image_encoder=image_encoder, guider=guider)
+        self._bind_image_encoder(pipeline, image_encoder)
         if (
             getattr(pipeline, "unet", None) is not unet
             or getattr(pipeline, "image_encoder", None) is not image_encoder
@@ -227,6 +262,10 @@ class IPAdapter(NodeBase):
                 )
             mutated = True
             pipeline.set_ip_adapter_scale(kwargs["adapter_scale"])
+            if previous_state is None:
+                place_new_sdxl_ip_adapter_layers(
+                    unet, scale=kwargs["adapter_scale"], device=pipeline._execution_device
+                )
             sdxl_ip_adapter_unet_contract(unet, scale=kwargs["adapter_scale"])
             output_state = pipeline(ip_adapter_image=kwargs["ip_adapter_image"])
             if (

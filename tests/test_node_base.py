@@ -19,6 +19,82 @@ from modiff.NodeBase import NodeBase, deep_equal, node_message_context  # noqa: 
 
 
 class NodeBaseDeepEqualTests(unittest.TestCase):
+    def test_blank_optional_models_do_not_trigger_inventory_refresh(self):
+        class Loader(NodeBase):
+            def execute(self, **params):
+                self.received = params
+                return {}
+
+        module = '.'.join(Loader.__module__.split('.')[:-1])
+        definition = {module: {'Loader': {'params': {
+            key: {'display': 'modelselect', 'type': 'string'}
+            for key in ('model_id', 'conditioning_model_id')
+        }}}}
+        with (
+            patch('modiff.NodeBase._module_map', return_value=definition),
+            patch('modiff.NodeBase.modelstore') as store,
+            patch('modiff.NodeBase._server') as server,
+        ):
+            store.is_hf_cached.side_effect = lambda name: name == 'example/model'
+            store.is_local_cached.return_value = False
+            node = Loader('optional-selector')
+            for value in ('', {'source': 'local', 'value': ''}):
+                node(model_id='example/model', conditioning_model_id=value)
+                self.assertEqual(node.received['conditioning_model_id']['value'], '')
+            store.update_hf.assert_not_called()
+            store.update_local.assert_not_called()
+            server.return_value.queue_message.assert_not_called()
+            node(model_id='example/model', conditioning_model_id='example/guide')
+            store.update_hf.assert_called_once_with()
+            node(model_id='example/model', conditioning_model_id={'source': 'local', 'value': 'guide.safetensors'})
+            store.update_local.assert_called_once_with()
+            self.assertEqual([call.args[0]['type'] for call in server.return_value.queue_message.call_args_list],
+                             ['hf_cache_update', 'local_cache_update'])
+
+    def test_legacy_empty_multiple_selection_is_empty_without_accepting_invalid_options(self):
+        class ComponentConsumer(NodeBase):
+            def execute(self, **kwargs):
+                self.received = kwargs['components']
+                return {}
+
+        module = '.'.join(ComponentConsumer.__module__.split('.')[:-1])
+        definition = {module: {'ComponentConsumer': {'params': {
+            'components': {'type': 'string', 'options': ['transformer', 'vae'],
+                           'fieldOptions': {'multiple': True}, 'default': []},
+        }}}}
+        with patch('modiff.NodeBase._module_map', return_value=definition):
+            for value in ('', [], None, ['transformer']):
+                with self.subTest(value=value):
+                    node = ComponentConsumer('legacy-empty-components')
+                    supplied = {'components': value}
+                    node(**supplied)
+                    self.assertEqual(node.received, ['transformer'] if value == ['transformer'] else [])
+                    self.assertEqual(supplied, {'components': value})
+            for value in ('invalid', ' ', ['transformer', 'invalid']):
+                with self.subTest(value=value):
+                    node = ComponentConsumer('invalid-components')
+                    with self.assertRaisesRegex(ValueError, 'Invalid option for components'):
+                        node(components=value)
+                    self.assertFalse(hasattr(node, 'received'))
+
+    def test_declared_empty_option_and_single_selector_are_not_normalized_to_empty_lists(self):
+        class SelectorConsumer(NodeBase):
+            def execute(self, **kwargs):
+                self.received = kwargs['choice']
+                return {}
+
+        module = '.'.join(SelectorConsumer.__module__.split('.')[:-1])
+        for multiple in (False, True):
+            with self.subTest(multiple=multiple):
+                definition = {module: {'SelectorConsumer': {'params': {
+                    'choice': {'type': 'string', 'options': ['', 'selected'],
+                               'fieldOptions': {'multiple': multiple}, 'default': 'selected'},
+                }}}}
+                with patch('modiff.NodeBase._module_map', return_value=definition):
+                    node = SelectorConsumer('declared-empty-option')
+                    node(choice='')
+                    self.assertEqual(node.received, '')
+
     def test_snapshot_bounds_branching_cycles_and_detects_nested_edits(self):
         from modiff.node_cache_identity import input_snapshot
         value = {'items': [1]}
@@ -135,10 +211,32 @@ class NodeBaseDeepEqualTests(unittest.TestCase):
                 }}}}
                 with patch('modiff.NodeBase._module_map', return_value=definition):
                     node = SelectorConsumer('invalid-selector')
-                    supplied = {'device': 'cpu'}
-                    with self.assertRaisesRegex(ValueError, 'Invalid option for device.*cpu:0'):
+                    for invalid in ('cpu:1', 'cuda:1', 'unknown'):
+                        with self.subTest(device=invalid):
+                            supplied = {'device': invalid}
+                            with self.assertRaisesRegex(ValueError, 'Invalid option for device.*cpu:0'):
+                                node(**supplied)
+                            self.assertEqual(supplied, {'device': invalid})
+
+    def test_device_selector_accepts_cpu_alias_without_rewriting_the_saved_input(self):
+        class SelectorConsumer(NodeBase):
+            def execute(self, device):
+                self.received = device
+                return {}
+
+        module_name = '.'.join(SelectorConsumer.__module__.split('.')[:-1])
+        for options in (['cpu:0', 'cuda:0'], {'cpu:0': {'label': 'CPU'}, 'cuda:0': {'label': 'GPU'}}):
+            definition = {module_name: {'SelectorConsumer': {'params': {
+                'device': {'type': 'string', 'options': options, 'default': 'cpu:0'},
+            }}}}
+            with patch('modiff.NodeBase._module_map', return_value=definition):
+                for device in ('cpu', 'cpu:0', 'cuda:0'):
+                    with self.subTest(options=options, device=device):
+                        node = SelectorConsumer('declared-device')
+                        supplied = {'device': device}
                         node(**supplied)
-                    self.assertEqual(supplied, {'device': 'cpu'})
+                        self.assertEqual(node.received, 'cpu:0' if device == 'cpu' else device)
+                        self.assertEqual(supplied, {'device': device})
 
     def test_dispatch_captures_normalized_postprocessed_inputs_without_replaying_them(self):
         from modiff.server import WebServer
@@ -659,6 +757,27 @@ class NodeBaseDeepEqualTests(unittest.TestCase):
         second = progress.call_args_list[1]
         self.assertEqual(second.kwargs["average_step_seconds"], 600.0)
         self.assertEqual(second.kwargs["eta_seconds"], 22_800.0)
+
+    def test_sequence_progress_context_preserves_shot_local_cfg_cutoff(self):
+        node = _Generate("sequence-cfg-test")
+        node._progress_started_at = 100.0
+        pipe = SimpleNamespace(_num_timesteps=2, _cfg_cutoff_step=0.5, _guidance_scale=5.0)
+        payload = {"prompt_embeds": ["negative", "positive"], "pooled_prompt_embeds": ["negative", "positive"]}
+        with (
+            patch("modiff.NodeBase._server", return_value=SimpleNamespace(current_task={})),
+            patch("modiff.NodeBase.time.time", return_value=150.0),
+            patch.object(node, "progress") as progress,
+        ):
+            self.assertIs(node.pipe_callback(
+                pipe, 1, None, payload, progress_step_offset=2,
+                progress_total_steps=6, progress_message="Shot 2/3: denoising 2/2",
+            ), payload)
+        self.assertEqual(pipe._guidance_scale, 0.0)
+        self.assertEqual(payload["prompt_embeds"], ["positive"])
+        self.assertEqual(payload["pooled_prompt_embeds"], ["positive"])
+        self.assertEqual(progress.call_args.kwargs["current_step"], 4)
+        self.assertEqual(progress.call_args.kwargs["total_steps"], 6)
+        self.assertEqual(progress.call_args.kwargs["message"], "Shot 2/3: denoising 2/2")
 
     @unittest.skipUnless(
         importlib.util.find_spec("transformers"),

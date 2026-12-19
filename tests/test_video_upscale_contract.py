@@ -1,9 +1,10 @@
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
 from PIL import Image
@@ -53,6 +54,12 @@ class VideoUpscaleContractTests(unittest.TestCase):
                 upscaler.assert_not_called()
 
     def test_streaming_execution_keeps_one_frame_in_the_model_boundary(self):
+        cpu = {"devices": ["cpu"]}
+        for second_placement in (cpu, {"devices": ["cuda:0"]}, None):
+            with self.subTest(second_placement=second_placement):
+                self._check_streaming_execution(cpu, second_placement)
+
+    def _check_streaming_execution(self, first_placement, second_placement):
         source = {
             "path": "/managed/source.mp4",
             "width": 2,
@@ -65,6 +72,7 @@ class VideoUpscaleContractTests(unittest.TestCase):
         reader.__iter__.return_value = iter(raw_frames)
         writer = MagicMock()
         model_node = MagicMock()
+        type(model_node).last_inference_placement = PropertyMock(side_effect=[first_placement, second_placement])
         model_node.execute.side_effect = [
             {"output": [Image.new("RGB", (4, 4), color="black")]},
             {"output": [Image.new("RGB", (4, 4), color="gray")]},
@@ -72,6 +80,7 @@ class VideoUpscaleContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "upscaled.mp4"
             node = UpscaleVideo("streaming-upscale")
+            node._execution_input_record = {}
             node.progress = MagicMock()
             with (
                 patch("modules.Video.main._bounded_video_operation_assets", return_value=[source]),
@@ -90,6 +99,10 @@ class VideoUpscaleContractTests(unittest.TestCase):
         self.assertEqual(result["video_out"], str(destination))
         self.assertEqual(set(result), {"video_out", "width", "height", "frames"})
         self.assertEqual((result["width"], result["height"], result["frames"]), (4, 4, 2))
+        if first_placement == second_placement:
+            self.assertEqual(node._execution_input_record["inferencePlacement"], {**first_placement, "batches": 2})
+        else:
+            self.assertNotIn("inferencePlacement", node._execution_input_record)
         self.assertEqual(model_node.execute.call_count, 2)
         for call in model_node.execute.call_args_list:
             self.assertIsInstance(call.kwargs["image"], Image.Image)
@@ -104,6 +117,63 @@ class VideoUpscaleContractTests(unittest.TestCase):
             [source],
             "spandrel-video-upscale",
         )
+
+    def test_opt_in_evidence_binds_the_snapshot_opened_by_the_upscaler(self):
+        from modiff.config import CONFIG
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            destination = Path(directory) / "upscaled.mp4"
+            original = b"original encoded video fixture"
+            encoded = b"encoded upscale fixture"
+            source.write_bytes(original)
+            node = UpscaleVideo("observed-upscale")
+            node._execution_input_record = {}
+            node.progress = MagicMock()
+            reader = MagicMock()
+            reader.__iter__.return_value = iter([np.zeros((2, 2, 3), dtype=np.uint8)])
+            writer = MagicMock()
+            writer.close.side_effect = lambda: destination.write_bytes(encoded)
+            model = MagicMock()
+            model.execute.return_value = {"output": [Image.new("RGB", (4, 4))]}
+            snapshots = []
+
+            def assets(value, *, minimum):
+                self.assertEqual(minimum, 1)
+                source.write_bytes(b"replacement video")
+                return [{"path": value[0] if isinstance(value, list) else value, "width": 2, "height": 2,
+                         "fps": 16, "frame_count": 1}]
+
+            def open_reader(path, _format):
+                snapshot = Path(path)
+                self.assertNotEqual(snapshot, source)
+                self.assertEqual(snapshot.read_bytes(), original)
+                snapshots.append(snapshot)
+                return reader
+
+            with (
+                patch.dict("os.environ", {"MODIFF_CAPTURE_BUILTIN_MEDIA": "1"}),
+                patch.dict(CONFIG.paths, {"data": directory}),
+                patch("modules.Video.main._bounded_video_operation_assets", side_effect=assets),
+                patch("modiff.media_assets.allocate_video_path", return_value=("asset-upscale", destination)),
+                patch("imageio.get_reader", side_effect=open_reader),
+                patch("imageio.get_writer", return_value=writer),
+                patch("modules.Spandrel.main.Upscaler", return_value=model),
+                patch("modules.Video.main._derived_asset_result", return_value={"file": str(destination)}),
+            ):
+                node.execute(video=str(source), device="cpu", fps=16, tile_size=256, tile_overlap=32)
+
+            evidence = node._execution_input_record["mediaEvidence"]
+            self.assertEqual(evidence["status"], "complete")
+            self.assertEqual(evidence["controls"]["fps"], 16)
+            self.assertEqual(evidence["controls"]["tile_overlap"], 32)
+            expected_hash = hashlib.sha256(original).hexdigest()
+            self.assertEqual(evidence["files"]["video"][0]["sourceValue"], str(source))
+            self.assertEqual(evidence["files"]["video"][0]["sha256"], expected_hash)
+            self.assertEqual(evidence["inputs"]["video"][0]["sha256"], expected_hash)
+            self.assertEqual(evidence["outputs"]["video_out"][0]["sha256"], hashlib.sha256(encoded).hexdigest())
+            self.assertEqual(len(snapshots), 1)
+            self.assertFalse(snapshots[0].exists())
 
     def test_combined_node_is_part_of_controlled_upscaler_receipts(self):
         selection = dict(VIDEO_UPSCALE_MODEL_SELECTION)

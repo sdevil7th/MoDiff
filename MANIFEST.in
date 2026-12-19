@@ -1,0 +1,4 @@
+include modiff/visual_node_catalog.v1.json
+include modiff/web_bridge/index.html
+include modiff/web_bridge/approval.css
+include modiff/web_bridge/approval.js

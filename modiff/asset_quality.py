@@ -215,9 +215,8 @@ def _homography_aligned_correlation(
 
     Raw pixel correlation is deliberately retained as the primary cheap signal.
     This secondary path is valid only when ORB feature matches produce a
-    RANSAC-supported homography with material overlap. OpenCV is an app-owned
-    optional Gallery-media dependency, so callers without it safely receive no
-    alignment evidence instead of a weakened check.
+    RANSAC-supported homography with material overlap. An installation with a
+    broken OpenCV runtime cannot supply alignment evidence.
     """
 
     try:

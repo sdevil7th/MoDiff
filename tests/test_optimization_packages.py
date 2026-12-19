@@ -4,12 +4,18 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from modiff import optimization_packages as optimizations
 from modiff import runtime_overlays
+from modiff.optional_runtimes import (
+    AITER_KERNELS_RUNTIME_PROFILE_ID,
+    DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID,
+    METAL_KERNELS_RUNTIME_PROFILE_ID,
+)
 
 
 class OptimizationPackageTests(unittest.TestCase):
@@ -17,7 +23,9 @@ class OptimizationPackageTests(unittest.TestCase):
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        root = Path(self.temporary.name)
+        # macOS /var and Windows short-name TEMP paths can be aliases. The
+        # mocked package root must match the canonical paths used in production.
+        root = Path(self.temporary.name).resolve(strict=True)
         self.path_patchers = [
             mock.patch.object(optimizations, "OPTIMIZATION_ROOT", root),
             mock.patch.object(optimizations, "ENVIRONMENTS_DIR", root / "environments"),
@@ -77,9 +85,21 @@ class OptimizationPackageTests(unittest.TestCase):
         self.assertIn("immutable artifact lock", by_id["torchao"]["disabledReason"])
 
     def test_reviewed_nvidia_base_bitsandbytes_is_execution_available(self):
+        native = optimizations.OPTIMIZATION_ROOT / "native-site"
+        package = native / "bitsandbytes"
+        metadata = native / "bitsandbytes-0.50.0.dist-info"
+        package.mkdir(parents=True)
+        metadata.mkdir()
+        (package / "__init__.py").write_text("# Origin fixture; not imported", encoding="utf-8")
+        distribution = SimpleNamespace(version="0.50.0", _path=metadata)
+        module_spec = SimpleNamespace(origin=str(package / "__init__.py"),
+                                      submodule_search_locations=[str(package)])
         with (
             mock.patch.object(optimizations, "_package_version", return_value="0.50.0"),
             mock.patch.object(optimizations, "_normalized_platform", return_value="linux"),
+            mock.patch.object(optimizations.importlib.metadata, "distribution", return_value=distribution),
+            mock.patch.object(optimizations.importlib.util, "find_spec", return_value=module_spec),
+            mock.patch.object(optimizations.sysconfig, "get_paths", return_value={"purelib": str(native), "platlib": str(native)}),
         ):
             catalog = optimizations.public_catalog(
                 runtime_profile={"installed": "nvidia-cuda"},
@@ -121,6 +141,140 @@ class OptimizationPackageTests(unittest.TestCase):
         self.assertEqual(quanto["optionalRuntimeProfileId"], profile_id)
         self.assertIsNone(quanto["disabledReason"])
 
+    def sealed_package_catalog(self, provider_id, mutate=None):
+        torchao = provider_id == optimizations.TORCHAO_RUNTIME_PROFILE_ID
+        platform, package, version = ("linux", "torchao", "0.17.0") if torchao else ("windows", "bitsandbytes", "0.50.0")
+        declared = optimizations.OPTIONAL_RUNTIME_PROFILES[
+            provider_id if torchao else optimizations.TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID
+        ]
+        provider = optimizations.OPTIONAL_RUNTIME_PROFILES[provider_id]
+        site = optimizations.ENVIRONMENTS_DIR / self.ACTIVE_ENVIRONMENT_ID / "site-packages"
+        site.mkdir(parents=True, exist_ok=True)
+        fixture = {
+            "packageRoot": site,
+            "state": {
+                "_storageStatus": "ok",
+                "activeEnvironmentId": self.ACTIVE_ENVIRONMENT_ID,
+                "activeTrustClass": "artifact_locked_optional",
+            },
+            "catalog": {
+                "schemaVersion": 1,
+                "profiles": [{
+                    "id": declared.id, "specDigest": declared.spec_digest,
+                    "status": "present_unqualified", "contractState": "qualified",
+                    "cutoverReady": True, "installActionAvailable": True,
+                    "activationAvailable": True, "platform": platform,
+                    "machine": "x86_64", "overlayStatus": "active",
+                }],
+                "overlay": {
+                    "processLoadStatus": "active",
+                    "state": {"activeEnvironmentId": self.ACTIVE_ENVIRONMENT_ID,
+                              "activeStatus": "active"},
+                },
+            },
+            "inspection": {
+                "status": "recorded", "sitePackages": str(site),
+                "validation": {"status": "passed"},
+                "manifest": {
+                    "trustClass": "artifact_locked_optional",
+                    "specs": [{"kind": "optional_runtime", "id": provider.id,
+                               "specDigest": provider.spec_digest}],
+                },
+            },
+            "environment": {
+                "MODIFF_RUNTIME_OVERLAY_STATUS": "active",
+                "MODIFF_OPTIMIZATION_ENVIRONMENT": self.ACTIVE_ENVIRONMENT_ID,
+            },
+        }
+        if mutate is not None:
+            mutate(fixture)
+        with (
+            mock.patch.dict(os.environ, fixture["environment"]),
+            mock.patch("modiff.optional_runtimes.optional_runtime_target", return_value=(platform, "x86_64")),
+            mock.patch.object(optimizations, "read_state", return_value=fixture["state"]),
+            mock.patch.object(optimizations, "_normalized_platform", return_value=platform),
+            mock.patch.object(optimizations, "_package_version", return_value=version),
+            mock.patch.object(optimizations, "_verified_top_level_package_root",
+                              side_effect=lambda name, actual: fixture["packageRoot"] if (name, actual) == (package, version) else None),
+            mock.patch.object(optimizations, "_environment_inspection", return_value=fixture["inspection"]),
+        ):
+            catalog = optimizations.public_catalog(
+                runtime_profile={"installed": "amd-rocm-linux" if torchao else "nvidia-cuda"},
+                optional_runtime_catalog=deepcopy(fixture["catalog"]),
+            )
+        return next(item for item in catalog["capabilities"] if item["id"] == package)
+
+    def test_torchao_checks_its_own_sealed_installation(self):
+        def use_foreign_package(fixture):
+            fixture["packageRoot"] = optimizations.OPTIMIZATION_ROOT / "foreign-site"
+
+        profile = optimizations.TORCHAO_RUNTIME_PROFILE_ID
+        self.assertTrue(self.sealed_package_catalog(profile)["availableForExecution"])
+        self.assertFalse(self.sealed_package_catalog(profile, use_foreign_package)["availableForExecution"])
+
+    def test_current_bitsandbytes_overlay_accepts_exact_standalone_and_composite(self):
+        for provider_id in (
+            optimizations.TRANSFORMERS_MAIN_PEFT_BITSANDBYTES_RUNTIME_PROFILE_ID,
+            DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID,
+        ):
+            with self.subTest(provider=provider_id):
+                item = self.sealed_package_catalog(provider_id)
+                self.assertTrue(item["deliveryQualified"])
+                self.assertTrue(item["availableForExecution"])
+                self.assertEqual(item["delivery"], "optional_overlay")
+                self.assertFalse(item["enabled"])
+                self.assertIsNone(item["disabledReason"])
+
+    def test_bitsandbytes_fixture_canonicalizes_aliased_temporary_roots(self):
+        target = optimizations.OPTIMIZATION_ROOT / "canonical-temp"
+        target.mkdir()
+        alias = optimizations.OPTIMIZATION_ROOT / "temporary-alias"
+        try:
+            alias.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Directory links are unavailable: {error}")
+        temporary_directory = tempfile.TemporaryDirectory
+        nested = OptimizationPackageTests()
+        with mock.patch.object(tempfile, "TemporaryDirectory", side_effect=lambda: temporary_directory(dir=alias)):
+            nested.setUp()
+        try:
+            self.assertEqual(optimizations.MANAGED_ROOT, optimizations.MANAGED_ROOT.resolve(strict=True))
+            item = nested.sealed_package_catalog(DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID)
+            self.assertTrue(item["deliveryQualified"])
+        finally:
+            nested.tearDown()
+
+    def test_bitsandbytes_composite_does_not_bypass_current_delivery_guards(self):
+        def set_path(path, value):
+            def mutate(fixture):
+                target = fixture
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+            return mutate
+
+        cases = {
+            "wrong provider digest": (("inspection", "manifest", "specs", 0, "specDigest"), "sha256:" + "0" * 64),
+            "wrong required digest": (("catalog", "profiles", 0, "specDigest"), "sha256:" + "0" * 64),
+            "undeclared provider": (("inspection", "manifest", "specs", 0, "id"), "unreviewed-provider"),
+            "inactive worker": (("environment", "MODIFF_RUNTIME_OVERLAY_STATUS"), "base"),
+            "different worker selection": (("environment", "MODIFF_OPTIMIZATION_ENVIRONMENT"), "runtime-8-deadbeef"),
+            "inactive catalog": (("catalog", "overlay", "state", "activeStatus"), "staged"),
+            "unqualified target": (("catalog", "profiles", 0, "contractState"), "candidate_unqualified"),
+            "foreign package root": (("packageRoot",), optimizations.OPTIMIZATION_ROOT / "foreign-site"),
+            "unverified environment": (("inspection", "status"), "repair_required"),
+            "failed validation": (("inspection", "validation", "status"), "failed"),
+            "unlocked manifest": (("inspection", "manifest", "trustClass"), "legacy_optimization"),
+        }
+        for label, (path, value) in cases.items():
+            with self.subTest(case=label):
+                item = self.sealed_package_catalog(
+                    DIFFUSERS_FLUX3_BITSANDBYTES_RUNTIME_PROFILE_ID, set_path(path, value),
+                )
+                self.assertFalse(item["deliveryQualified"])
+                self.assertFalse(item["availableForExecution"])
+                self.assertFalse(item["enabled"])
+
     def test_obsolete_aiter_attention_is_not_advertised_or_recorded(self):
         catalog = optimizations.public_catalog(
             runtime_profile={"installed": "amd-rocm-linux"},
@@ -135,6 +289,104 @@ class OptimizationPackageTests(unittest.TestCase):
                     ),
                     [],
                 )
+
+    def test_hub_attention_requires_the_matching_active_local_kernel(self):
+        for target, machine, runtime, profile_id, backend in (
+            ("macos", "arm64", "apple-mps", METAL_KERNELS_RUNTIME_PROFILE_ID, "metal_flash_hub"),
+            ("linux", "x86_64", "amd-rocm-linux", AITER_KERNELS_RUNTIME_PROFILE_ID, "aiter_flash_hub"),
+        ):
+            declared = optimizations.OPTIONAL_RUNTIME_PROFILES[profile_id]
+            profile = {
+                "id": profile_id, "platform": target, "machine": machine,
+                "specDigest": declared.spec_digest, "contractState": "qualified",
+                "cutoverReady": True, "installActionAvailable": True, "activationAvailable": True,
+                "overlayStatus": "active", "status": "present_unqualified",
+            }
+            for change, ready, explanation in (
+                ({}, True, None),
+                ({}, False, "Repair"),
+                ({"overlayStatus": "missing"}, True, "Install"),
+                ({"overlayStatus": "staged_unchecked"}, True, "Activate"),
+                ({"overlayStatus": "repair_required"}, True, "Repair"),
+                ({"specDigest": "sha256:" + "0" * 64}, True, "Automatic"),
+                ({"installActionAvailable": False}, True, "Automatic"),
+            ):
+                with (
+                    self.subTest(target=target, change=change, ready=ready),
+                    mock.patch.object(optimizations, "_normalized_platform", return_value=target),
+                    mock.patch.object(optimizations, "_package_version", return_value="0.16.0"),
+                    mock.patch("modiff.optional_runtimes.optional_runtime_target", return_value=(target, machine)),
+                    mock.patch("modiff.hub_kernel_artifacts.kernel_ready", return_value=ready) as check,
+                    mock.patch("modiff.hub_kernel_artifacts.load_kernel", side_effect=AssertionError("imported")),
+                ):
+                    catalog = optimizations.public_catalog(
+                        runtime_profile={"installed": runtime},
+                        hardware={"torch": {"version": "2.9.1+rocm7.2.0.git7e1940d4" if target == "linux" else "2.11.0"}},
+                        optional_runtime_catalog={"schemaVersion": 1, "profiles": [{**profile, **change}]},
+                    )
+                    item = next(i for i in catalog["capabilities"] if i["id"] == "hub_attention_kernels")
+                    self.assertFalse(item["automaticEligible"])
+                    self.assertFalse(item["canEnable"])
+                    self.assertFalse(item["canInstall"])
+                    self.assertIn("SD 1.5", item["summary"])
+                    self.assertEqual(item["availableForExecution"], explanation is None)
+                    self.assertEqual(item["deliveryQualified"], explanation is None)
+                    if explanation is None:
+                        self.assertTrue(item["compatible"])
+                        self.assertIsNone(item["disabledReason"])
+                        self.assertFalse(item["requiresRestart"])
+                        self.assertEqual(item["delivery"], "optional_overlay")
+                    else:
+                        self.assertIn(explanation, item["disabledReason"])
+                    if explanation != "Automatic":
+                        self.assertEqual(item["optionalRuntimeProfileId"], profile_id)
+                    if not change:
+                        check.assert_called_once_with(backend)
+                    else:
+                        check.assert_not_called()
+
+    def test_hub_attention_declines_an_unreviewed_machine_even_with_kernels_present(self):
+        for target, runtime in (("windows", "nvidia-cuda"), ("linux", "apple-mps"), ("macos", "amd-rocm-linux")):
+            with (
+                self.subTest(target=target, runtime=runtime),
+                mock.patch.object(optimizations, "_normalized_platform", return_value=target),
+                mock.patch.object(optimizations, "_package_version", return_value="0.16.0"),
+                mock.patch("modiff.hub_kernel_artifacts.kernel_ready") as check,
+            ):
+                catalog = optimizations.public_catalog(runtime_profile={"installed": runtime})
+                item = next(i for i in catalog["capabilities"] if i["id"] == "hub_attention_kernels")
+                self.assertFalse(item["compatible"])
+                self.assertFalse(item["availableForExecution"])
+                self.assertFalse(item["deliveryQualified"])
+                self.assertIsNone(item["optionalRuntimeProfileId"])
+                self.assertIn("Automatic", item["disabledReason"])
+                check.assert_not_called()
+
+    def test_hub_attention_explicit_selection_is_observed_but_never_promoted_to_auto(self):
+        common = {
+            "runtime_fingerprint": "runtime-a", "model_type": "sd15", "mode": "text_to_image",
+            "artifact": "sd15", "workload_key": "workload-a",
+        }
+        for provider in ("metal_flash_hub", "aiter_flash_hub"):
+            with self.subTest(provider=provider):
+                selections = optimizations.optimization_selections_from_graph(
+                    {"nodes": [{"fields": {"attention_backend": provider}}]}
+                )
+                self.assertEqual(selections, [{"capabilityId": "hub_attention_kernels", "attentionBackend": provider}])
+                receipt = optimizations.record_workload_observation(
+                    capability_id="hub_attention_kernels", **common,
+                    selection={"attentionBackend": provider}, measurement={"elapsedSeconds": 2.0},
+                )
+                with self.assertRaisesRegex(ValueError, "not eligible"):
+                    optimizations.qualify_receipt(receipt["id"], output_reviewed=True)
+                # A stale enabled flag and a pre-existing receipt cannot re-enable a manual-only provider.
+                with (
+                    mock.patch.object(optimizations, "read_state", return_value={"enabledCapabilities": ["hub_attention_kernels"]}),
+                    mock.patch.object(optimizations, "read_receipts", return_value={
+                        "receipts": [{**receipt, "status": "qualified", "autoEligible": True}],
+                    }),
+                ):
+                    self.assertEqual(optimizations.qualified_auto_overrides(**common), {})
 
     def test_locked_requirements_keep_windows_file_hash_out_of_url_path(self):
         wheel = optimizations.OPTIMIZATION_ROOT / "demo_pkg-1.0.0-py3-none-any.whl"
@@ -379,6 +631,97 @@ class OptimizationPackageTests(unittest.TestCase):
             )
         safe_path.assert_not_called()
         self.assertEqual(optimizations.sys.path, original_path)
+
+    def test_startup_archives_obsolete_core_only_overlay_without_importing_it(self):
+        environment_id = 'runtime-1-deadbeef'
+        state = optimizations._default_state()
+        state.update(activeEnvironmentId=environment_id, activeTrustClass='artifact_locked_optional')
+        optimizations._write_state(state)
+        from modiff.optional_runtimes import TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID
+        recorded = {'status': 'recorded', 'manifest': {
+            'packageContracts': [{'distribution': 'transformers'}, {'distribution': 'peft'}],
+            'specs': [{'kind': 'optional_runtime', 'id': TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID}],
+        }}
+        original_path = list(optimizations.sys.path)
+        with (
+            mock.patch('modiff.base_runtime.base_runtime_status', return_value={'verified': True}),
+            mock.patch.object(optimizations, 'reserve_install', side_effect=lambda *_args: self.lease()),
+            mock.patch.object(optimizations, 'release_install'),
+            mock.patch.object(optimizations, '_environment_inspection', return_value=recorded) as inspect,
+            mock.patch.object(optimizations, '_safe_environment_path', side_effect=AssertionError('core overlay must not import')),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ):
+            self.assertIsNone(optimizations.activate_runtime_overlay())
+            self.assertEqual(os.environ['MODIFF_RUNTIME_OVERLAY_STATUS'], 'base')
+        inspect.assert_called_once_with(environment_id, verify_integrity=False)
+        archived = optimizations.read_state()
+        self.assertIsNone(archived['activeEnvironmentId'])
+        self.assertEqual(archived['previousEnvironmentId'], environment_id)
+        self.assertEqual(archived['previousTrustClass'], 'artifact_locked_optional')
+        self.assertEqual(optimizations.sys.path, original_path)
+
+    def test_startup_keeps_additional_optional_package_overlay_recovery_gate(self):
+        environment_id = 'runtime-1-deadbeef'
+        state = optimizations._default_state()
+        state.update(activeEnvironmentId=environment_id, activeTrustClass='artifact_locked_optional')
+        optimizations._write_state(state)
+        recorded = {'status': 'recorded', 'manifest': {
+            'packageContracts': [{'distribution': 'transformers'}, {'distribution': 'optimum-quanto'}],
+            'specs': [{'kind': 'optional_runtime', 'id': optimizations.TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID}],
+        }}
+        original_path = list(optimizations.sys.path)
+        with (
+            mock.patch('modiff.base_runtime.base_runtime_status', return_value={'verified': True}),
+            mock.patch.object(optimizations, 'reserve_install', side_effect=lambda *_args: self.lease()),
+            mock.patch.object(optimizations, 'release_install'),
+            mock.patch.object(optimizations, '_environment_inspection', return_value=recorded),
+            mock.patch.object(optimizations, '_safe_environment_path', side_effect=AssertionError('obsolete mixed overlay must not import')),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ):
+            self.assertIsNone(optimizations.activate_runtime_overlay())
+            self.assertEqual(os.environ['MODIFF_RUNTIME_OVERLAY_STATUS'], 'repair_required')
+        self.assertEqual(optimizations.read_state()['activeEnvironmentId'], environment_id)
+        self.assertEqual(optimizations.sys.path, original_path)
+
+    def test_public_catalog_marks_only_mandatory_core_profiles_as_base_included(self):
+        from modiff.optional_runtimes import GALLERY_MEDIA_RUNTIME_PROFILE_ID, OPTIONAL_RUNTIME_PROFILES
+        with (
+            mock.patch('modiff.base_runtime.base_runtime_status', return_value={'verified': True}),
+            mock.patch('modiff.optional_runtimes.optional_runtime_target', return_value=('linux', 'x86_64')),
+        ):
+            profiles = optimizations.public_optional_runtime_catalog()['profiles']
+        for profile in profiles:
+            roots = [package.distribution for package in OPTIONAL_RUNTIME_PROFILES[profile['id']].packages
+                     if package.role == 'runtime_root']
+            core_only = profile['id'] == GALLERY_MEDIA_RUNTIME_PROFILE_ID or (bool(roots) and set(roots) <= {'transformers', 'peft'})
+            with self.subTest(profile=profile['id']):
+                self.assertEqual(profile['baseIncluded'], core_only)
+                if core_only:
+                    self.assertFalse(profile['installActionAvailable'])
+                    self.assertFalse(profile['activationAvailable'])
+        quanto = next(profile for profile in profiles if profile['id'] == optimizations.TRANSFORMERS_MAIN_PEFT_QUANTO_RUNTIME_PROFILE_ID)
+        self.assertFalse(quanto['baseIncluded'])
+
+    def test_missing_peft_does_not_offer_obsolete_core_overlay_installation(self):
+        from modiff.optional_runtimes import (
+            TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID, TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
+            TRANSFORMERS_517_PEFT_RUNTIME_PROFILE_ID,
+        )
+        with mock.patch('modiff.base_runtime.base_runtime_status', return_value={
+            'verified': False, 'issues': ['Missing required package: peft.'],
+        }):
+            profiles = optimizations.public_optional_runtime_catalog()['profiles']
+        core_ids = {
+            TRANSFORMERS_PEFT_RUNTIME_PROFILE_ID,
+            TRANSFORMERS_MAIN_PEFT_RUNTIME_PROFILE_ID,
+            TRANSFORMERS_517_PEFT_RUNTIME_PROFILE_ID,
+        }
+        for profile in profiles:
+            if profile['id'] in core_ids:
+                with self.subTest(profile=profile['id']):
+                    self.assertTrue(profile['baseIncluded'])
+                    self.assertFalse(profile['installActionAvailable'])
+                    self.assertFalse(profile['activationAvailable'])
 
     def test_schema_one_environment_requires_repair(self):
         self.create_environment("legacy-v1")
@@ -706,6 +1049,9 @@ class OptimizationPackageTests(unittest.TestCase):
             stdout=json.dumps(
                 {
                     "supported": True,
+                    "executed": True,
+                    "device": "cpu",
+                    "backend": "inductor",
                     "compileAvailable": True,
                     "cudaAvailable": False,
                     "deviceCount": 0,
@@ -735,6 +1081,20 @@ class OptimizationPackageTests(unittest.TestCase):
         ):
             optimizations.probe_capability("torchao", runtime_fingerprint={})
         run.assert_not_called()
+
+    def test_builtin_probe_disables_bytecode_without_an_inherited_environment_flag(self):
+        result = SimpleNamespace(returncode=0, stdout='{"supported":true}', stderr="")
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(optimizations.sys, "dont_write_bytecode", True),
+            mock.patch.object(optimizations.subprocess, "run", return_value=result) as run,
+        ):
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+            optimizations.probe_capability("channels_last", runtime_fingerprint={})
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], [optimizations.sys.executable, "-B", "-c"])
+        self.assertIn("from diffusers.hooks import", command[-1])
+        self.assertNotIn("PYTHONDONTWRITEBYTECODE", run.call_args.kwargs["env"])
 
     def test_auto_combines_independently_qualified_capabilities(self):
         self.set_active_environment(self.ACTIVE_ENVIRONMENT_ID)

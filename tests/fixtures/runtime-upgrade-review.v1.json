@@ -1,0 +1,356 @@
+{
+  "lockedBase": {
+    "accelerate": [
+      "1.15.0"
+    ],
+    "aiohttp": [
+      "3.14.4"
+    ],
+    "aiohttp-cors": [
+      "0.8.1"
+    ],
+    "av": [
+      "18.1.1"
+    ],
+    "diffusers": [
+      "0.43.0"
+    ],
+    "ftfy": [
+      "6.3.1"
+    ],
+    "huggingface-hub": [
+      "1.33.0"
+    ],
+    "imageio": [
+      "2.38.0"
+    ],
+    "imageio-ffmpeg": [
+      "0.6.0"
+    ],
+    "kornia": [
+      "0.8.3"
+    ],
+    "nanoid": [
+      "2.0.0"
+    ],
+    "opencv-python": [
+      "5.0.0.93"
+    ],
+    "peft": [
+      "0.21.2"
+    ],
+    "protobuf": [
+      "7.36.2"
+    ],
+    "scipy": [
+      "1.18.1"
+    ],
+    "sentencepiece": [
+      "0.2.2"
+    ],
+    "spandrel": [
+      "0.4.2"
+    ],
+    "torch": [
+      "2.11.0",
+      "2.11.0+cu128",
+      "2.14.1+cpu",
+      "2.14.1+xpu"
+    ],
+    "torchsde": [
+      "0.2.6"
+    ],
+    "torchvision": [
+      "0.26.0",
+      "0.26.0+cu128",
+      "0.29.1+cpu",
+      "0.29.1+xpu"
+    ],
+    "transformers": [
+      "5.18.0"
+    ],
+    "yt-dlp": [
+      "2026.8.19"
+    ]
+  },
+  "lockDigest": "c4561b6ad0fe14b2e55dad03a231573e63f6024ecd177d70352bf84bcabae5d2",
+  "declarationDigest": "c9f4e3b3f46f0d2baba66f02f2f354ca07de061be252367e3d901582001722b0",
+  "installerDigest": "fd11f882c9d8b0ebf41742b10c749d9574db54fe8a5c8e1a4f0a14e3d38f34af",
+  "consumersDigest": "be06f4daa55e5ef39f209225951de85cf801164bc6991755737a8627323bebbd",
+  "profiles": {
+    "cosmos-guardrail-0.3.1": {
+      "delivery": "required",
+      "consumers": [
+        "cosmos3-distilled-image-to-video:official-modular-workflow",
+        "cosmos3-distilled-text-to-image:official-modular-workflow",
+        "cosmos3-nano:official-modular-workflow",
+        "cosmos3-super-text-to-image:official-modular-workflow"
+      ],
+      "packages": [
+        "cosmos-guardrail==0.3.1",
+        "opencv-python==5.0.0.93"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:e4222e47859407c7c4f50c8ed229c0fbffab6a1385d7744a697452fa3088d7aa",
+      "reason": "Cosmos routes require the separate safety checks with the reviewed OpenCV binding.",
+      "retest": "Repeat safety acceptance and refusal paths after Guardrail, OpenCV or Cosmos changes."
+    },
+    "gallery-media-opencv-5.0.0.93-pyav-18.1.0": {
+      "delivery": "historical",
+      "consumers": [],
+      "packages": [
+        "opencv-python-headless==5.0.0.93"
+      ],
+      "enabledTargets": [
+        "linux/x86_64",
+        "windows/x86_64"
+      ],
+      "spec": "sha256:ecc782d306a74a88464f30c3605a799d5572ec93b6fc2e464a76207c5c0ca495",
+      "reason": "The installer supplies OpenCV and PyAV directly. Older profile identities remain for history.",
+      "retest": "Verify image tracking and codec smoke on each OpenCV or PyAV update."
+    },
+    "huggingface-aiter-kernels-0.16.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "kernels==0.16.0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:759fcbe5849c12da2f0b5333fece527ce19ccb34559b7fe8041e992127bf8a36",
+      "reason": "ROCm attention depends on the selected kernels binary and accelerator architecture.",
+      "retest": "Repeat kernel dispatch and numerical comparison after a Torch, Triton, ROCm or kernels change."
+    },
+    "huggingface-diffusers-comfy-7db8167-kitchen-0243": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "diffusers==0.44.0.dev0"
+      ],
+      "enabledTargets": [],
+      "spec": "sha256:b2e87ecb846deebde44a3eb0ca8829a8b6b535f617123e9bc4b52473127634fc",
+      "reason": "The candidate source includes single-file Comfy conversion and quantization APIs. Candidate installation remains closed.",
+      "retest": "Retest converters and exact Comfy Kitchen kernels on the next stable Diffusers or Kitchen release.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-diffusers-flux3-7ecb1e1": {
+      "delivery": "base-or-provider",
+      "consumers": [
+        "flux3-klein-base:official-provider:v1",
+        "flux3-klein:official-provider:v1"
+      ],
+      "packages": [
+        "diffusers==0.41.0.dev0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64",
+        "windows/x86_64"
+      ],
+      "spec": "sha256:82017c1615d807c1808c13929f0ee10b180058b2f976e51209a80e41939a40fe",
+      "reason": "The two public FLUX.3 profiles can use the reviewed stable route. The source identity remains bound to saved specs and source audits.",
+      "retest": "Repeat tiny dispatch, weight and LoRA tests plus native image and reference runs on dependency changes.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-diffusers-flux3-7ecb1e1-bitsandbytes-0.50.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "bitsandbytes==0.50.0",
+        "diffusers==0.41.0.dev0"
+      ],
+      "enabledTargets": [
+        "windows/x86_64"
+      ],
+      "spec": "sha256:7f3fd36d78b104121e3f4253c2233a91f479a04814e994fb7b08034a7358eb1f",
+      "reason": "Separate combined provider for explicit NF4. A stable image test cannot establish NF4 placement and loading.",
+      "retest": "Verify actual NF4 CUDA arithmetic, offload, package identity and rollback after Diffusers, Torch or bitsandbytes changes.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-diffusers-h3-image-875373a": {
+      "delivery": "base-or-provider",
+      "consumers": [
+        "minimax-h3-image:official-provider:v1"
+      ],
+      "packages": [
+        "diffusers==0.42.0.dev0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64",
+        "windows/x86_64"
+      ],
+      "spec": "sha256:d62fc7d21e266b47e1845f271d89b00a1af6dec2db2eef55e75c43ead107a940",
+      "reason": "Stable contracts, heads, schedule and text, edit and ordered reference pixels match the official mini pipeline. Keep the source profile for reproducibility.",
+      "retest": "Repeat all three split-stage comparisons on each Diffusers upgrade. Trained image offload and device qualification are separate.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-diffusers-ideogram46-7db8167": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "diffusers==0.44.0.dev0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64",
+        "macos/arm64",
+        "windows/x86_64"
+      ],
+      "spec": "sha256:055df3eee07c90175eee8217312905bf66788d398682b9035c80dd2dd8400a74",
+      "reason": "Ideogram 4.6 requires APIs newer than the release in the base installation.",
+      "retest": "Check trained generation and ordered editing on the next stable Diffusers release.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-diffusers-video-d0b9b1b": {
+      "delivery": "base-or-provider",
+      "consumers": [
+        "minimax-h3:official-provider:v1",
+        "pika-h3-flex:official-provider:v1"
+      ],
+      "packages": [
+        "diffusers==0.42.0.dev0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:6b49afb6e8a2e69c86e1d93bb5173d69a3864d3ef5834c118afadababe9cdb20",
+      "reason": "Stable MiniMax H3 and Pika preserve the explicit sampler and joint audio/video adapter path in the tiny dispatch tests. The historical source remains reproducible independently.",
+      "retest": "Repeat scheduler, state, PEFT and all conditioned joint output probes on each Diffusers upgrade. Verify trained exports and resource use separately.",
+      "reviewedAgainst": [
+        "0.43.0"
+      ]
+    },
+    "huggingface-metal-kernels-0.16.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "kernels==0.16.0"
+      ],
+      "enabledTargets": [
+        "macos/arm64"
+      ],
+      "spec": "sha256:2c0d8531e6047fc9f3317222f34baef40071220098582710ce0707d01d74afe2",
+      "reason": "Apple Silicon Flash SDPA uses optional hardware-specific kernels.",
+      "retest": "Verify dispatch and attention results on Metal after any Torch, OS or kernels update."
+    },
+    "huggingface-transformers-main-96fe6dce-peft-0.20.0": {
+      "delivery": "historical",
+      "consumers": [],
+      "packages": [
+        "peft==0.20.0",
+        "transformers==5.16.0.dev0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:cb2440a5034b7c6962e82567a354f0afc13bfe7751cbaa8b8f84791d4172eafe",
+      "reason": "Saved identity only. The resolved model profiles use ordinary Transformers and PEFT.",
+      "retest": "Verify base installation, actual CLIP and LoRA smoke, and saved identities after library changes."
+    },
+    "huggingface-transformers-main-96fe6dce-peft-0.20.0-bitsandbytes-0.50.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "bitsandbytes==0.50.0"
+      ],
+      "enabledTargets": [
+        "windows/x86_64"
+      ],
+      "spec": "sha256:3905f3876edeb3a6cb79af897a3d04d8836d3a63573fec12ce3fccf4ddb67053",
+      "reason": "Explicit NF4 depends on the optional bitsandbytes kernels. Transformers and PEFT come from base.",
+      "retest": "Test quantization, placement and rollback on changes to bitsandbytes, Torch, Transformers and PEFT."
+    },
+    "huggingface-transformers-main-96fe6dce-peft-0.20.0-gguf-0.19.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "gguf==0.19.0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:a92395e7b3a652a2badbeb346d336de96819dc83e5698801825feef4aecf52ec",
+      "reason": "GGUF checkpoint support uses the optional GGUF distribution with base libraries.",
+      "retest": "Exercise real GGUF conversion after a GGUF, Transformers or Diffusers change."
+    },
+    "huggingface-transformers-main-96fe6dce-peft-0.20.0-quanto-0.2.7": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "optimum-quanto==0.2.7"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:b5cf3eaff6041fd898066eeebbc5606d21b6b60426f0d26c2237ef45e394c9cd",
+      "reason": "The optional package provides Quanto quantization over the installed base.",
+      "retest": "Check quantized components on Quanto, Torch or model-library updates."
+    },
+    "huggingface-transformers-peft-5.14.1-0.20.0": {
+      "delivery": "historical",
+      "consumers": [],
+      "packages": [
+        "peft==0.20.0",
+        "transformers==5.14.1"
+      ],
+      "enabledTargets": [
+        "linux/x86_64",
+        "windows/x86_64"
+      ],
+      "spec": "sha256:b8a09a45113dd14c56688e4cae7592174b61683846f4b03da1117920125af5ee",
+      "reason": "Saved identity only. The resolved model profiles use ordinary Transformers and PEFT.",
+      "retest": "Verify base installation, actual CLIP and LoRA smoke, and saved identities after library changes."
+    },
+    "huggingface-transformers-peft-5.17.0-0.20.0": {
+      "delivery": "historical",
+      "consumers": [],
+      "packages": [
+        "peft==0.20.0",
+        "transformers==5.17.0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:3ab9ce98b19d6246f3861cc23941f669f06228369b0e679cebe55970e7df92c3",
+      "reason": "Saved identity only. The resolved model profiles use ordinary Transformers and PEFT.",
+      "retest": "Verify base installation, actual CLIP and LoRA smoke, and saved identities after library changes."
+    },
+    "pytorch-torchao-0.17.0": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "torchao==0.17.0"
+      ],
+      "enabledTargets": [
+        "linux/x86_64"
+      ],
+      "spec": "sha256:433f7dbf2654a60e7de4e42c979554fd119f2c6b8ce202a0ca71399d3f672cd6",
+      "reason": "Explicit TorchAO feature support follows Torch ABI and offload behavior.",
+      "retest": "Verify dtype, device hooks and component lifetimes after a Torch or TorchAO change."
+    },
+    "triton-windows-3.6.0.post26": {
+      "delivery": "feature",
+      "consumers": [],
+      "packages": [
+        "triton-windows==3.6.0.post26"
+      ],
+      "enabledTargets": [
+        "windows/x86_64"
+      ],
+      "spec": "sha256:8df8112ac36cd330975658f01db296f2174791beeaeb44067a65cf7f876cbed8",
+      "reason": "Optional compiled Windows Triton requires the matching PyTorch and CUDA runtime.",
+      "retest": "Exercise the Windows kernel smoke on Triton, CUDA or Torch updates."
+    }
+  }
+}

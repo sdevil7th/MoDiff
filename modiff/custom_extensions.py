@@ -19,10 +19,29 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 from types import ModuleType
 
 from packaging.requirements import Requirement, InvalidRequirement
+
+# Workers use separate ExtensionStore instances for discovery and activation.
+# On Windows an open reader can prevent os.replace of the approval document.
+_APPROVAL_LOCK = threading.RLock()
+
+
+def _replace_record(source, destination):
+    """Retry only the atomic rename during a transient Windows sharing conflict."""
+    for attempt in range(6):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.01 * (2 ** attempt))
+
 
 MAX_FILES = 256
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -64,13 +83,25 @@ def json_object(content, label):
     return value
 
 
+def _read_source(path):
+    # CPython can allocate the requested size even for an empty file.
+    # Size the allocation to this open file and reject growth or truncation.
+    with path.open("rb") as reader:
+        size = os.fstat(reader.fileno()).st_size
+        if not 0 <= size <= MAX_FILE_BYTES:
+            raise ExtensionError("Extension file exceeds 2 MiB.")
+        content = reader.read(size + 1)
+        if len(content) != size:
+            raise ExtensionError("Source changed while reading. Inspect it again.")
+        return content
+
+
 def source_files(root, *, hub=False):
     """Read a bounded code package; never copy weights, environments or credentials."""
     if not _linked(root) and root.is_file() and root.suffix == ".py":
         if root.stat().st_size > MAX_FILE_BYTES:
             raise ExtensionError("Python node file exceeds 2 MiB.")
-        with root.open("rb") as reader:
-            return python_node_files(reader.read(MAX_FILE_BYTES + 1))
+        return python_node_files(_read_source(root))
     if _linked(root) or not root.is_dir():
         raise ExtensionError("Extension source must be a regular directory, not a link.")
     files, total, count = {}, 0, 0
@@ -97,13 +128,22 @@ def source_files(root, *, hub=False):
             elif path.suffix.lower() in SOURCE_SUFFIXES:
                 if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
                     raise ExtensionError("Extension file is not regular or exceeds 2 MiB.")
-                with path.open("rb") as reader:
-                    content = reader.read(MAX_FILE_BYTES + 1)
+                content = _read_source(path)
                 total += len(content)
                 if len(content) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES or len(files) >= MAX_FILES:
                     raise ExtensionError("Extension source exceeds its file/byte limit.")
                 files[path.relative_to(root).as_posix()] = content
     return files
+
+
+def _syntax(content, filename):
+    try:
+        tree = ast.parse(content, filename=filename)
+        if sum(1 for _ in ast.walk(tree)) > 100_000:
+            raise ExtensionError("Python source is too complex for a static preview.")
+        return tree
+    except (RecursionError, OverflowError) as error:
+        raise ExtensionError("Python source is too deeply nested.") from error
 
 
 def python_node_files(content):
@@ -112,7 +152,7 @@ def python_node_files(content):
         raise ExtensionError("Python node file exceeds 2 MiB.")
     try:
         text = content.decode("utf-8-sig")
-        tree = ast.parse(text, filename="main.py")
+        tree = _syntax(text, "main.py")
     except (UnicodeError, SyntaxError) as error:
         raise ExtensionError(f"Invalid Python node: {error}") from error
     declarations = {}
@@ -241,7 +281,7 @@ def _preview(files):
     for filename, content in files.items():
         if not filename.endswith(".py"):
             continue
-        tree = ast.parse(content, filename=filename)
+        tree = _syntax(content, filename)
         if filename != "main.py":
             continue
         constants = {}
@@ -263,6 +303,7 @@ def _preview(files):
                 "label": statement.name,
                 "category": "Custom",
                 "description": ast.get_docstring(statement) or "",
+                "searchTerms": [],
                 "params": {},
             }
             for field in statement.body:
@@ -284,19 +325,50 @@ def _preview(files):
             nodes[statement.name] = node
     if len(nodes) > 256:
         raise ExtensionError("An extension may declare at most 256 nodes.")
+    metadata_size = 0
     for action, node in nodes.items():
+        if action in {"__proto__", "constructor", "prototype"}:
+            raise ExtensionError("Unsafe action name.")
+        terms = node.pop("searchTerms")
+        if (not isinstance(terms, list) or len(terms) > 32
+                or any(not isinstance(term, str) or not term.strip() or len(term) > 96 for term in terms)):
+            raise ExtensionError("searchTerms must be a list of up to 32 nonempty terms of at most 96 characters.")
+        if terms:
+            node["searchTerms"] = list(dict.fromkeys(term.strip() for term in terms))
         if not isinstance(node["label"], str) or not node["label"]:
             node["label"] = action
+        if not isinstance(node["category"], str) or not isinstance(node["description"], str):
+            raise ExtensionError("Use text for the category and description.")
         if not isinstance(node["params"], dict) or len(node["params"]) > 256:
             raise ExtensionError("Node params must be an object with at most 256 fields.")
         for key, field in node["params"].items():
             if (
-                not isinstance(key, str)
+                not isinstance(key, str) or not key or len(key) > 256
                 or key in {"__proto__", "constructor", "prototype"}
                 or not isinstance(field, dict)
             ):
                 raise ExtensionError("Node params must map safe field names to objects.")
-        json.dumps(node, allow_nan=False)
+            if any(not isinstance(field.get(attr, ""), str) for attr in ("display", "label", "description")):
+                raise ExtensionError(f"Use text for {key} labels, descriptions and display.")
+        owners = set()
+        for key, field in node["params"].items():
+            if "fallbackFor" not in field:
+                continue
+            target = field["fallbackFor"]
+            socket = node["params"].get(target) if isinstance(target, str) else None
+            if (not socket or socket.get("display") != "input" or socket.get("required") is not False
+                    or field.get("display") in ("input", "output") or not field.get("type")
+                    or field.get("type") != socket.get("type") or target in owners):
+                raise ExtensionError(f"{key}.fallbackFor must name a unique, optional input of the same type.")
+            owners.add(target)
+        # Repeated references to a shared literal can expand a small source
+        # into a large response. Limit the serialized preview, including defaults.
+        try:
+            metadata_size += len(json.dumps(node, allow_nan=False))
+        except (ValueError, TypeError, RecursionError) as error:
+            raise ExtensionError("Use JSON-compatible values in node declarations.") from error
+        if metadata_size > MAX_TOTAL_BYTES:
+            raise ExtensionError("The node declarations exceed the preview size limit.")
     return {"kind": "python", "nodes": nodes, "diagnostics": diagnostics}
 
 
@@ -361,6 +433,10 @@ class ExtensionStore:
         return self.root / name
 
     def _state(self):
+        with _APPROVAL_LOCK:
+            return self._read_state()
+
+    def _read_state(self):
         file = self.root / ".extensions.json"
         if not file.exists():
             return {}
@@ -372,14 +448,18 @@ class ExtensionStore:
         return state
 
     def _save(self, name, record):
+        with _APPROVAL_LOCK:
+            self._save_record(name, record)
+
+    def _save_record(self, name, record):
         self.root.mkdir(parents=True, exist_ok=True)
-        state = self._state()
+        state = self._read_state()
         state[name] = record
         fd, temporary = tempfile.mkstemp(prefix=".extensions-", dir=self.root)
         try:
             with os.fdopen(fd, "w") as writer:
                 json.dump(state, writer, sort_keys=True)
-            os.replace(temporary, self.root / ".extensions.json")
+            _replace_record(temporary, self.root / ".extensions.json")
         finally:
             Path(temporary).unlink(missing_ok=True)
 
@@ -539,13 +619,16 @@ class ExtensionStore:
                     files[relative] = git("-C", str(checkout), "cat-file", "blob", object_id)
                     total += size
             elif kind == "hub":
-                from huggingface_hub import snapshot_download
+                from huggingface_hub import constants, snapshot_download
                 from huggingface_hub.utils import validate_repo_id
 
                 validate_repo_id(source)
+                # Even exact commits can trigger an upstream tree lookup.
+                # Offline staging must explicitly request cached files only.
                 snapshot = Path(
                     snapshot_download(
-                        source, revision=revision, allow_patterns=["*.py", "*.json", "*.toml", "*.txt", "*.md"]
+                        source, revision=revision, local_files_only=constants.HF_HUB_OFFLINE,
+                        allow_patterns=["*.py", "*.json", "*.toml", "*.txt", "*.md"]
                     )
                 )
                 if (
@@ -658,6 +741,11 @@ class ExtensionStore:
                 raise ExtensionError(f"{action} must be a NodeBase subclass exported from main.py.")
             if not callable(getattr(klass, "execute", None)):
                 raise ExtensionError(f"{action} must implement execute() returning its declared outputs.")
+            terms = item["preview"]["nodes"].get(action, {}).get("searchTerms")
+            if terms:
+                registry[action]["searchTerms"] = terms
+            else:
+                registry[action].pop("searchTerms", None)
         json.dumps(registry, allow_nan=False)
         return registry
 
@@ -674,9 +762,11 @@ class ExtensionStore:
         record = {**self._state().get(name, {}), "enabled": False, "diagnostic": None}
         self._save(name, record)
         try:
+            from modiff.custom_review import remember
             registry = self._load(item)
             if self.inspect(name)["codeHash"] != code_hash:
                 raise ExtensionError("Source changed during import. Review and reload after editing is complete.")
+            remember(self, item, source_files(Path(item["path"])))
         except Exception as error:
             self.unload(name)
             record["diagnostic"] = f"{type(error).__name__}: {error}"[:2048]

@@ -89,6 +89,25 @@ class DataViewer(NodeBase):
         return {"output": str(value)}
 
 
+class ConnectedMedia(NodeBase):
+    """Connect a typed output to choose a compatible action for this stage."""
+
+    label = "Connect media"
+    category = "primitive"
+    params = {
+        "stage": {"type": "string", "hidden": True, "options": ["export", "preview", "upscale", "control-map"], "default": "export"},
+        "source": {
+            "label": "Media or data", "display": "input", "required": True,
+            "type": ["image", "video", "video_asset", "audio", "latent", "string", "int", "float", "bool", "dict", "collection", "json"],
+        },
+    }
+
+    def execute(self, **kwargs):
+        # Authoring resolves this socket to an ordinary, typed exporter. A raw
+        # unresolved graph has neither a reviewed writer nor a delivery format.
+        raise ValueError("Connect a typed output on the canvas or choose a specific stage action before running.")
+
+
 class ExportData(NodeBase):
     """Persist one bounded JSON or text value under the app-owned data root."""
 

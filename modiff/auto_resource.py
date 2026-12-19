@@ -6,11 +6,15 @@ import json
 import math
 import os
 import re
+from statistics import median
 import time
 from pathlib import Path
 from typing import Any, Callable
 
 from modiff.optimization_packages import qualified_auto_overrides, workload_key_for_form
+from modiff.artifact_weight_memory import artifact_parameter_lower_bound, artifact_parameter_conversion_reserve, impossible_parameter_residency, native_cpu_parameter_residency
+from modiff.native_image_auto_placement import declared_image_owner
+from modiff.flux3_auto_resource import BOUNDED_RECIPE_IDS
 
 from modiff.diffusers_offload_modes import (
     OFFLOAD_MODE_GROUP_CPU,
@@ -18,6 +22,7 @@ from modiff.diffusers_offload_modes import (
     OFFLOAD_MODE_MODEL_CPU,
     OFFLOAD_MODE_NONE,
     OFFLOAD_MODE_SEQUENTIAL_CPU,
+    disk_quantization_issue,
 )
 from modiff.diffusers_profiles import (
     ACE_STEP_REPO,
@@ -32,20 +37,24 @@ from modiff.diffusers_profiles import (
     LTX_VIDEO_REPO,
     QWEN_IMAGE_2512_PREQUANTIZED_REPO,
     QWEN_IMAGE_2512_REPO,
+    DIFFUSERS_EXECUTION_PROFILES,
     execution_profiles_for_execution,
     optional_runtime_profile_ids_for_execution,
 )
 from modiff.hardware import disk_snapshot, get_hardware_snapshot, system_memory_snapshot
 from modiff.model_artifact_catalog import (
+    pipeline_layout_issue,
     AUTO_TRUST_LEVELS,
     catalog_artifact,
     catalog_model,
+    catalog_repository_pin,
     catalog_revision,
     community_artifact_is_discoverable,
 )
 from modiff.optional_runtimes import public_optional_runtime_profiles
-from modiff.optional_runtime_execution import optional_runtime_requirement_for_execution
+from modiff.optional_runtime_execution import optional_runtime_requirement_for_execution, optional_runtime_requirement_for_profiles
 from modiff.studio_execution_specs import (
+    ANIMATEDIFF_MOTION_REPO,
     studio_auto_model_requirements,
     studio_execution_spec_for_pair,
     studio_model_dependencies_for_pair,
@@ -344,9 +353,15 @@ AUTO_MODEL_REQUIREMENTS: dict[str, dict[str, Any]] = {
 }
 
 AUTO_MODEL_REQUIREMENTS.update(studio_auto_model_requirements())
+for _declared_requirement in AUTO_MODEL_REQUIREMENTS.values():
+    # These tiers are checked against advertised machine totals by
+    # _requirements_missing, not additive free memory for a model load.
+    _declared_requirement.setdefault("memorySemantics", "machine_capacity")
 
 
-def _auto_requirements_for_pair(model_type: str, mode: str) -> dict[str, Any] | None:
+def _auto_requirements_for_pair(
+    model_type: str, mode: str, execution_profile_id: str | None = None,
+) -> dict[str, Any] | None:
     """Return the exact effective Auto specification for one declared pair.
 
     Resource requirements may be shared by several modes, but their loader
@@ -376,10 +391,25 @@ def _auto_requirements_for_pair(model_type: str, mode: str) -> dict[str, Any] | 
     if normalized_mode not in supported_tasks:
         return None
 
-    profiles = execution_profiles_for_execution(normalized_model, normalized_mode)
+    if execution_profile_id is not None:
+        # A native operation recipe can reuse the same model's declared
+        # capacity class without executing its historical whole-pipeline
+        # loader. Exact profile selection changes the executable target only;
+        # it neither grants a new task/model nor upgrades resource evidence.
+        if not isinstance(execution_profile_id, str) or execution_profile_id != execution_profile_id.strip():
+            return None
+        selected = DIFFUSERS_EXECUTION_PROFILES.get(execution_profile_id)
+        profiles = (selected,) if (
+            selected is not None and selected.model_type == normalized_model
+            and normalized_mode in selected.modes
+        ) else ()
+    else:
+        profiles = execution_profiles_for_execution(normalized_model, normalized_mode)
     if len(profiles) != 1:
         return None
     profile = profiles[0]
+    if requirements.get('declaredExecutionProfileIds') is not None and profile.id not in requirements['declaredExecutionProfileIds']:
+        return None
     effective = {
         **requirements,
         "supportedTasks": [normalized_mode],
@@ -393,6 +423,8 @@ def _auto_requirements_for_pair(model_type: str, mode: str) -> dict[str, Any] | 
         "compatibleRepos": list(profile.compatible_repos),
         "modelDependencies": studio_model_dependencies_for_pair(normalized_model, normalized_mode),
     }
+    if profile.operation_recipe:
+        effective["supportedOffloadModes"] = list(profile.supported_offload_modes)
     allowed_lower_memory_repos = {
         repo
         for repo in (profile.fallback_repo, *profile.compatible_repos)
@@ -479,9 +511,12 @@ def _cache_dirs_for_record(record: dict[str, Any]) -> list[str]:
         cache_dirs.append(str(record["cache_dir"]))
 
     seen_cache_dirs = []
+    seen_keys = set()
     for cache_dir in cache_dirs:
-        normalized = str(Path(cache_dir).expanduser()).lower()
-        if normalized not in seen_cache_dirs:
+        normalized = str(Path(cache_dir).expanduser())
+        key = os.path.normcase(normalized)
+        if key not in seen_keys:
+            seen_keys.add(key)
             seen_cache_dirs.append(normalized)
     return seen_cache_dirs
 
@@ -507,21 +542,12 @@ def _snapshot_dirs_for_model(repo_id: str, record: dict[str, Any]) -> list[Path]
     return snapshot_dirs
 
 
-def _repo_plan_path(repo_id: str, cache_dir: str | os.PathLike[str]) -> Path:
-    return _hf_repo_cache_dir(repo_id, cache_dir) / ".modiff_download_plan.json"
-
-
 def _download_plan_for_repo(repo_id: str, cache_dirs: list[str]) -> dict[str, Any] | None:
+    from utils.huggingface import read_repo_download_plan
+
     for cache_dir in cache_dirs:
-        plan_path = _repo_plan_path(repo_id, cache_dir)
-        if not plan_path.exists():
-            continue
-        try:
-            with plan_path.open("r", encoding="utf-8") as handle:
-                plan = json.load(handle)
-        except (OSError, json.JSONDecodeError, TypeError):
-            continue
-        if isinstance(plan, dict):
+        plan = read_repo_download_plan(repo_id, cache_dir)
+        if plan is not None:
             return plan
     return None
 
@@ -721,6 +747,7 @@ def _validate_snapshot_shards(snapshot_dir: Path, expected_files: list[dict[str,
     )
     return {
         "complete": bool(has_weight_file),
+        "metadataOnly": not has_weight_file,
         "reason": "No shard index files found; direct weight files are present." if has_weight_file else "No local weight files were found in the snapshot.",
         "missingFiles": [],
         "corruptFiles": [],
@@ -759,6 +786,15 @@ def _artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | No
         else []
     )
     planned_revision = str(download_plan.get("revision") or "") if isinstance(download_plan, dict) else ""
+    motion_pin = catalog_repository_pin(repo_id) if repo_id.lower() == ANIMATEDIFF_MOTION_REPO.lower() else None
+    if motion_pin:
+        # Older download receipts can name a different weight variant at the
+        # same commit. The live loaders select the current exact catalog files.
+        planned_revision = catalog_revision(repo_id)
+        expected_files = [
+            {"name": "config.json"},
+            {"name": motion_pin["weightName"], "size": motion_pin["byteSize"]},
+        ]
     # Download-plan receipts created before immutable catalog pins were added
     # do not contain ``revision`` even though the scanned cache record does.
     # Recover the catalog pin only when that exact snapshot is actually
@@ -782,6 +818,21 @@ def _artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | No
         active_files.extend(_active_repo_download_files(_hf_repo_cache_dir(repo_id, cache_dir)))
     active_files = list(dict.fromkeys(active_files))
     snapshot_dirs = _snapshot_dirs_for_model(repo_id, record)
+    if motion_pin:
+        from utils.huggingface import exact_cached_snapshot_path
+
+        snapshot_dirs = [path for path in snapshot_dirs if path.name == planned_revision]
+        if snapshot_dirs:
+            try:
+                selected = exact_cached_snapshot_path(motion_pin["repo"], planned_revision, motion_pin["weightName"])
+            except FileNotFoundError:
+                # The existing snapshot scan identifies the missing required files.
+                pass
+            except (ValueError, OSError):
+                snapshot_dirs = []
+            else:
+                # Validate the entire selection where the execution loader opens it.
+                snapshot_dirs = [selected]
     if not snapshot_dirs:
         return {
             "installed": True,
@@ -836,6 +887,9 @@ def _artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | No
         "installed": True,
         "complete": False,
         "repairRequired": True,
+        "metadataOnly": bool(checked) and not active_files and all(
+            result.get("metadataOnly") is True for result in checked
+        ),
         "reason": first_reason,
         "missingFiles": missing_files[:25],
         "corruptFiles": corrupt_files[:25],
@@ -847,6 +901,39 @@ def _artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | No
     }
 
 
+def _reviewed_revision_observations(repo_id, observations, snapshots):
+    """Check revision-only pipeline inputs in the loader's own snapshot.
+
+    A manual installation may omit Hub repository metadata. An explicit
+    catalog file selection always retains its stricter file list.
+    """
+    from utils.huggingface import read_repo_download_plan
+
+    order = ("revision_missing", "absent", "partial", "damaged", "inaccessible", "complete")
+    states = {}
+    for item in observations:
+        revision, state = item["revision"], item["state"]
+        missing = set(item.get("missingFiles", ()))
+        if item["complete"] or (state == "absent" and missing and missing <= {".gitattributes", "README.md"}):
+            snapshot = snapshots[(revision, tuple(item["files"]))]
+            receipt = read_repo_download_plan(repo_id, snapshot.parents[2])
+            # Never use an unrelated variant's receipt as a list of
+            # filesystem paths. Only the reviewed names are eligible.
+            expected = []
+            if receipt and receipt.get("revision") == revision:
+                expected = [row for row in receipt["files"]
+                            if isinstance(row, dict) and row.get("name") in item["files"]]
+            result = _validate_snapshot_shards(snapshot, expected)
+            state = (
+                "complete" if result["complete"] else
+                "damaged" if result["corruptFiles"] else
+                "inaccessible" if not result["missingFiles"] else "absent"
+            )
+        states[revision] = max(states.get(revision, "revision_missing"), state, key=order.index)
+    return [{"revision": revision, "complete": state == "complete", "state": state}
+            for revision, state in states.items()]
+
+
 def artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Return the runnable installation state for one cached Hub repository.
 
@@ -855,7 +942,15 @@ def artifact_cache_status(repo_id: str, local_models: list[dict[str, Any]] | Non
     endpoints must use the same shard/plan validation as Auto readiness instead
     of treating every scanned revision as installed.
     """
-    return _artifact_cache_status(repo_id, local_models)
+    status = _artifact_cache_status(repo_id, local_models)
+    if isinstance(_local_model_record(local_models, repo_id), dict):
+        from utils.huggingface import observed_catalog_cache_selections
+        snapshots = {}
+        observations = observed_catalog_cache_selections(repo_id, snapshots=snapshots)
+        if observations is not None:
+            status["observedSelections"] = observations
+            status["observedRevisions"] = _reviewed_revision_observations(repo_id, observations, snapshots)
+    return status
 
 
 def artifact_revision_cache_status(
@@ -958,6 +1053,10 @@ def _candidate_history_signature(
         "artifact": str(candidate.get("resolvedArtifact") or candidate.get("artifact") or candidate.get("modelRepo") or ""),
         "artifactRevision": str(resolved.get("revision") or candidate.get("artifactRevision") or "unversioned"),
         "dtype": str(candidate.get("dtype") or ""),
+        **({'weightFormat': str(candidate['weightFormat'])}
+           if candidate.get('weightFormat') not in (None, '', 'native') else {}),
+        **({'textEncoderQuantization': deepcopy(candidate['textEncoderQuantization'])}
+           if candidate.get('textEncoderQuantization') is not None else {}),
         "quantizationMode": str(candidate.get("quantizationMode") or "none"),
         "quantizedComponents": [str(item) for item in candidate.get("quantizedComponents") or []],
         "offloadMode": str(candidate.get("offloadMode") or ""),
@@ -1267,7 +1366,11 @@ def _candidate_workload_signature(candidate: dict[str, Any]) -> dict[str, Any]:
         keys = ("width", "height", "numFrames", "batchSize", "steps")
     else:
         keys = ("width", "height", "batchSize", "steps")
-    return {key: generation.get(key) for key in keys if generation.get(key) is not None}
+    result = {key: generation.get(key) for key in keys if generation.get(key) is not None}
+    if candidate.get('weightFormat') in {'fp8r', 'nvfp4'}:
+        result.update(referenceWorkload=generation.get('referenceWorkload', []),
+                      maxSequenceLength=generation.get('maxSequenceLength'))
+    return result
 
 
 def auto_resource_history_key(
@@ -1301,6 +1404,9 @@ def _runtime_candidate_from_hints(runtime_hints: dict[str, Any] | None) -> dict[
         "modelRepo": runtime_hints.get("modelRepo"),
         "resolvedArtifact": runtime_hints.get("resolvedArtifact") or runtime_hints.get("resolvedModelRepo"),
         "dtype": runtime_hints.get("dtype"),
+        "weightFormat": runtime_hints.get('weightFormat', 'native'),
+        **({'textEncoderQuantization': deepcopy(runtime_hints['textEncoderQuantization'])}
+           if runtime_hints.get('textEncoderQuantization') is not None else {}),
         "quantizationMode": runtime_hints.get("quantizationMode"),
         "quantizedComponents": runtime_hints.get("quantizedComponents") if isinstance(runtime_hints.get("quantizedComponents"), list) else [],
         "offloadMode": runtime_hints.get("offloadMode"),
@@ -1333,6 +1439,9 @@ def _history_candidate_summary(candidate: dict[str, Any]) -> dict[str, Any]:
         "artifact": candidate.get("resolvedArtifact") or candidate.get("artifact") or candidate.get("modelRepo"),
         "artifactRevision": resolved.get("revision") or candidate.get("artifactRevision"),
         "dtype": candidate.get("dtype"),
+        "weightFormat": candidate.get('weightFormat', 'native'),
+        **({'textEncoderQuantization': deepcopy(candidate['textEncoderQuantization'])}
+           if candidate.get('textEncoderQuantization') is not None else {}),
         "quantizationMode": candidate.get("quantizationMode"),
         "quantizedComponents": candidate.get("quantizedComponents") if isinstance(candidate.get("quantizedComponents"), list) else [],
         "offloadMode": candidate.get("offloadMode"),
@@ -1381,6 +1490,10 @@ def _normalized_measurement(measurement: dict[str, Any] | None) -> dict[str, Any
         "driverAllocatedBytes",
         "processRssBytes",
         "peakMeasurementVersion",
+        "memorySampleIntervalMs",
+        "memorySampleCount",
+        "sampledPeakAllocatedBytes",
+        "sampledPeakDriverAllocatedBytes",
     ):
         value = measurement.get(key)
         if value is None:
@@ -1389,7 +1502,7 @@ def _normalized_measurement(measurement: dict[str, Any] | None) -> dict[str, Any
             normalized[key] = float(value) if key == "elapsedSeconds" else int(value)
         except (TypeError, ValueError):
             continue
-    for key in ("backend", "device"):
+    for key in ("backend", "device", "memoryPeakMethod"):
         value = measurement.get(key)
         if value not in (None, ""):
             normalized[key] = str(value)
@@ -1427,8 +1540,18 @@ def record_auto_resource_success(
         entry["lastMeasurement"] = normalized_measurement
         elapsed = normalized_measurement.get("elapsedSeconds")
         previous_best = entry.get("bestElapsedSeconds")
-        if elapsed is not None and (previous_best is None or elapsed < float(previous_best)):
-            entry["bestElapsedSeconds"] = elapsed
+        if elapsed is not None and math.isfinite(elapsed) and elapsed > 0:
+            if previous_best is None or elapsed < float(previous_best):
+                entry["bestElapsedSeconds"] = elapsed
+            previous = entry.get("recentElapsedSeconds")
+            window = [t for t in previous[-4:] if _valid_duration(t)] if isinstance(previous, list) else []
+            window.append(elapsed)
+            entry["recentElapsedSeconds"] = window
+            entry["medianElapsedSeconds"] = median(window)
+            # Keep the browser's 4x instability guard. With a full window,
+            # tolerate one slow start and one unusually fast measurement.
+            band = sorted(window)[1:-1] if len(window) == 5 else window
+            entry["timingStable"] = max(band) / min(band) <= 4
         peak = normalized_measurement.get("peakAllocatedBytes")
         previous_peak = entry.get("maxObservedPeakAllocatedBytes")
         if peak is not None and (previous_peak is None or peak > int(previous_peak)):
@@ -1554,7 +1677,7 @@ def _disk_snapshot(
 def _mps_accelerator(name: Any = None, device: dict[str, Any] | None = None) -> dict[str, Any]:
     device = device if isinstance(device, dict) else {}
     total = _safe_int(device.get("planning_memory_total") or device.get("vram_total"))
-    free = _safe_int(device.get("planning_memory_free") or device.get("vram_free"))
+    free = _first_known_int(device.get("planning_memory_free"), device.get("vram_free"))
     return {
         "kind": "mps",
         "backend": "mps",
@@ -1598,7 +1721,7 @@ def _normalized_accelerator_snapshot(normalized_hardware: dict[str, Any] | None)
         total = _safe_int(device.get("planning_memory_total") or device.get("vram_total"))
         if total is None:
             total = _safe_int(device.get("torch_vram_total"))
-        free = _safe_int(device.get("planning_memory_free") or device.get("vram_free"))
+        free = _first_known_int(device.get("planning_memory_free"), device.get("vram_free"))
         if free is None:
             free = _safe_int(device.get("torch_vram_free"))
         return {
@@ -1632,7 +1755,7 @@ def _normalized_accelerator_snapshot(normalized_hardware: dict[str, Any] | None)
     device = device_by_kind["xpu"]
     if device is not None:
         total = _safe_int(device.get("planning_memory_total") or device.get("vram_total") or device.get("torch_vram_total"))
-        free = _safe_int(device.get("planning_memory_free") or device.get("vram_free") or device.get("torch_vram_free"))
+        free = _first_known_int(device.get("planning_memory_free"), device.get("vram_free"), device.get("torch_vram_free"))
         return {
             "kind": "xpu",
             "backend": "xpu",
@@ -1789,6 +1912,10 @@ def _apply_catalog_hardware_support(
             continue
         artifact = catalog_artifact(str(item.get("modelType") or ""), str(item.get("artifact") or ""))
         missing: list[str] = []
+        layout_issue = pipeline_layout_issue(str(item.get("artifact") or ""))
+        if layout_issue:
+            missing.append(layout_issue)
+            item["installTarget"] = None
         if artifact:
             supported_platforms = {str(value).lower() for value in artifact.get("supportedPlatforms") or []}
             supported_architectures = {str(value).lower() for value in artifact.get("supportedArchitectures") or []}
@@ -1883,6 +2010,15 @@ def _safe_int(value: Any) -> int | None:
         return None
 
 
+def _first_known_int(*values: Any) -> int | None:
+    # Zero free bytes is a known exhausted pool, not a missing measurement.
+    for value in values:
+        parsed = _safe_int(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
 def _vram_band(total_bytes: int | None) -> str:
     if not total_bytes:
         return "unknown"
@@ -1939,6 +2075,8 @@ def _requirements_missing(
     actual_accelerator = accelerator_state.get("kind")
     if accelerator == "cuda" and actual_accelerator != "cuda":
         missing.append("CUDA accelerator required")
+    elif accelerator == "mps" and actual_accelerator != "mps":
+        missing.append("Apple MPS accelerator required")
     elif accelerator == "cuda_or_mps" and actual_accelerator not in {"cuda", "mps"}:
         missing.append("CUDA or MPS accelerator required")
     elif accelerator in {"cuda_or_mps_or_xpu", "gpu"} and actual_accelerator not in {"cuda", "mps", "xpu"}:
@@ -2101,6 +2239,11 @@ def _candidate(
     device_map: str | None = None,
     reviewed_native_artifact: bool = False,
 ) -> dict[str, Any]:
+    requirements = deepcopy(requirements or {})
+    if requirements:
+        # Every built-in candidate constructor receives the same static
+        # capacity tiers that _requirements_missing checked against totals.
+        requirements.setdefault("memorySemantics", "machine_capacity")
     missing = list(requirements_missing or [])
     known_bad = list(known_bad_reasons or [])
     if manual_only_reason:
@@ -2239,7 +2382,16 @@ def _candidate(
             "actionLabel": action_label,
             "repair": repair_required,
         },
-        "requirements": requirements or {},
+        "requirements": requirements,
+        "memorySemantics": requirements.get("memorySemantics"),
+        "workingMemoryRequirements": requirements.get("workingMemoryRequirements"),
+        "workingMemoryPolicy": (
+            "explicit_working_demand" if (
+                isinstance(requirements.get("workingMemoryRequirements"), dict)
+                or requirements and requirements.get("memorySemantics") != "machine_capacity"
+            )
+            else "runtime_headroom_policy"
+        ),
         "requiredPackages": list(required_packages or []),
         "readiness": "ready" if status in READY_PROOF_STATUSES else status,
         "requiresLocalProbe": False,
@@ -2346,7 +2498,7 @@ def _qwen_text_to_image_candidates(
     prequantized_installed = bool(prequantized_cache_status.get("installed")) or _has_installed(QWEN_IMAGE_2512_PREQUANTIZED_REPO, installed)
     model_type = str(form.get("modelType") or "QwenImageModularPipeline")
     mode = str(form.get("mode") or "text_to_image")
-    specification = _auto_requirements_for_pair(model_type, mode)
+    specification = _auto_requirements_for_pair(model_type, mode, form.get("executionProfileId"))
     if specification is None:
         return _undeclared_pair_candidates(form)
     loader_module = str(specification["loaderModule"])
@@ -2537,7 +2689,35 @@ def _requirements_for_offload(
 ) -> dict[str, Any]:
     by_offload = requirements.get("offloadRequirements")
     value = by_offload.get(offload_mode) if isinstance(by_offload, dict) else None
-    return value if isinstance(value, dict) else fallback
+    if isinstance(value, dict) and value:
+        return value
+    # A constrained CPU/disk minimum isn't an alternative native tier when
+    # the explicit residency tier fails, including on unified-memory GPUs.
+    if offload_mode == OFFLOAD_MODE_NONE:
+        value = requirements.get("fullResidency")
+        if isinstance(value, dict) and value:
+            return value
+    return fallback
+
+
+def _parameter_floor_hardware(hardware: dict[str, Any], offload_mode: str) -> dict[str, Any]:
+    """Use the existing shared offload pool for the ordinary native census.
+
+    This is only a parameter-capacity comparison, not a free-memory allowance.
+    Full residency and separately bounded recipes retain their own policy.
+    """
+    accelerator = hardware.get("accelerator")
+    system = hardware.get("systemMemory")
+    if (offload_mode != OFFLOAD_MODE_MODEL_CPU or not isinstance(accelerator, dict)
+            or not isinstance(system, dict) or accelerator.get("kind") not in {"cuda", "xpu", "mps"}
+            or accelerator.get("memoryKind") not in {"shared", "unified"}):
+        return hardware
+    capacities = (accelerator.get("accessibleTotalBytes"), accelerator.get("sharedTotalBytes"), system.get("totalBytes"))
+    if any(type(value) is not int or not 0 < value <= 2**63 for value in capacities):
+        return hardware
+    # One pool, bounded by every measured limit. Never add borrowed RAM to
+    # dedicated VRAM or alter the hardware report and live free readings.
+    return {**hardware, "accelerator": {**accelerator, "totalBytes": min(capacities)}}
 
 
 def _requirements_missing_for_dict(
@@ -2613,9 +2793,11 @@ def _declared_profile_candidates(
     model_type = str(form.get("modelType") or "")
     mode = str(form.get("mode") or "")
     installed = _repo_id_set(local_models)
-    requirements = _auto_requirements_for_pair(model_type, mode)
+    requirements = _auto_requirements_for_pair(model_type, mode, form.get("executionProfileId"))
     if requirements is None:
         return _undeclared_pair_candidates(form)
+    if requirements.get('boundedWeightFormatRecipe') == 'flux3-fp8r-windows-model-cpu:v1':
+        return _bounded_fp8r_candidates(form, hardware, requirements)
     declared_default_repo = str(requirements.get("defaultRepo") or form.get("defaultRepo") or "")
     requested_repo = str(form.get("modelRepo") or "").strip()
     admitted_repositories = {
@@ -2688,6 +2870,13 @@ def _declared_profile_candidates(
     )
     if full_residency_ready:
         preferred_offload = OFFLOAD_MODE_NONE
+    from modiff.direct_video_auto_resource import shared_video_policy
+    if shared_video_policy(form, hardware):
+        # The shared-pool video policy is separately declared, not an ordering
+        # change to the shared capability list. Exact header/storage validation
+        # below must still succeed before this candidate can be ready.
+        preferred_offload = OFFLOAD_MODE_GROUP_CPU
+        full_residency_ready = False
     candidates: list[dict[str, Any]] = []
 
     lower_memory = requirements.get("lowerMemory") if isinstance(requirements.get("lowerMemory"), dict) else None
@@ -2723,17 +2912,26 @@ def _declared_profile_candidates(
                 "lowerMemory": requirements.get("lowerMemory"),
                 "supportedOffloadModes": requirements.get("supportedOffloadModes"),
                 "coldLoadTarget": requirements.get("coldLoadTarget"),
+                "workingMemoryRequirements": requirements.get("workingMemoryRequirements"),
             },
             required_packages=required_packages,
             install_action_label="Install quantized artifact",
         ))
 
     if default_repo:
-        native_req = _requirements_for_offload(requirements, preferred_offload, minimum)
+        # Check the tier that actually admitted full residency. Falling back
+        # to the constrained minimum would require unused SSD offload space
+        # even when these installed weights remain entirely on the device.
+        native_fallback = on_device_requirements if full_residency_ready else minimum
+        native_req = _requirements_for_offload(requirements, preferred_offload, native_fallback)
         native_missing = _requirements_missing_for_dict(hardware, native_req, offload_mode=preferred_offload)
-        default_cache_status = _artifact_cache_status(default_repo, local_models)
-        candidates.append(_candidate(
-            candidate_id=f"{model_type or 'studio'}-{mode or 'mode'}-native-bf16",
+        revision = requirements.get("nativeRevision")
+        default_cache_status = (artifact_revision_cache_status(default_repo, revision, local_models)
+                                if revision else _artifact_cache_status(default_repo, local_models))
+        reviewed_dtype = requirements.get("nativeDtype")
+        native_label = reviewed_dtype or "bf16"
+        native_kwargs = dict(
+            candidate_id=f"{model_type or 'studio'}-{mode or 'mode'}-native-{native_label}",
             rank=5 if full_residency_ready else 30,
             model_type=model_type,
             mode=mode,
@@ -2741,11 +2939,11 @@ def _declared_profile_candidates(
             loader_action=loader_action,
             execution_path=execution_path,
             artifact=default_repo,
-            dtype=str(form.get("dtype") or "bfloat16"),
+            dtype=str(reviewed_dtype or form.get("dtype") or "bfloat16"),
             quantization_mode="none",
             quantized_components=[],
             offload_mode=preferred_offload,
-            quality_tier="native-bf16-high-memory",
+            quality_tier=f"native-{reviewed_dtype}-resident" if reviewed_dtype else "native-bf16-high-memory",
             reason="Use the native Diffusers artifact only when hardware and installed cache validation match.",
             generation=generation,
             installed=bool(default_cache_status.get("installed")) or _has_installed(default_repo, installed),
@@ -2761,10 +2959,40 @@ def _declared_profile_candidates(
                 "supportedOffloadModes": requirements.get("supportedOffloadModes"),
                 "offloadRequirements": requirements.get("offloadRequirements"),
                 "coldLoadTarget": requirements.get("coldLoadTarget"),
+                "workingMemoryRequirements": requirements.get("workingMemoryRequirements"),
             },
             required_packages=required_packages,
             reviewed_native_artifact=bool(requested_repo),
-        ))
+        )
+        native_candidate = _candidate(**native_kwargs)
+        candidates.append(native_candidate)
+        profile = DIFFUSERS_EXECUTION_PROFILES.get(requirements.get("executionProfileId"))
+        if (profile is not None and execution_path == "modular-diffusers"
+                and accelerator_kind == "cuda" and declared_image_owner(profile, default_repo, mode)):
+            # Enumerate only existing declared native image placements. The
+            # original candidate identity/preference stays intact. Dense header
+            # evidence and complete graph admission decide whether an alternative
+            # may actually replace it; capability alone is not model-fit proof.
+            for alternative_mode in dict.fromkeys(supported_offload):
+                if alternative_mode == preferred_offload or alternative_mode not in {
+                    OFFLOAD_MODE_NONE, OFFLOAD_MODE_MODEL_CPU, OFFLOAD_MODE_GROUP_CPU, OFFLOAD_MODE_GROUP_DISK,
+                }:
+                    continue
+                alternative_requirements = _requirements_for_offload(requirements, alternative_mode, minimum)
+                missing = _requirements_missing_for_dict(hardware, alternative_requirements, offload_mode=alternative_mode)
+                missing += _cache_missing_for_status(default_cache_status, "default")
+                # Reuse the existing candidate boundary rather than promoting
+                # a skipped hardware tier by changing placement metadata alone.
+                alternative = _candidate(**{
+                    **native_kwargs,
+                    "candidate_id": f"{native_candidate['id']}-placement-{alternative_mode}",
+                    "rank": native_candidate["rank"] + 1,
+                    "offload_mode": alternative_mode,
+                    "device_map": "cuda" if alternative_mode == OFFLOAD_MODE_NONE else None,
+                    "requirements_missing": missing,
+                })
+                alternative["placementAlternativeOf"] = native_candidate["id"]
+                candidates.append(alternative)
 
     existing_artifacts = {
         str(candidate.get("resolvedArtifact") or candidate.get("artifact") or "").lower()
@@ -2819,6 +3047,68 @@ def _declared_profile_candidates(
     return candidates
 
 
+def _bounded_fp8r_candidates(form, hardware, requirements):
+    from modiff.flux3_auto_resource import (
+        LINUX_RECIPE_ID, LINUX_NATIVE_RECIPE_ID, NF4_RECIPE_ID, linux_shared_hardware, selected_artifacts, workload_missing,
+    )
+    native = form.get('weightFormat') == 'native'
+    linux_recipe = LINUX_NATIVE_RECIPE_ID if native else LINUX_RECIPE_ID
+    linux = (linux_recipe in requirements.get('additionalBoundedWeightFormatRecipes', [])
+             and linux_shared_hardware(hardware) and form.get('textEncoderQuantization') is None)
+    model_type, mode = form['modelType'], form['mode']
+    repository = requirements['defaultRepo']
+    revision = catalog_revision(repository, model_type=model_type)
+    missing = workload_missing(form, hardware, requirements['executionProfileId'])
+    if linux_shared_hardware(hardware) and not linux:
+        missing.append('No exact Linux shared-memory recipe is declared for this selection.')
+    if (form.get('textEncoderQuantization') is not None
+            and requirements.get('explicitComponentQuantizationRecipe') != NF4_RECIPE_ID):
+        missing.append('No exact component quantization recipe is declared.')
+    if form.get('modelRepo', repository) != repository or form.get('revision', revision) != revision:
+        missing.append('The FLUX.3 Auto recipe requires its exact declared model and immutable revision.')
+    try:
+        status = selected_artifacts(model_type, repository, revision, form.get('weightFormat') or 'fp8r')
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        status = {'installed': False, 'complete': False, 'reason': str(error)}
+    if not status.get('complete'):
+        missing.append(status['reason'])
+    generation = _generation_for_requirements(model_type, form, requirements['qualityDefaults'])
+    generation.update(batchSize=1, referenceWorkload=deepcopy(form.get('referenceWorkload', [])))
+    storage = 'native' if native and linux else 'fp8r'
+    route = 'nvfp4-text-nf4' if form.get('textEncoderQuantization') is not None else storage
+    candidate = _candidate(
+        candidate_id=f"{requirements['executionProfileId']}:{mode}:{route}-model-cpu-512", rank=5,
+        model_type=model_type, mode=mode, loader_module=requirements['loaderModule'],
+        loader_action=requirements['loaderAction'], execution_path=requirements['executionPath'],
+        pipeline_class=requirements['pipelineClass'], artifact=repository,
+        dtype=str(form.get('dtype') or ''), quantization_mode='none', quantized_components=[],
+        offload_mode='model_cpu', quality_tier=f'bounded-{storage}-512',
+        reason='Exact FP8r parameter/loading declarations and ordinary headroom policy; native output qualification is separate.',
+        generation=generation, installed=status.get('complete') is True,
+        requirements_missing=missing, artifact_status=status, requirements=requirements,
+    )
+    candidate.update(weightFormat=form.get('weightFormat'), boundedWeightFormatRecipe=requirements['boundedWeightFormatRecipe'])
+    if linux:
+        candidate['id'] += '-linux-gfx1151'
+        candidate['boundedWeightFormatRecipe'] = linux_recipe
+        candidate['requirements'] = {**candidate['requirements'],
+            'boundedWeightFormatRecipe': linux_recipe,
+            'supportedOffloadModes': ['model_cpu', 'none']}
+        candidate['reason'] = f"Separate gfx1151 shared-memory {form.get('weightFormat')} recipe with exact architecture, parameter/loading and working reservations; native qualification remains separate."
+    if form.get('textEncoderQuantization') is not None:
+        candidate.update(boundedWeightFormatRecipe=NF4_RECIPE_ID,
+                         textEncoderQuantization=deepcopy(form['textEncoderQuantization']),
+                         quantizedComponents=['transformer', 'text_encoder'])
+    if not linux:
+        return [candidate]
+    # Shared CPU/device copies occupy the same physical pool. Resident is an
+    # explicit alternative, not a claim that offload makes the UMA model smaller.
+    resident = deepcopy(candidate)
+    resident.update(id=candidate['id']+'-resident', offloadMode='none', autoOffload=False,
+                    placementAlternativeOf=candidate['id'])
+    return [candidate, resident]
+
+
 def _clone_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(candidate))
 
@@ -2837,6 +3127,8 @@ def _normalized_history_entry_signature(entry: dict[str, Any]) -> dict[str, Any]
         "artifact",
         "artifactRevision",
         "dtype",
+        "weightFormat",
+        "textEncoderQuantization",
         "quantizationMode",
         "quantizedComponents",
         "offloadMode",
@@ -3040,6 +3332,10 @@ def _apply_history_to_candidates(
     return output
 
 
+def _valid_duration(value):
+    return type(value) in (int, float) and 0 < value < math.inf
+
+
 def _preference_sort_key(candidate: dict[str, Any], preference: str) -> tuple[Any, ...]:
     proof = candidate.get("proof") if isinstance(candidate.get("proof"), dict) else {}
     status = str(proof.get("status") or "")
@@ -3070,7 +3366,9 @@ def _preference_sort_key(candidate: dict[str, Any], preference: str) -> tuple[An
         return blocked, hardware_blocked, native, ran_here, trusted, rank
     if preference == "faster":
         history = candidate.get("successHistory") if isinstance(candidate.get("successHistory"), dict) else {}
-        elapsed = float(history.get("bestElapsedSeconds") or 1e30)
+        # Historical minima can include output reuse or interrupted clocks.
+        typical = history.get("medianElapsedSeconds")
+        elapsed = typical if _valid_duration(typical) and history.get("timingStable") is not False else math.inf
         return blocked, hardware_blocked, ran_here, elapsed, trusted, rank
     if preference == "lowest_memory":
         bits = ((candidate.get("artifactResolution") or {}).get("resolved") or {}).get("bits")
@@ -3290,7 +3588,7 @@ def build_auto_resource_plan(
     hardware_override = payload.get("hardwareOverride") if isinstance(payload.get("hardwareOverride"), dict) else None
     hardware = hardware_override or _hardware_snapshot(runtime_fingerprint, data_dir)
 
-    exact_pair_requirements = _auto_requirements_for_pair(model_type, mode)
+    exact_pair_requirements = _auto_requirements_for_pair(model_type, mode, form.get("executionProfileId"))
     if exact_pair_requirements is None:
         candidates = _undeclared_pair_candidates(form)
     elif model_type == "QwenImageModularPipeline" and mode == "text_to_image":
@@ -3299,19 +3597,27 @@ def build_auto_resource_plan(
         candidates = _declared_profile_candidates(form, local_models, hardware)
 
     exact_pair_declared = exact_pair_requirements is not None
-    optional_runtime_profile_ids = optional_runtime_profile_ids_for_execution(
-        model_type,
-        mode,
+    exact_profile = (
+        DIFFUSERS_EXECUTION_PROFILES[exact_pair_requirements["executionProfileId"]]
+        if exact_pair_requirements is not None and form.get("executionProfileId") is not None else None
+    )
+    optional_runtime_profile_ids = (
+        exact_profile.optional_runtime_profile_ids_for_target()
+        if exact_profile is not None else optional_runtime_profile_ids_for_execution(model_type, mode)
     )
     optional_runtime_profiles = public_optional_runtime_profiles(
         optional_runtime_profile_ids
     )
-    optional_runtime_requirement = optional_runtime_requirement_for_execution(
-        model_type,
-        mode,
-        catalog_resolver=optional_runtime_catalog_resolver,
+    optional_runtime_requirement = (
+        optional_runtime_requirement_for_profiles((exact_profile,), catalog_resolver=optional_runtime_catalog_resolver)
+        if exact_profile is not None else optional_runtime_requirement_for_execution(
+            model_type, mode, catalog_resolver=optional_runtime_catalog_resolver)
     )
-    studio_execution_spec = studio_execution_spec_for_pair(model_type, mode)
+    studio_execution_spec = studio_execution_spec_for_pair(model_type, mode, execution_profile_id=exact_profile.id if exact_profile else None)
+    if exact_profile is not None and studio_execution_spec is not None and (
+        studio_execution_spec["executionProfileId"] != exact_profile.id
+    ):
+        studio_execution_spec = None  # A standard graph spec cannot describe this native recipe.
     studio_execution_spec_contract = (
         {
             "schemaVersion": studio_execution_spec["schemaVersion"],
@@ -3335,6 +3641,9 @@ def build_auto_resource_plan(
             candidate["studioExecutionSpecContract"] = dict(studio_execution_spec_contract)
 
     candidates = _apply_catalog_hardware_support(candidates, hardware)
+    catalog_blocked = {candidate["id"] for candidate in candidates
+                       if candidate.get("proof", {}).get("source") == "model_artifact_catalog"
+                       and candidate.get("proof", {}).get("status") == "known_bad"}
     candidates = _apply_community_confirmation(candidates, form)
     candidates = _apply_history_to_candidates(candidates, history=history or read_auto_resource_history(data_dir), hardware=hardware)
     candidates = _rank_candidates_for_preference(candidates, preference)
@@ -3345,7 +3654,11 @@ def build_auto_resource_plan(
     )
     workload_key = workload_key_for_form(form)
     for candidate in candidates:
-        if candidate.get("exactPairDeclared") is False:
+        if candidate.get("exactPairDeclared") is False or candidate["id"] in catalog_blocked:
+            continue
+        if candidate.get('boundedWeightFormatRecipe') in BOUNDED_RECIPE_IDS:
+            # Bounded recipes permit only their source-declared placements.
+            # An optimization receipt cannot widen its source-selected boundary.
             continue
         artifact = str(
             candidate.get("resolvedArtifact")
@@ -3368,6 +3681,131 @@ def build_auto_resource_plan(
                 "selection": overrides,
             }
 
+    # Stored optimization selections cannot override declared artifact support.
+    candidates = _apply_catalog_hardware_support(candidates, hardware)
+
+    # An exact qualified mode is a sealed placement choice, not permission to
+    # fan it out into alternative candidate identities.
+    pinned_originals = {candidate["id"] for candidate in candidates
+                        if not candidate.get("placementAlternativeOf")
+                        and "offloadMode" in candidate.get("optimizationQualification", {}).get("selection", {})}
+    candidates = [candidate for candidate in candidates if candidate.get("placementAlternativeOf") not in pinned_originals]
+
+    # History and qualified overrides cannot make an impossible dense native
+    # placement fit. Apply this lower-bound check to every candidate builder,
+    # after its final artifact, dtype and placement have been selected.
+    parameter_census = {}
+    for candidate in candidates:
+        candidate.pop("parameterStorageLowerBound", None)
+        candidate.pop("parameterConversionReserve", None)
+        on_load_quantizer = candidate.get("quantizationMode") if candidate.get("quantizedComponents") else None
+        issue = disk_quantization_issue(candidate.get("offloadMode"), on_load_quantizer)
+        if issue:
+            candidate["requirementsMissing"] = list(dict.fromkeys([*(candidate.get("requirementsMissing") or []), issue]))
+            candidate.update(canAutoRun=False, readiness="skipped", healthBadge="Not suitable locally", skipReason=issue)
+            candidate["proof"] = {**(candidate.get("proof") or {}), "status": "skipped", "message": issue}
+            continue
+        if candidate.get('boundedWeightFormatRecipe') in BOUNDED_RECIPE_IDS:
+            from modiff.flux3_auto_resource import LINUX_NATIVE_RECIPE_ID, LINUX_RECIPE_IDS, NF4_RECIPE_ID, linux_shared_hardware, linux_working_reserve, nf4_parameter_census, parameter_census as flux3_census, workload_missing
+            linux = candidate.get('boundedWeightFormatRecipe') in LINUX_RECIPE_IDS
+            missing = workload_missing(form, hardware, candidate.get('executionProfileId'))
+            placement = candidate.get('offloadMode')
+            if (placement not in ({'model_cpu', 'none'} if linux else {'model_cpu'})
+                    or candidate.get('autoOffload') is not (placement != 'none')):
+                missing.append('The bounded FLUX.3 Auto recipe requires its source-declared placement and matching Auto offload control.')
+            if optional_runtime_requirement.get('state') not in {'active', 'base_satisfied'}:
+                missing.append('Activate the exact reviewed optional Diffusers provider before FLUX.3 Automatic execution.')
+            resolved = (candidate.get('artifactResolution') or {}).get('resolved') or {}
+            try:
+                arguments = (candidate.get('artifactValidation') or {}, candidate['modelType'], candidate['modelRepo'],
+                             resolved.get('revision'), candidate['dtype'])
+                if candidate.get('boundedWeightFormatRecipe') == NF4_RECIPE_ID:
+                    bound, conversion, dequantization, phases = nf4_parameter_census(*arguments)
+                    candidate['parameterLoadingPhases'] = phases
+                elif candidate.get('boundedWeightFormatRecipe') == LINUX_NATIVE_RECIPE_ID:
+                    bound, conversion, dequantization = flux3_census(*arguments, weight_format='native')
+                else:
+                    bound, conversion, dequantization = flux3_census(*arguments)
+                if not bound or not conversion:
+                    missing.append('Complete exact FLUX.3 parameter and cold-loading census is required before Auto admission.')
+                else:
+                    candidate.update(parameterStorageLowerBound=bound, parameterConversionReserve=conversion,
+                                     parameterDequantizationRequirements=dequantization)
+                    capacity_hardware = hardware
+                    if linux:
+                        if not linux_shared_hardware(hardware):
+                            raise ValueError('Linux shared-memory candidate no longer matches its observed hardware.')
+                        candidate['workingMemoryAdditionalRequirements'] = linux_working_reserve(arguments[0], arguments[3], form)
+                        device = next(d for d in hardware['runtime']['hardware']['devices'] if d.get('type') == 'cuda')
+                        # This copy belongs to this recipe only. Preserve the
+                        # ordinary report's 2 GiB dedicated total unchanged.
+                        capacity = min(device['torch_vram_total'], device['shared_memory_total'], hardware['systemMemory']['totalBytes'])
+                        capacity_hardware = {**hardware, 'accelerator': {**hardware['accelerator'], 'totalBytes': capacity}}
+                    missing += impossible_parameter_residency(capacity_hardware, bound, placement)
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+                missing.append(str(error))
+            if missing:
+                candidate['requirementsMissing'] = list(dict.fromkeys([*(candidate.get('requirementsMissing') or []), *missing]))
+                reason = '; '.join(candidate['requirementsMissing'])
+                candidate.update(canAutoRun=False, readiness='skipped', skipReason=reason)
+                candidate['proof'] = {**candidate['proof'], 'status': 'skipped', 'message': reason}
+            continue
+        if (candidate.get("artifactFormat") != "native"
+                or candidate.get("quantizationMode", "none") != "none"
+                or candidate.get("loadedQuantization", "none") != "none"):
+            continue
+        resolved = (candidate.get("artifactResolution") or {}).get("resolved") or {}
+        validation = candidate.get("artifactValidation") or {}
+        dtype = str(candidate.get("dtype") or "bfloat16")
+        census_key = (candidate.get("modelRepo"), resolved.get("revision"), dtype,
+                      json.dumps(validation, sort_keys=True, separators=(",", ":")))
+        if census_key not in parameter_census:
+            parameter_census[census_key] = (
+                artifact_parameter_lower_bound(validation, resolved.get("revision"), dtype),
+                artifact_parameter_conversion_reserve(validation, resolved.get("revision"), dtype),
+            )
+        bound, conversion = deepcopy(parameter_census[census_key])
+        if bound is not None:
+            # Storage evidence travels to owner-aware graph admission. Checking
+            # cold host bytes here would incorrectly reject compatible warm
+            # owners, whose live CPU weights are already outside available RAM.
+            candidate["parameterStorageLowerBound"] = bound
+            if conversion is not None:
+                candidate["parameterConversionReserve"] = conversion
+        placement = str(candidate.get("offloadMode") or "none")
+        capacity_hardware = _parameter_floor_hardware(hardware, placement)
+        missing = impossible_parameter_residency(capacity_hardware, bound, placement)
+        if not missing:
+            continue
+        candidate["requirementsMissing"] = list(dict.fromkeys([*(candidate.get("requirementsMissing") or []), *missing]))
+        reason = "; ".join(candidate["requirementsMissing"])
+        candidate.update(canAutoRun=False, readiness="skipped", healthBadge="Not suitable locally", skipReason=reason)
+        candidate["proof"] = {**(candidate.get("proof") or {}), "status": "skipped", "message": reason}
+
+    from modiff.direct_video_auto_resource import shared_video_policy, shared_video_storage
+    if shared_video_policy(form, hardware):
+        # Revalidate after history/qualification and every census path. Neither
+        # stored quantization nor an early non-native path may waive this scope.
+        for candidate in candidates:
+            candidate.pop('directVideoStorage', None)
+            try:
+                candidate['directVideoStorage'] = shared_video_storage(candidate, form, hardware)
+            except ValueError as error:
+                candidate['requirementsMissing'] = list(dict.fromkeys([*(candidate.get('requirementsMissing') or []), str(error)]))
+                reason = '; '.join(candidate['requirementsMissing'])
+                candidate.update(canAutoRun=False, readiness='skipped', skipReason=reason)
+                candidate['proof'] = {**candidate['proof'], 'status': 'skipped', 'message': reason}
+
+    # Unknown layouts retain the historical original candidate and proof level.
+    # Publishing ready alternatives without the dense census would also let
+    # non-workflow consumers mistake capability for a bounded placement choice.
+    candidates = [candidate for candidate in candidates if not candidate.get("placementAlternativeOf")
+                  or native_cpu_parameter_residency(
+                      candidate.get("parameterStorageLowerBound"),
+                      execution_path=candidate.get("executionPath", ""),
+                      offload_mode=candidate.get("offloadMode", "none"),
+                      device=str(form.get("device") or "cpu"), dtype=candidate.get("dtype", ""),
+                  )]
     ready = [
         candidate for candidate in candidates
         if candidate.get("exactPairDeclared") is not False

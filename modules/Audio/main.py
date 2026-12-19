@@ -10,6 +10,7 @@ import numpy as np
 from modiff.NodeBase import NodeBase
 from modiff.config import CONFIG
 from modiff.path_identifiers import resolve_runtime_input_path
+from modiff.source_audio_guidance import AUDIO_PORTS
 from utils.paths import parse_filename
 
 logger = logging.getLogger("modiff")
@@ -358,6 +359,7 @@ class Load(NodeBase):
             "label": False,
             "display": "filebrowser",
             "type": "str",
+            "onChange": "show_authored_outputs",
             "fieldOptions": {
                 "fileTypes": ["audio"],
                 "multiple": False,
@@ -368,12 +370,31 @@ class Load(NodeBase):
         "sample_rate": {"label": "Sample Rate", "display": "output", "type": "int"},
         "channels": {"label": "Channels", "display": "output", "type": "int"},
         "duration_seconds": {"label": "Duration", "display": "output", "type": "float"},
+        "timing_cues": {"label":"Timing cues", "display":"output", "type":"collection","hidden":True},
+        "selected_sound": {"label": "Selected sound", "display": "output", "type": "audio", "hidden": True},
+        "melody_audio": {"label": "Melody audio", "display": "output", "type": "audio", "hidden": True},
+        "melody_notes": {"label": "Melody notes", "display": "output", "type": "collection", "hidden": True},
+        "reference_audio": {"label": "Music reference", "display": "output", "type": "audio", "hidden": True},
+        "repaint_ranges": {"label": "Repaint ranges", "display": "output", "type": "collection", "hidden": True},
+        "edited_speech": {"label": "Edited speech", "display": "output", "type": "audio", "hidden": True},
+        "sound_layer": {"label": "Timed sound layer", "display": "output", "type": "audio", "hidden": True},
     }
 
+    def show_authored_outputs(self, values, ref):
+        from modiff.source_edits import timed_edit_outputs
+
+        value = values.get("file")
+        outputs = timed_edit_outputs(value[0] if isinstance(value, list) and value else value)
+        self.set_field_visibility({key: key in outputs for key in ("timing_cues", *AUDIO_PORTS)})
+
     def execute(self, **kwargs):
-        path = _resolve_file(kwargs.get("file"))
-        if path is None or not path.exists():
+        selection = kwargs.get("file")
+        source_value = selection[0] if isinstance(selection, list) and selection else selection
+        source_value = str(source_value or "")
+        source_path = _resolve_file(source_value)
+        if source_path is None or not source_path.exists():
             raise ValueError("Load Audio needs an existing audio file.")
+        path = source_path
         if path.suffix.lower() != ".wav":
             from modiff.media_import import audio_as_wav
 
@@ -384,9 +405,35 @@ class Load(NodeBase):
                 f"Load Audio accepts at most {MAX_AUDIO_OPERATION_FILE_BYTES} bytes per decoded WAV input."
             )
 
-        loaded = _bounded_audio_object(_read_wav(path), label="Loaded audio")
+        from modiff.builtin_media_evidence import begin_media_capture, enabled
+        files = {}
+        if enabled():
+            from io import BytesIO
+            import hashlib
+            with path.open('rb') as stream:
+                content = stream.read(MAX_AUDIO_OPERATION_FILE_BYTES + 1)
+            if len(content) > MAX_AUDIO_OPERATION_FILE_BYTES:
+                raise ValueError('Load Audio input exceeds its decoded WAV byte limit.')
+            # Decode exactly the hashed WAV snapshot. Conversions still expose
+            # their actual decoded-file identity rather than claiming the
+            # original compressed container was read by this WAV decoder.
+            loaded = _bounded_audio_object(_read_wav(BytesIO(content)), label="Loaded audio")
+            files['file'] = [{
+                'sourceValue': source_value,
+                'sha256': hashlib.sha256(content).hexdigest(),
+                'byteSize': len(content),
+                'converted': path != source_path,
+            }]
+        else:
+            loaded = _bounded_audio_object(_read_wav(path), label="Loaded audio")
         loaded["path"] = str(path)
+        from modiff.source_edits import timed_edit_outputs
+        authored = timed_edit_outputs(source_value, load=True, interrupted=lambda: self._interrupt)
+        begin_media_capture(self, {}, inputs={}, files=files).finish({"audio": loaded, **authored})
         return {
+            **dict.fromkeys(AUDIO_PORTS),
+            "timing_cues": None,
+            **authored,
             "audio": loaded,
             "filename": loaded["path"],
             "sample_rate": loaded["sample_rate"],
@@ -687,6 +734,84 @@ class MatchLoudness(NodeBase):
         }
 
 
+class MixLayer(NodeBase):
+    """Play a second recording over the main track. Keep the main timeline and reduce gain only to prevent clipping."""
+
+    label = "Mix sound layer"
+    category = "Audio"
+    resizable = True
+    params = {
+        "main": {"label": "Main track", "display": "input", "type": "audio",
+                 "description": "This recording sets the finished duration and sample rate."},
+        "layer": {"label": "Sound layer", "display": "input", "type": "audio",
+                  "description": "The recording to play over the main track, such as ambience or a sound effect."},
+        "level_db": {"label": "Layer level (dB)", "type": "float", "default": 0.0, "min": -96, "max": 24, "step": 0.5,
+                     "description": "At 0 dB the layer plays at its original level. Negative values make it quieter."},
+        "start_seconds": {"label": "Layer start (seconds)", "type": "float", "default": 0.0, "min": 0, "step": 0.001,
+                          "description": "Start the layer this many seconds after the main track begins."},
+        "output": {"label": "Mixed audio", "display": "output", "type": "audio",
+                   "description": "Both recordings on the main timeline, ready for playback or export."},
+    }
+
+    def execute(self, **kwargs):
+        from math import gcd
+        from scipy.signal import resample_poly
+
+        if kwargs.get("main") is None or kwargs.get("layer") is None:
+            raise ValueError("Mix sound layer needs both a main track and a sound layer.")
+        main = _bounded_audio_object(kwargs["main"], label="Main track")
+        layer = _bounded_audio_object(kwargs["layer"], label="Sound layer")
+        level = float(kwargs.get("level_db", 0))
+        start = float(kwargs.get("start_seconds", 0))
+        if not np.isfinite(level) or not -96 <= level <= 24:
+            raise ValueError("Layer level must be between -96 and 24 dB.")
+        if not np.isfinite(start) or not 0 <= start < main["duration_seconds"]:
+            raise ValueError("Layer start must fall within the main track.")
+        frames, main_channels = main["samples"].shape
+        offset = round(start * main["sample_rate"])
+        available = frames - offset
+        if available <= 0:
+            raise ValueError("Layer start falls after the last sample of the main track.")
+        channels = max(main_channels, layer["channels"])
+        if main_channels != layer["channels"] and min(main_channels, layer["channels"]) != 1:
+            raise ValueError("Use matching channel layouts or a mono recording for one of the tracks.")
+        if frames * channels > MAX_AUDIO_OPERATION_SCALAR_SAMPLES:
+            raise ValueError("Mixed audio exceeds the bounded sample limit.")
+        if not np.isfinite(main["samples"]).all() or not np.isfinite(layer["samples"]).all():
+            raise ValueError("Both recordings must contain finite audio samples.")
+        samples = layer["samples"]
+        if layer["sample_rate"] != main["sample_rate"]:
+            divisor = gcd(main["sample_rate"], layer["sample_rate"])
+            up, down = main["sample_rate"] // divisor, layer["sample_rate"] // divisor
+            # Only resample the audible prefix and the filter's right-hand support.
+            needed = (available * down + 10 * max(up, down) + up - 1) // up + 1
+            samples = resample_poly(samples[:needed], up, down, axis=0)
+        samples = samples[:available]
+        mixed = np.broadcast_to(main["samples"], (frames, channels)).copy()
+        window = mixed[offset : offset + len(samples)]
+        contribution = np.broadcast_to(samples * (10.0 ** (level / 20.0)), window.shape)
+        policy = kwargs.get("peak_policy", "whole_mix")
+        if policy not in {"whole_mix", "layer_only"}:
+            raise ValueError("Unknown peak protection policy.")
+        if policy == "layer_only":
+            # A single linked-channel gain preserves the layer's stereo image.
+            # Only the added sound may get quieter. Never turn down the bed.
+            limit = np.ones(window.shape, dtype=np.float32)
+            np.divide(1 - window, contribution, out=limit, where=contribution > 0)
+            np.divide(-1 - window, contribution, out=limit, where=contribution < 0)
+            gain = max(0.0, min(1.0, float(np.min(limit))))
+            window += gain * contribution
+        else:
+            window += contribution
+            peak = float(np.max(np.abs(mixed)))
+            if peak > 1.0:
+                mixed /= peak
+        output = {**main, "samples": mixed, "channels": channels}
+        if policy == "layer_only":
+            output["applied_layer_gain"] = gain
+        return {"output": output}
+
+
 class Join(NodeBase):
     """Append a continuation to its source while preserving exact duration."""
 
@@ -804,6 +929,8 @@ class Export(NodeBase):
         audio = kwargs.get("audio")
         if audio is None:
             raise ValueError("Export Audio needs audio input.")
+        from modiff.builtin_media_evidence import begin_media_capture
+        capture = begin_media_capture(self, kwargs, inputs={'audio': audio})
         samples, detected_sample_rate = _audio_to_numpy(audio)
         sample_rate = int(kwargs.get("sample_rate") or detected_sample_rate or 48000)
         if sample_rate not in {int(value) for value in AUDIO_SAMPLE_RATE_OPTIONS}:
@@ -822,6 +949,7 @@ class Export(NodeBase):
         if not parsed_filename.is_absolute():
             parsed_filename = Path(CONFIG.paths["data"]) / parsed_filename
         _write_wav(parsed_filename, samples, sample_rate)
+        capture.finish({'file': str(parsed_filename)})
         return {
             "file": str(parsed_filename),
             "duration_seconds": float(samples.shape[0] / sample_rate) if sample_rate else 0.0,
@@ -901,6 +1029,11 @@ class ProcessAudio(NodeBase):
         if kwargs.get("source") is None:
             raise ValueError("Built-in audio operations require source audio.")
         source = _bounded_audio_object(kwargs.get("source"), label="Source audio")
+        from modiff.builtin_media_evidence import begin_media_capture
+        reference = None
+        if operation != 'audio_trim' and kwargs.get('reference') is not None:
+            reference = _bounded_audio_object(kwargs.get('reference'), label='Reference audio')
+        capture = begin_media_capture(self, kwargs, inputs={'source': source, 'reference': reference})
 
         if operation == "audio_trim":
             start_seconds = float(kwargs.get("start_seconds") or 0)
@@ -935,7 +1068,6 @@ class ProcessAudio(NodeBase):
         else:
             if kwargs.get("reference") is None:
                 raise ValueError(f"{operation.replace('_', ' ').title()} requires reference audio.")
-            reference = _bounded_audio_object(kwargs.get("reference"), label="Reference audio")
             if operation == "audio_join":
                 boundary_fade_seconds = float(kwargs.get("boundary_fade_seconds") or 0)
                 if not np.isfinite(boundary_fade_seconds) or not 0 <= boundary_fade_seconds <= 1:
@@ -973,6 +1105,7 @@ class ProcessAudio(NodeBase):
                     max_adjustment_db=max_adjustment_db,
                 )
         output = result["output"]
+        capture.finish({'output': output})
         return {
             "output": output,
             "sample_rate": int(output["sample_rate"]),

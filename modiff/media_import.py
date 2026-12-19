@@ -136,12 +136,8 @@ class _PinnedHTTPHandler(HTTPHandler):
 
 class _PinnedHTTPSHandler(HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(
-            _PinnedHTTPSConnection,
-            req,
-            context=self._context,
-            check_hostname=self._check_hostname,
-        )
+        # Python 3.12 checks the original hostname through the handler's SSL context.
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
 
 
 class _SafeRedirects(HTTPRedirectHandler):

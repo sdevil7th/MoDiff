@@ -1,4 +1,5 @@
 import asyncio
+import builtins
 import importlib.util
 import json
 import os
@@ -34,6 +35,136 @@ class MainSupervisorTests(unittest.TestCase):
         data_patch.start()
         self.addCleanup(data_patch.stop)
 
+    def test_duplicate_worker_shutdown_signal_allows_cleanup_to_finish(self):
+        module = load_main_module()
+        loop = asyncio.new_event_loop()
+        handlers = {}
+        cleaned = []
+
+        async def worker():
+            loop.call_soon(handlers[signal.SIGINT])
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                # A foreground worker receives both terminal Ctrl+C and the
+                # supervisor's forwarded signal while draining its resources.
+                loop.call_soon(handlers[signal.SIGINT])
+                await asyncio.sleep(0)
+                cleaned.append(True)
+
+        with (
+            patch.object(module, "worker_main", worker),
+            patch.object(module.asyncio, "new_event_loop", return_value=loop),
+            patch.object(module.asyncio, "set_event_loop"),
+            patch.object(loop, "add_signal_handler", side_effect=handlers.__setitem__),
+        ):
+            module.run_worker()
+        self.assertEqual(cleaned, [True])
+
+    def test_proactor_worker_drains_tasks_before_closing_the_loop(self):
+        module = load_main_module()
+        loop = asyncio.new_event_loop()
+        handlers = {}
+        original = object()
+        cleaned = []
+
+        def set_handler(signum, handler):
+            previous = handlers.get(signum, original)
+            handlers[signum] = handler
+            return previous
+
+        async def worker():
+            loop.call_soon(handlers[signal.SIGINT], signal.SIGINT, None)
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0)
+                cleaned.append(True)
+
+        with (
+            patch.object(module, "worker_main", worker),
+            patch.object(module.asyncio, "new_event_loop", return_value=loop),
+            patch.object(module.asyncio, "set_event_loop"),
+            patch.object(loop, "add_signal_handler", side_effect=NotImplementedError),
+            patch.object(module.signal, "signal", side_effect=set_handler) as registration,
+        ):
+            module.run_worker()
+        self.assertEqual(cleaned, [True])
+        registration.assert_called_with(signal.SIGINT, original)
+
+    def test_windows_supervisor_allows_console_shutdown_then_forces_stuck_worker(self):
+        module = load_main_module()
+        handlers = {}
+        worker = Mock(pid=4567, poll=Mock(return_value=None))
+
+        def wait(timeout):
+            self.assertGreater(timeout, 0)
+            if worker.wait.call_count == 1:
+                handlers[signal.SIGINT](signal.SIGINT, None)
+                worker.kill.assert_not_called()
+                raise subprocess.TimeoutExpired("worker", timeout)
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            return 1
+
+        worker.wait.side_effect = wait
+        with (
+            patch.object(module.sys, "platform", "win32"),
+            patch.object(module.subprocess, "Popen", return_value=worker),
+            patch.object(module.signal, "signal", side_effect=handlers.__setitem__),
+            patch.dict(os.environ, {"MODIFF_SUPERVISOR_CONTROL_PORT": "0"}),
+        ):
+            self.assertEqual(module.run_supervisor(), 1)
+        worker.send_signal.assert_not_called()
+        worker.kill.assert_called_once_with()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX terminal signal handling")
+    def test_supervisor_second_interrupt_forces_an_unresponsive_worker(self):
+        module = load_main_module()
+        handlers = {}
+        worker = Mock(pid=4567, poll=Mock(return_value=None))
+
+        def wait():
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            worker.kill.assert_not_called()
+            handlers[signal.SIGINT](signal.SIGINT, None)
+            return -signal.SIGKILL
+
+        worker.wait.side_effect = wait
+        with (
+            patch.object(module.subprocess, "Popen", return_value=worker),
+            patch.object(module.signal, "signal", side_effect=handlers.__setitem__),
+            patch.dict(os.environ, {"MODIFF_SUPERVISOR_CONTROL_PORT": "0"}),
+        ):
+            self.assertEqual(module.run_supervisor(), -signal.SIGKILL)
+        self.assertEqual([call.args[0] for call in worker.send_signal.call_args_list], [signal.SIGTERM, signal.SIGINT])
+        worker.kill.assert_called_once_with()
+
+    def test_windows_loading_defaults_precede_configuration_and_model_imports(self):
+        real_import = builtins.__import__
+        observed = []
+        config = ModuleType("modiff.config")
+        config.CONFIG = SimpleNamespace(hf={})
+        config.ColorCodes = SimpleNamespace(BLUE="")
+
+        def observe_import(name, *args, **kwargs):
+            self.assertNotIn(name.split(".", 1)[0], {"torch", "diffusers", "transformers", "peft"})
+            if name == "modiff.config":
+                observed.append((os.environ.get("HF_ENABLE_PARALLEL_LOADING"),
+                                 os.environ.get("HF_DEACTIVATE_ASYNC_LOAD")))
+            return real_import(name, *args, **kwargs)
+
+        with (
+            patch.dict(os.environ, {}, clear=False),
+            patch.dict(sys.modules, {"modiff.config": config}),
+            patch.object(sys, "platform", "win32"),
+            patch("builtins.__import__", side_effect=observe_import),
+        ):
+            os.environ.pop("HF_ENABLE_PARALLEL_LOADING", None)
+            os.environ.pop("HF_DEACTIVATE_ASYNC_LOAD", None)
+            load_main_module()
+        self.assertEqual(observed, [("0", "1")])
+
     def test_supervisor_uses_isolated_test_queue(self):
         module = load_main_module()
         worker = Mock(wait=Mock(return_value=0))
@@ -42,8 +173,9 @@ class MainSupervisorTests(unittest.TestCase):
             patch.object(module.subprocess, "Popen", return_value=worker),
             patch.object(module.signal, "signal"),
             patch("modiff.supervisor_control.SupervisorController") as controller_class,
-            patch("modiff.supervisor_control.SupervisorControlServer"),
+            patch("modiff.supervisor_control.SupervisorControlServer") as server_class,
         ):
+            server_class.return_value.server.server_address = ("127.0.0.1", 43001)
             controller_class.return_value.consume_restart_request.return_value = False
             self.assertEqual(module.run_supervisor(), 0)
         self.assertEqual(
@@ -60,6 +192,7 @@ class MainSupervisorTests(unittest.TestCase):
             patch.object(module.sys, "base_prefix", "base"),
             patch.object(module.sys, "executable", "venv-python.exe"),
             patch.object(module.sys, "_base_executable", "base-python.exe"),
+            patch.object(module.sys, "dont_write_bytecode", False),
         ):
             self.assertEqual(
                 module.worker_process_command(worker_env),
@@ -79,6 +212,7 @@ class MainSupervisorTests(unittest.TestCase):
                 patch.object(module.sys, "prefix", prefix),
                 patch.object(module.sys, "base_prefix", "base"),
                 patch.object(module.sys, "executable", "current-python"),
+                patch.object(module.sys, "dont_write_bytecode", False),
             ):
                 worker_env = {"MODIFF_WORKER_SUPERVISED": "1"}
                 self.assertEqual(
@@ -86,6 +220,40 @@ class MainSupervisorTests(unittest.TestCase):
                     ["current-python", str(MAIN_PATH), "--worker"],
                 )
                 self.assertEqual(worker_env, {"MODIFF_WORKER_SUPERVISED": "1"})
+
+    def test_worker_preserves_no_bytecode_on_each_platform(self):
+        module = load_main_module()
+        for platform, prefix, executable in (
+            ("linux", "venv", "current-python"),
+            ("darwin", "venv", "current-python"),
+            ("win32", "base", "current-python"),
+            ("win32", "venv", "base-python"),
+        ):
+            with (
+                self.subTest(platform=platform, prefix=prefix),
+                patch.object(module.sys, "platform", platform),
+                patch.object(module.sys, "prefix", prefix),
+                patch.object(module.sys, "base_prefix", "base"),
+                patch.object(module.sys, "executable", "current-python"),
+                patch.object(module.sys, "_base_executable", "base-python"),
+                patch.object(module.sys, "dont_write_bytecode", True),
+            ):
+                self.assertEqual(
+                    module.worker_process_command({}),
+                    [executable, "-B", str(MAIN_PATH), "--worker"],
+                )
+
+    def test_worker_exec_reads_profile_from_reused_ryzen_environment(self):
+        module = load_main_module()
+        venv = Path(self.test_data.name)
+        (venv / "modiff-profile.json").write_text('{"profile":"amd-rocm-linux"}', encoding="utf-8")
+        sdk = venv / "sdk"
+        (sdk / "lib").mkdir(parents=True)
+        worker_env = {"ROCM_PATH": str(sdk)}
+        with patch.object(module.sys, "platform", "linux"), patch.object(module.sys, "prefix", str(venv)):
+            module.worker_process_command(worker_env)
+        self.assertEqual(worker_env["LD_LIBRARY_PATH"], str((sdk / "lib").resolve()))
+        self.assertEqual(worker_env["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"], "1")
 
     def test_windows_worker_launch_rejects_missing_base_python(self):
         module = load_main_module()
@@ -115,8 +283,13 @@ class MainSupervisorTests(unittest.TestCase):
             "state['workerPid'] = os.getpid()\n"
             "Path(os.environ['MODIFF_SUPERVISOR_QUEUE_STATE']).write_text(json.dumps(state))\n"
             "identity = dict(pid=os.getpid(), executable=sys.executable, prefix=sys.prefix, "
+            "no_bytecode=sys.dont_write_bytecode, "
             "torch=importlib.util.find_spec('torch').origin)\n"
-            "Path(os.environ['MODIFF_PROBE_IDENTITY']).write_text(json.dumps(identity))\n"
+            # Publish only a complete JSON file. Existence alone cannot signal
+            # completion while write_text is still filling a newly created file.
+            "identity_path = Path(os.environ['MODIFF_PROBE_IDENTITY'])\n"
+            "identity_path.with_suffix('.tmp').write_text(json.dumps(identity))\n"
+            "identity_path.with_suffix('.tmp').replace(identity_path)\n"
             "sys.stdin.readline()\n",
             encoding="utf-8",
         )
@@ -127,12 +300,16 @@ class MainSupervisorTests(unittest.TestCase):
                 current = {"task_id": "active", "status": "running"} if has_current else None
                 queued = {"next": {"task_id": "next", "status": "queued"}}
                 worker_env = os.environ.copy()
+                worker_env.pop("PYTHONDONTWRITEBYTECODE", None)
                 worker_env.update(
                     MODIFF_SUPERVISOR_QUEUE_STATE=str(state_path),
                     MODIFF_PROBE_IDENTITY=str(identity_path),
                     MODIFF_PROBE_STATE=json.dumps({"current": current, "queued": queued}),
                 )
-                with patch.object(module, "__file__", str(probe)):
+                with (
+                    patch.object(module, "__file__", str(probe)),
+                    patch.object(module.sys, "dont_write_bytecode", True),
+                ):
                     command = module.worker_process_command(worker_env)
                 worker = subprocess.Popen(
                     command, env=worker_env, stdin=subprocess.PIPE,
@@ -154,6 +331,7 @@ class MainSupervisorTests(unittest.TestCase):
                     self.assertEqual(worker.pid, identity["pid"])
                     self.assertEqual(identity["executable"], sys.executable)
                     self.assertEqual(identity["prefix"], sys.prefix)
+                    self.assertTrue(identity["no_bytecode"])
                     self.assertEqual(identity["torch"], importlib.util.find_spec("torch").origin)
                     status, response = controller.stop()
                     self.assertEqual(status, 200)
@@ -222,6 +400,7 @@ class MainSupervisorTests(unittest.TestCase):
         worker = Mock(wait=Mock(return_value=0))
         worker.poll.return_value = None
         control_server = Mock()
+        control_server.server.server_address = ("127.0.0.1", 43001)
         with (
             patch.object(module.subprocess, "Popen", return_value=worker),
             patch.object(module.signal, "signal"),
@@ -262,6 +441,9 @@ class MainSupervisorTests(unittest.TestCase):
             worker_env = call.kwargs["env"]
             self.assertEqual(command[-1], "--worker")
             self.assertEqual(worker_env["MODIFF_WORKER_SUPERVISED"], "1")
+            address = worker_env["MODIFF_SUPERVISOR_CONTROL_ADDRESS"]
+            self.assertRegex(address, r"^http://127\.0\.0\.1:[1-9][0-9]*$")
+            self.assertNotEqual(address, "http://127.0.0.1:0")
 
     def test_unexpected_worker_exit_is_reconciled_and_replaced(self):
         module = load_main_module()
@@ -280,6 +462,7 @@ class MainSupervisorTests(unittest.TestCase):
             patch.dict(os.environ, {"MODIFF_SUPERVISOR_CONTROL_PORT": "0"}),
         ):
             controller = controller_class.return_value
+            server_class.return_value.server.server_address = ("127.0.0.1", 43001)
             controller.consume_restart_request.return_value = False
             controller.reconcile_interrupted_worker.side_effect = [False, True]
             self.assertEqual(module.run_supervisor(), 0)
@@ -300,6 +483,7 @@ class MainSupervisorTests(unittest.TestCase):
             patch("modiff.supervisor_control.SupervisorControlServer") as server_class,
         ):
             event.return_value.wait.return_value = False
+            server_class.return_value.server.server_address = ("127.0.0.1", 43001)
             controller = controller_class.return_value
             controller.consume_restart_request.return_value = False
             self.assertEqual(module.run_supervisor(), -9)
@@ -348,8 +532,9 @@ marker.write_text(json.dumps({"replacementStarted": True, "previousWorker": stat
             patch.object(module.time, "monotonic", side_effect=[0, 1, 2, 70, 71, 72]),
             patch.object(module.threading, "Event") as event,
             patch("modiff.supervisor_control.SupervisorController") as controller_class,
-            patch("modiff.supervisor_control.SupervisorControlServer"),
+            patch("modiff.supervisor_control.SupervisorControlServer") as server_class,
         ):
+            server_class.return_value.server.server_address = ("127.0.0.1", 43001)
             event.return_value.wait.side_effect = [False, False, True]
             controller_class.return_value.consume_restart_request.return_value = False
             self.assertEqual(module.run_supervisor(), -9)
@@ -365,7 +550,7 @@ marker.write_text(json.dumps({"replacementStarted": True, "previousWorker": stat
         def remember_handler(sig, handler):
             captured_handlers[sig] = handler
 
-        def wait():
+        def wait(timeout=None):
             captured_handlers[signal.SIGTERM](signal.SIGTERM, None)
             return 0
 

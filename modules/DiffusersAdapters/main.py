@@ -1,7 +1,9 @@
 """Model-neutral Diffusers LoRA inspection and lifecycle nodes."""
 
 import json
-from pathlib import Path
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from modiff.NodeBase import NodeBase
@@ -73,12 +75,14 @@ def inspect_lora_file(path: Path, *, base_model: str = "") -> dict[str, Any]:
     }
 
 
-def active_adapter_names(pipeline: Any) -> set[str]:
+def active_adapter_names(pipeline: Any, *, component_name: str | None = None) -> set[str]:
     getter = getattr(pipeline, "get_list_adapters", None)
     if not callable(getter):
         return set()
     listed = getter() or {}
-    if isinstance(listed, dict):
+    if isinstance(listed, Mapping):
+        if component_name is not None:
+            return set(_string_list(listed.get(component_name)))
         return {str(name) for names in listed.values() for name in (names or [])}
     return set(_string_list(listed))
 
@@ -174,6 +178,36 @@ class LoRAStackMix(NodeBase):
         return {"output": kwargs.get("pipeline"), "active_mix": json.dumps(report, sort_keys=True)}
 
 
+def _validate_hotswap_targets(pipeline, path, slot):
+    """Reject incompatible native PEFT factors before Diffusers can remove the active slot."""
+    from safetensors import safe_open
+
+    components = getattr(pipeline, "_lora_loadable_modules", ())
+    with safe_open(path, framework="pt", device="cpu") as weights:
+        for key in weights.keys():
+            component_name, _, local_key = key.partition(".")
+            if key.startswith(("text_encoder.", "text_encoder_2.", "text_encoder_3.",
+                               "lora_te_", "lora_te1_", "lora_te2_")):
+                raise ValueError("The installed Diffusers loader cannot hotswap text-encoder LoRA weights. "
+                                 "Load the replacement adapter normally and encode the prompt again.")
+            if component_name not in components or not local_key.endswith((".lora_A.weight", ".lora_B.weight")):
+                continue  # Other adapter formats use the pipeline's own conversion.
+            component = getattr(pipeline, component_name, None)
+            target, factor, _ = local_key.rsplit(".", 2)
+            try:
+                layer = component.get_submodule(target)
+                active_shape = tuple(getattr(layer, factor)[slot].weight.shape)
+            except (AttributeError, KeyError):
+                raise ValueError(f"LoRA slot {slot!r} has no {component_name}.{target} {factor} weights. "
+                                 "Load an initial adapter covering the replacement targets.") from None
+            new_shape = tuple(weights.get_slice(key).get_shape())
+            # A new rank is supported for compatible layers. The base dimensions must match.
+            rank_axis = 0 if factor == "lora_A" else 1
+            if (len(active_shape) != len(new_shape) or
+                    any(a != b for i, (a, b) in enumerate(zip(active_shape, new_shape)) if i != rank_axis)):
+                raise ValueError(f"The replacement {key} has incompatible base dimensions.")
+
+
 class LoRAHotswap(NodeBase):
     label = "Hotswap Diffusers LoRA"
     category = "Diffusers Adapters"
@@ -199,6 +233,7 @@ class LoRAHotswap(NodeBase):
         activate = getattr(pipeline, "set_adapters", None)
         if not callable(load) or not callable(activate):
             raise ValueError("This Diffusers pipeline does not expose the reviewed LoRA hotswap API.")
+        _validate_hotswap_targets(pipeline, adapter.load_directory / adapter.weight_name, slot)
         load(
             str(adapter.load_directory),
             weight_name=adapter.weight_name,
@@ -316,21 +351,37 @@ class LoRAMergeArtifact(NodeBase):
         weights = [float(value) for value in _string_list(kwargs.get("weights"))]
         if not names or len(names) != len(weights):
             raise ValueError("LoRA merge needs the same non-zero number of adapter names and weights.")
-        loaded = active_adapter_names(pipeline)
+        # Diffusers can omit PEFT wrappers from its pipeline-wide inventory.
+        # A matching name on another component cannot be merged here.
+        inventory = getattr(component, "peft_config", None)
+        loaded = (
+            set(inventory)
+            if isinstance(inventory, Mapping)
+            else active_adapter_names(pipeline, component_name=component_name)
+        )
         missing = [name for name in names if name not in loaded]
         if missing:
             raise ValueError(f"LoRA merge adapters are not loaded: {', '.join(missing)}.")
         merged_name = str(kwargs.get("merged_name") or "merged").strip()
+        # PEFT saves this name as a subdirectory, and silently reuses an
+        # existing adapter instead of calculating a new weighted result.
+        if (
+            not merged_name
+            or not merged_name.isprintable()
+            or any(char in merged_name for char in '/\\:.<>"|?*')
+            or PureWindowsPath(merged_name).is_reserved()
+        ):
+            raise ValueError("Merged adapter name must be a single valid adapter directory name.")
+        if merged_name in loaded:
+            raise ValueError("Merged adapter name is already loaded on the selected component.")
         method = str(kwargs.get("merge_method") or "ties")
         density = float(kwargs.get("density") or 0.5)
         merge_kwargs = {"combination_type": method}
         if method.startswith(("ties", "dare", "magnitude_prune")):
             merge_kwargs["density"] = density
-        add_weighted(names, weights, merged_name, **merge_kwargs)
-
         destination = Path(parse_filename(kwargs.get("output_directory") or "{PATH:models}/merged_lora_{HASH:6}"))
-        destination.mkdir(parents=True, exist_ok=False)
-        save(str(destination), safe_serialization=True, selected_adapters=[merged_name])
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(f"Adapter destination already exists: {destination}")
         manifest = {
             "schema_version": 1,
             "component": component_name,
@@ -341,10 +392,22 @@ class LoRAMergeArtifact(NodeBase):
             "density": density if "density" in merge_kwargs else None,
             "artifact_path": str(destination),
         }
-        (destination / "modiff_merge_manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        remove = getattr(component, "delete_adapter", None)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+            staged = Path(folder) / "adapter"
+            staged.mkdir()
+            try:
+                add_weighted(names, weights, merged_name, **merge_kwargs)
+                save(str(staged), safe_serialization=True, selected_adapters=[merged_name])
+            finally:
+                # This stage exports a file. Keep repeated exports independent.
+                if isinstance(inventory, Mapping) and callable(remove) and merged_name in component.peft_config:
+                    remove(merged_name)
+            (staged / "modiff_merge_manifest.json").write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            staged.rename(destination)
         return {"artifact_path": str(destination), "manifest": json.dumps(manifest, sort_keys=True)}
 
 

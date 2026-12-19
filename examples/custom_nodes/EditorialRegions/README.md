@@ -5,7 +5,7 @@ subtraction, intersection), feathering, linear-light exposure, opposed color gel
 and saturation. It outputs an RGB image, L mask and diagnostics. Coordinates are
 normalized image coordinates; this is explicit art direction, **not segmentation**.
 
-Stage this directory in Nodes → Custom nodes, inspect and consent to Enable code.
+Choose **Nodes → + Custom → Import → Local → Advanced options**. Supply this backend directory, review the source and choose **Enable in library**.
 Connect decoded images to Source image. Draw a polygon by editing the JSON; add a
 subtract polygon to protect a face or another region. White mask pixels are editable.
 Connect Directed image and Edit mask to a compatible inpaint operation.
